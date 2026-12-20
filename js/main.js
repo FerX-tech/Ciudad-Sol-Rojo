@@ -406,7 +406,7 @@ async function boot(hotData) {
 // ---- instalación como app (PWA) ----
 // Registra el service worker (solo en https o localhost; en entornos que lo
 // bloquean simplemente se ignora) y muestra un botón "Instalar" en la pantalla
-// de título cuando el navegador lo permite.
+// de título y en la pausa cuando el navegador lo permite.
 function setupInstall() {
   const secure = location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
   if (secure && 'serviceWorker' in navigator) {
@@ -425,7 +425,7 @@ function setupInstall() {
   btn.style.cssText = 'position:fixed;right:16px;top:16px;z-index:60;min-height:44px;padding:10px 18px;border:0;border-radius:999px;' +
     'background:linear-gradient(90deg,#ff7a3d,#ff3d8b);color:#fff;font:700 16px "Barlow Condensed",system-ui,sans-serif;' +
     'letter-spacing:.04em;box-shadow:0 4px 18px #0007;cursor:pointer';
-  const sync = () => { btn.hidden = !deferred || document.body.dataset.phase !== 'title'; };
+  const sync = () => { btn.hidden = !deferred || !['title', 'paused'].includes(document.body.dataset.phase); };
   new MutationObserver(sync).observe(document.body, { attributes: true, attributeFilter: ['data-phase'] });
   addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferred = e; sync(); });
   addEventListener('appinstalled', () => { deferred = null; sync(); });
