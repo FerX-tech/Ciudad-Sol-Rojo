@@ -21,6 +21,9 @@ const FOOT_VIEWS = [
 const AIM_DIST = 1.8, AIM_SHOULDER = 0.82;
 const CAM_R = 0.22;          // camera "sphere" radius (near-plane half diagonal + margin)
 const WALL_GAP = 0.25;       // distance kept from walls along the cast
+const WALL_MIN = 0.3;        // final clearance kept from any wall face (the lens never sits flush on a wall)
+const NEAR_DEF = 0.1, NEAR_MIN = 0.06;
+const SWING_OFFS = [0.35, -0.35, 0.7, -0.7, 1.05, -1.05, 1.4, -1.4];
 
 const _fwd = new THREE.Vector3();
 const _right = new THREE.Vector3();
@@ -34,8 +37,16 @@ const _tmp2 = new THREE.Vector3();
 const _look = new THREE.Vector3();
 const _o = new THREE.Vector3();
 const _castRes = { d: Infinity, thin: false };
+const _po = new THREE.Vector3();
+const _pd = new THREE.Vector3();
+const _saveR = new THREE.Vector3();
+const _probeRes = { d: 0, len: 1, vis: 1, dHead: 9, q: 0, sh: 0 };
 
 const isThin = (c) => (c.maxX - c.minX) < 1.3 && (c.maxZ - c.minZ) < 1.3;
+// Street-tree crowns have no colliders. Measured underside of the three tree templates (world units at
+// scale 1): bottom(dd) ≈ B0 + K·dd² up to a radius A from the trunk.
+const CROWN_B0 = [2.6, 3.4, 2.0], CROWN_K = [0.19, 0.17, 0.1], CROWN_A = [2.9, 3.0, 3.4];
+const _crownTmp = { b0: 0, k: 0, a: 0 };
 
 export class CameraRig {
   constructor(G) {
@@ -76,6 +87,19 @@ export class CameraRig {
     this._thinLat = 0;          // smoothed sideways nudge around thin props (palms, poles)
     this._thinPull = 0;         // smoothed pull-in past a thin prop
     this._spikes = 0;           // dropped bogus pointer-lock mouse deltas (debug)
+    // tight spaces: automatic orbit swing toward open space (on foot), boom-aware shoulder choice,
+    // aim-mode crosshair clearance
+    this._swingTarget = null;   // absolute yaw the camera is swinging to (null = none)
+    this._swingEval = 0;
+    this._blockT = 0;           // seconds the current framing has been blocked / occluded
+    this._swingAccum = 0;       // total automatic swing since the user last looked around
+    this._sideEval = 0;
+    this._sideBoom = 0;         // 1 when the preferred shoulder's boom is blocked and the other is clear
+    this._aimExtra = 0;         // extra shoulder offset in aim mode so Nico stays off the crosshair
+    this._aimCover = 0;         // 1 while Nico would cover the crosshair (ghosted)
+    this._wallDist = 9;
+    this._nearT = NEAR_DEF;
+    this.debug = null;          // last tight-space solver decision (inspect in tests)
     this._viewPicked = false;
 
     this._shakeI = 0; this._shakeT = 0; this._shakeDur = 0; this._shakeSeed = Math.random() * 100;
@@ -142,6 +166,8 @@ export class CameraRig {
     this._shAllow = 1;
     this._thinLat = 0; this._thinPull = 0;
     this._raise = 0;
+    this._swingTarget = null; this._blockT = 0; this._swingAccum = 0;
+    this._sideBoom = 0; this._aimExtra = 0; this._aimCover = 0;
   }
 
   // On (re)spawn: turn Nico and the camera toward the most open direction (down the street rather
@@ -214,6 +240,7 @@ export class CameraRig {
     const phase = G.state.phase;
     const player = G.player;
 
+    this._nearT = NEAR_DEF;
     if (phase === 'title') { this._setFade(1); this._titleCam(dt); this._finish(dt); return; }
     if (this.cinematic) { this._setFade(1); this._cinematicCam(dt); this._finish(dt); return; }
 
@@ -284,30 +311,140 @@ export class CameraRig {
     this._pivotS.x = pos.x; this._pivotS.z = pos.z;
     this._pivotS.y = damp(this._pivotS.y, targetY, player?.grounded === false && !player?.swimming ? 6 : 14, dt);
 
+    // tight spaces (exploring): swing the orbit toward open space when the boom stays blocked or a
+    // wall / palm hides Nico — before pulling in and fading him
+    if (!aimK && hipK < 0.05) this._swingSolve(dt, this._pivotS, player, looking, fv.dist, this._shoulder * this._sideS);
+    else { this._swingTarget = null; this._blockT = 0; }
+
     // shoulder side: preferred side, or the other one while the preferred is pinned to a wall
-    this._updateAutoSide(dt, this._pivotS, player);
+    // (lateral room) or its boom is blocked while the other side's is clear
+    this._updateAutoSide(dt, this._pivotS, player, aimK ? AIM_DIST : fv.dist, aimK ? AIM_SHOULDER : fv.shoulder, aimK ? 0 : 0.28);
     const effSide = this._autoSide || this.side;
     this._sideS = damp(this._sideS, effSide, 7, dt);
+    // aim: push the shoulder out further while Nico would sit on the crosshair (short boom near walls)
+    this._aimExtra = damp(this._aimExtra, aimK && this._aimCover ? 0.38 : 0, aimK && this._aimCover ? 6 : 3, dt);
 
     const fovT = aimK ? FOV_AIM : FOV_FOOT + (player?.isSprinting ? 6 : 0) - 3 * hipK;
     this.fov = damp(this.fov, fovT, 8, dt);
 
-    this._orbitYP(this._pivotS, this.yaw, this.pitch, this._dist, this._shoulder * this._sideS, aimK ? 0 : 0.28, dt, 0, player);
+    this._orbitYP(this._pivotS, this.yaw, this.pitch, this._dist, (this._shoulder + this._aimExtra * aimK) * this._sideS, aimK ? 0 : 0.28, dt, 0, player);
   }
 
-  _updateAutoSide(dt, pivot, player) {
+  // Cheap what-if of the on-foot boom: for a yaw / signed shoulder offset, how long the boom can be and
+  // how much of Nico (head, chest, hips) is visible from the resulting lens spot (walls, palms, poles and
+  // cars block). Leaves the rig's shared basis untouched. Returns the shared _probeRes.
+  _probe(pivot, yaw, pitch, dist, shoulder, lift, player) {
+    const cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const fx = Math.sin(yaw) * cp, fy = -sp, fz = Math.cos(yaw) * cp;
+    const rx = -Math.cos(yaw), rz = Math.sin(yaw);
+    _saveR.copy(_right);
+    const saveSkip = this._skipV, saveThin = this._thinFrom;
+    _right.set(rx, 0, rz);
+    this._skipV = null;
+    let sh = shoulder;
+    if (Math.abs(sh) > 0.01) {
+      const sg = Math.sign(sh);
+      const cl = this._castLateral(pivot, sg, Math.abs(sh) + 0.4);
+      sh = sg * Math.max(0, Math.min(Math.abs(sh), cl - 0.36));
+    }
+    const sx = pivot.x + rx * sh, sy = pivot.y, sz = pivot.z + rz * sh;
+    const ex = -fx * dist, ey = -fy * dist + lift, ez = -fz * dist;
+    const len = Math.hypot(ex, ey, ez) || 1e-3;
+    this._thinFrom = Infinity;            // like the real boom: thin props are dodged, not pulled in for
+    let d = len;
+    for (let i = 0; i < 3; i++) {
+      const off = i === 1 ? CAM_R : i === 2 ? -CAM_R : 0;
+      _po.set(sx, sy, sz);
+      _pd.set(ex + rx * off, ey, ez + rz * off);
+      const l = _pd.length(); _pd.multiplyScalar(1 / l);
+      const r = this._cast(_po, _pd, l + WALL_GAP, true);
+      if (r.d < l + WALL_GAP) d = Math.min(d, Math.max(0, r.d - WALL_GAP) * len / l);
+    }
+    const k = d / len;
+    const cx = sx + ex * k, cz = sz + ez * k;
+    const cy = sy + ey * k + 0.7 * (1 - smoothstep(0.7, 1.7, d));
+    this._thinFrom = 0;
+    let vis = 0;
+    const p = player.position;
+    for (let i = 0; i < 3; i++) {
+      const hy = i === 0 ? 1.62 : i === 1 ? 1.2 : 0.85;
+      _pd.set(p.x - cx, p.y + hy - cy, p.z - cz);
+      const l = _pd.length();
+      if (l < 0.05) { vis++; continue; }
+      _pd.multiplyScalar(1 / l);
+      _po.set(cx, cy, cz);
+      const r = this._cast(_po, _pd, l, false);
+      if (r.d >= l - 0.2) vis++;
+    }
+    this._skipV = saveSkip; this._thinFrom = saveThin;
+    _right.copy(_saveR);
+    const R = _probeRes;
+    R.d = d; R.len = len; R.vis = vis / 3; R.sh = sh;
+    R.dHead = Math.hypot(cx - p.x, cy - (p.y + 1.6), cz - p.z);
+    R.q = 2 * Math.min(d / Math.max(dist, 0.5), 1) + 2 * R.vis + 0.6 * smoothstep(0.9, 1.6, R.dHead);
+    return R;
+  }
+
+  // On foot, exploring: when the boom has been blocked (wall right behind Nico, narrow alley) or a
+  // wall / palm has hidden him for a moment, orbit the camera toward the most open side (prefers
+  // small swings). The user's own mouse/stick input always wins and cancels the swing.
+  _swingSolve(dt, pivot, player, looking, dist, shoulder) {
+    if (!player || player.state !== 'foot' || player.swimming || !this.G.world?.raycast || this.G.state?.phase !== 'playing') { this._swingTarget = null; this._blockT = 0; return; }
+    if (looking) { this._swingTarget = null; this._blockT = 0; this._swingAccum = 0; this._swingEval = 0.25; return; }
+    if (this._swingTarget !== null) {
+      const diff = wrapAngle(this._swingTarget - this.yaw);
+      const maxRate = (player.speed > 1.5 ? 1.3 : 2.0) * dt;
+      const step = clamp(diff * (1 - Math.exp(-5 * dt)), -maxRate, maxRate);
+      this.yaw = wrapAngle(this.yaw + step);
+      if (Math.abs(diff) < 0.02) this._swingTarget = null;
+    }
+    this._swingEval -= dt;
+    if (this._swingEval > 0) return;
+    this._swingEval = 0.1;
+    const pitch = this.pitch;
+    const q0 = this._probe(pivot, this.yaw, pitch, dist, shoulder, 0.28, player).q;
+    if (q0 >= 3.5) { this._blockT = 0; if (this._swingTarget === null) this._swingAccum = 0; this.debug = { q0, swing: 0 }; return; }
+    this._blockT += 0.1;
+    if (this._swingTarget !== null || this._blockT < 0.3) return;
+    let best = 0, bestS = q0 + 0.45;
+    for (let i = 0; i < SWING_OFFS.length; i++) {
+      const off = SWING_OFFS[i];
+      if (Math.abs(this._swingAccum + off) > 1.75) continue;   // never spin around on its own
+      const pr = this._probe(pivot, this.yaw + off, pitch, dist, shoulder, 0.28, player);
+      const s = pr.q - 0.45 * Math.abs(off);
+      if (s > bestS) { bestS = s; best = off; }
+    }
+    this.debug = { q0: +q0.toFixed(2), swing: best, score: +bestS.toFixed(2) };
+    if (best) { this._swingTarget = wrapAngle(this.yaw + best); this._swingAccum += best; this._blockT = 0; }
+  }
+
+  _updateAutoSide(dt, pivot, player, dist = 4.5, shoulder = 0.4, lift = 0.28) {
     this._autoSideT = Math.max(0, this._autoSideT - dt);
     if (!player || player.state !== 'foot') { if (this._autoSideT <= 0) this._autoSide = 0; return; }
     const pref = this.side;
+    // boom check (a few times a second): the preferred shoulder's boom runs into a wall behind it
+    // while the other shoulder's is clearly longer (e.g. a wall diagonally behind the right shoulder)
+    this._sideEval -= dt;
+    if (this._sideEval <= 0 && this.G.world?.raycast) {
+      this._sideEval = 0.12;
+      const a = this._probe(pivot, this.yaw, this.pitch, dist, shoulder * pref, lift, player);
+      const dA = a.d, vA = a.vis, shA = Math.abs(a.sh);
+      const b = this._probe(pivot, this.yaw, this.pitch, dist, -shoulder * pref, lift, player);
+      const better = (b.d > dA + 0.35 && dA < dist * 0.8) || (b.vis > vA + 0.3) || (shA < shoulder * 0.4 && Math.abs(b.sh) > shoulder * 0.8 && b.d >= dA - 0.2);
+      const prefOk = dA >= Math.min(dist * 0.85, b.d - 0.15) && vA >= b.vis && shA >= shoulder * 0.7;
+      if (better) this._sideBoom = 1;
+      else if (prefOk) this._sideBoom = 0;
+    }
     _right.set(-Math.cos(this.yaw), 0, Math.sin(this.yaw));
     const need = 0.62;
     const cPref = this._castLateral(pivot, pref, 1.2);
     if (this._autoSide === 0) {
-      if (cPref < need) {
+      if (this._sideBoom) { this._autoSide = -pref; this._autoSideT = 0.8; }
+      else if (cPref < need) {
         const cOther = this._castLateral(pivot, -pref, 1.2);
         if (cOther > 1.05) { this._autoSide = -pref; this._autoSideT = 0.8; }
       }
-    } else if (this._autoSideT <= 0 && cPref > 0.95) {
+    } else if (this._autoSideT <= 0 && cPref > 0.95 && !this._sideBoom) {
       this._autoSide = 0;
     }
   }
@@ -442,6 +579,10 @@ export class CameraRig {
     // slide sideways around them, or pull in past them when there is no room to the side
     if (player && !car) {
       this._thinTargets(pos, sx, sy, sz, d, player);
+      if (this.mode === 'aim') {
+        // aiming: keep the tight shoulder framing — only small sideways dodges, never pull into Nico
+        this._tLat = clamp(this._tLat, -0.35, 0.35); this._tPull = 0;
+      }
       this._thinLat = damp(this._thinLat, this._tLat, 5, dt);
       this._thinPull = damp(this._thinPull, this._tPull, this._tPull > this._thinPull ? 7 : 3, dt);
       if (Math.abs(this._thinLat) > 0.002 || this._thinPull > 0.002) {
@@ -460,25 +601,42 @@ export class CameraRig {
     this._pushOut(pos, sx, sz);
 
     // 5) height caps under tree canopies / shop awnings (they have no colliders)
-    const capT = Math.min(this._heightCap(pos, sy), 999);
+    const capT = Math.min(this._heightCap(pos, sy, sx, sz, !!player && !car), 999);
     const capCur = Math.min(this._capY, pos.y + 0.6);
     this._capY = capT < capCur ? damp(capCur, capT, 12, dt) : damp(capCur, capT, 2.5, dt);
-    if (pos.y > this._capY) pos.y = Math.max(this._capY, sy + 0.05);
+    if (pos.y > this._capY) pos.y = Math.max(this._capY, sy - 0.3);
+
+    // 6) never sit flush on a wall face: keep WALL_MIN of clearance from every building box
+    this._wallDist = this._wallMargin(pos, sx, sy, sz);
 
     // keep above ground / water
     const gy = G.world?.groundHeight?.(pos.x, pos.z) ?? 0;
     if (pos.y < gy + 0.3) pos.y = gy + 0.3;
 
-    // fade the player model when the camera is almost inside him
+    // fade the player model only as a last resort, when the lens is within ~1 m of his head/body
+    let dh = 9;
     if (player) {
       const pp = player.position;
       // distance to the body's vertical axis segment (knees .. top of the head)
       const dy = pos.y - clamp(pos.y, pp.y + 0.4, pp.y + 1.75);
-      const dh = Math.hypot(pos.x - pp.x, dy, pos.z - pp.z);
-      // aiming keeps a ghost of him so the gun/shoulder still reads
-      // (starts dithering well before the lens reaches him so his head never fills the screen)
-      this._setFade(Math.max(smoothstep(0.4, 1.3, dh), this.mode === 'aim' ? 0.35 * smoothstep(0.06, 0.18, dh) : 0));
+      dh = Math.hypot(pos.x - pp.x, dy, pos.z - pp.z);
+      let f = smoothstep(0.35, 0.95, dh);
+      if (this.mode === 'aim') {
+        // aiming: ghost him while he would sit on the crosshair (boom squeezed by a wall), and keep
+        // a ghost of the gun/shoulder when very close
+        // (hysteresis: judged without the extra shoulder offset this very rule adds)
+        const m = this._crosshairMargin(pos, pp, 0), m0 = this._crosshairMargin(pos, pp, this._aimExtra);
+        this._aimCover = m0 < 0.12 ? 1 : (m0 > 0.2 ? 0 : this._aimCover);
+        if (m < 0.1) f = Math.min(f, 0.4);
+        // boom squeezed by a wall: a light ghost so he does not wall off a big part of the view
+        const dxz = Math.hypot(pos.x - pp.x, pos.z - pp.z);
+        f = Math.min(f, lerp(0.5, 1, smoothstep(0.8, 1.35, dxz)));
+        f = Math.max(f, 0.35 * smoothstep(0.06, 0.18, dh));
+      } else this._aimCover = 0;
+      this._setFade(f);
     }
+    // near plane: pull it in when the lens is squeezed against a wall or Nico (no see-through walls)
+    this._nearT = (this._wallDist < 0.5 || dh < 0.7) ? NEAR_MIN : NEAR_DEF;
 
     // orientation straight from yaw/pitch so the screen centre matches the aim ray
     _look.set(pos.x + _fwd.x * 10, pos.y + _fwd.y * 10, pos.z + _fwd.z * 10);
@@ -497,6 +655,72 @@ export class CameraRig {
     cam.position.copy(pos);
     cam.lookAt(_look);
     this._setBasis(yaw);
+  }
+
+  // Push the lens out of building boxes so it keeps WALL_MIN from every face below the roof line;
+  // if it is stuck in a corner, slide it back toward the boom origin (sx,sy,sz). Returns the final
+  // clearance to the nearest wall (for the near plane).
+  _wallMargin(pos, sx, sy, sz) {
+    const W = this.G.world;
+    if (!W?._cellsAround) return 9;
+    let best = 9;
+    const near = (x, y, z) => {
+      let m = 9, nx = 0, nz = 0;
+      W._cellsAround(x, z, WALL_MIN + 0.3, (c) => {
+        if (y > c.h + 0.15 || isThin(c)) return;
+        const px = clamp(x, c.minX, c.maxX), pz = clamp(z, c.minZ, c.maxZ);
+        let dx = x - px, dz = z - pz, dd = Math.hypot(dx, dz);
+        if (dd < 1e-5) {
+          // inside: distance to the nearest face, as negative clearance
+          const l = x - c.minX, r = c.maxX - x, t = z - c.minZ, b = c.maxZ - z;
+          const mm = Math.min(l, r, t, b);
+          dd = -mm;
+          if (mm === l) { dx = -1; dz = 0; } else if (mm === r) { dx = 1; dz = 0; } else if (mm === t) { dx = 0; dz = -1; } else { dx = 0; dz = 1; }
+        } else { dx /= dd; dz /= dd; }
+        if (dd < m) { m = dd; nx = dx; nz = dz; }
+      });
+      return { m, nx, nz };
+    };
+    try {
+      for (let it = 0; it < 3; it++) {
+        const r = near(pos.x, pos.y, pos.z);
+        best = r.m;
+        if (r.m >= WALL_MIN - 1e-3) return best;
+        const push = WALL_MIN - r.m;
+        const tx = pos.x + r.nx * push, tz = pos.z + r.nz * push;
+        // do not push the lens to the other side of the boom origin plane / through another wall
+        if (!this._pointInside(tx, pos.y, tz)) { pos.x = tx; pos.z = tz; }
+        else break;
+      }
+      const r = near(pos.x, pos.y, pos.z);
+      best = r.m;
+      if (r.m < WALL_MIN - 1e-3) {
+        // corner: slide back toward the (clear) boom origin until the margin holds
+        const ox = pos.x, oy = pos.y, oz = pos.z;
+        for (let i = 1; i <= 6; i++) {
+          const k = i / 6;
+          const x = lerp(ox, sx, k), y = lerp(oy, sy, k), z = lerp(oz, sz, k);
+          const q = near(x, y, z);
+          if (q.m >= WALL_MIN - 1e-3 || i === 6) { pos.set(x, y, z); best = q.m; break; }
+        }
+      }
+    } catch (e) { /* ignore */ }
+    return best;
+  }
+
+  // Aim mode: free screen space between Nico's inner silhouette edge and the crosshair, as a fraction
+  // of the half screen width (< ~0.12 = he sits on / right next to the crosshair). `less` = lateral
+  // offset to discount (to judge the framing without an extra offset already applied).
+  _crosshairMargin(pos, pp, less) {
+    const cam = this.G.camera;
+    const vx = pp.x - pos.x, vz = pp.z - pos.z;
+    const depth = vx * _fwd.x + vz * _fwd.z + (pp.y + 1.3 - pos.y) * _fwd.y;
+    if (depth < 0.05) return -1;
+    const lat = Math.abs(vx * _right.x + vz * _right.z) - less;
+    const tanV = Math.tan(THREE.MathUtils.degToRad((this.fov || cam.fov || 46) * 0.5));
+    const tanH = tanV * (cam.aspect || 1.78);
+    // body half width incl. the arms ≈ 0.34 m
+    return (lat - 0.34) / (depth * tanH);
   }
 
   _setFade(f) {
@@ -722,7 +946,29 @@ export class CameraRig {
 
   // Height limit for the camera under foliage (trees/palms have thin h≈4 trunk colliders) and the
   // awning band along tall facades. Returns Infinity when nothing limits it.
-  _heightCap(pos, pivotY) {
+  // Crown underside model for a trunk collider (null = no low crown: palms, lamps, unknown poles).
+  _crown(c) {
+    if (c.h < 3.4 || c.h > 4.6) return null;
+    const w = Math.max(c.maxX - c.minX, c.maxZ - c.minZ);
+    if (w < 0.5 || w > 1.0) return null;
+    const W = this.G.world, rec = c.brk, T = W?.T;
+    const out = _crownTmp;
+    if (rec && rec.T && T) {
+      if (rec.broken) return null;
+      const ti = T.trees ? T.trees.indexOf(rec.T) : -1;
+      if (ti < 0) return null;                       // palm / other prop: fronds are far above the lens
+      const sc = rec.sc || 1;
+      out.b0 = CROWN_B0[ti] * sc; out.k = CROWN_K[ti] / sc; out.a = CROWN_A[ti] * sc;
+      return out;
+    }
+    if (rec) return null;
+    // unrecorded trunk (park tree / planter tree / park palm): assume the lowest crown
+    const sc = w > 0.75 ? 1.15 : 0.7;
+    out.b0 = 2.0 * sc; out.k = 0.1 / sc; out.a = 3.4 * sc;
+    return out;
+  }
+
+  _heightCap(pos, pivotY, px = pos.x, pz = pos.z, foot = false) {
     const W = this.G.world;
     let cap = Infinity;
     const custom = W?.cameraBlockers;
@@ -734,14 +980,32 @@ export class CameraRig {
       }
     }
     if (!W?._cellsAround) return cap;
+    const segL = Math.hypot(pos.x - px, pos.z - pz);
+    let capLow = Infinity;
     try {
-      W._cellsAround(pos.x, pos.z, 2.8, (c) => {
-        if (isThin(c)) {
-          if (c.h < 3 || c.h > 5.5) return;                  // trees / palms (trunk colliders h≈4)
+      W._cellsAround((pos.x + px) / 2, (pos.z + pz) / 2, segL / 2 + 4.2, (c) => {
+        if (isThin(c) && !foot) {
+          // car: simple cap right next to tree trunks (h≈4)
+          if (c.h < 3 || c.h > 5.5) return;
           const cx = (c.minX + c.maxX) / 2, cz = (c.minZ + c.maxZ) / 2;
           const dd = Math.hypot(pos.x - cx, pos.z - cz);
           if (dd > 2.7) return;
           cap = Math.min(cap, lerp(2.15, 9, smoothstep(1.1, 2.7, dd)));
+        } else if (isThin(c)) {
+          // tree crowns: keep the lens, and its line of sight down to Nico's head, under the leaves
+          const cr = this._crown(c);
+          if (!cr) return;
+          const cx = (c.minX + c.maxX) / 2, cz = (c.minZ + c.maxZ) / 2;
+          for (let i = 0; i < 5; i++) {
+            const t = i === 0 ? 1 : i === 1 ? 0.8 : i === 2 ? 0.6 : i === 3 ? 0.42 : 0.28;
+            const x = px + (pos.x - px) * t, z = pz + (pos.z - pz) * t;
+            const dd = Math.hypot(x - cx, z - cz);
+            if (dd >= cr.a) continue;
+            const room = cr.b0 + cr.k * dd * dd - 0.22 - pivotY;
+            // very low crown over the lens: drop it to shoulder height rather than into the leaves
+            if (room <= 0.02) { if (t === 1) capLow = Math.min(capLow, Math.max(pivotY + room, pivotY - 0.3)); continue; }
+            cap = Math.min(cap, pivotY + room / t);
+          }
         } else if (c.h > 5) {
           // awning band: about 2.4..4.3 m high, up to ~1.7 m out from shop facades
           if (pos.y < 2.35 || pos.y > 4.4) return;
@@ -751,7 +1015,7 @@ export class CameraRig {
         }
       });
     } catch (e) { /* ignore */ }
-    return Math.max(cap, pivotY + 0.05);
+    return Math.min(Math.max(cap, pivotY + 0.05), capLow);
   }
 
   _thinAt(pt) {
@@ -904,6 +1168,10 @@ export class CameraRig {
       cam.rotateX(ny * a * 0.015);
       cam.rotateY(nx * a * 0.015);
     }
-    if (Math.abs(cam.fov - this.fov) > 0.01) { cam.fov = this.fov; cam.updateProjectionMatrix(); }
+    const nearT = (this.mode === 'car' || this.cinematic || this.G.state?.phase === 'title') ? NEAR_DEF : this._nearT;
+    let proj = false;
+    if (Math.abs(cam.near - nearT) > 1e-4) { cam.near = nearT; proj = true; }
+    if (Math.abs(cam.fov - this.fov) > 0.01) { cam.fov = this.fov; proj = true; }
+    if (proj) cam.updateProjectionMatrix();
   }
 }

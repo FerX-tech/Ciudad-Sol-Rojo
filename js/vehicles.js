@@ -1167,6 +1167,18 @@ export class Vehicles {
     ev?.on?.('explosion', (p) => { this._panicAt(p?.position, 80); this._blast(p?.position, p?.radius || 8, p?.source, false); });
     ev?.on?.('player:enteredVehicle', (e) => this._onPlayerEnter(e?.v));
     ev?.on?.('player:exitedVehicle', (e) => { const v = e?.v; if (v) { v.lastPlayerT = this.t; v.sleep = false; } });
+    // a knocked-over hydrant sprays a water jet for a few seconds
+    // blasts knock nearby street props over (thrown away from the centre)
+    ev?.on?.('explosion', (p) => {
+      const W = G.world, pos = p?.position; if (!pos || !W?.breakProp || !W._cellsAround) return;
+      const R = Math.min(12, (p.radius || 8) * 0.8), hit = [];
+      W._cellsAround(pos.x, pos.z, R, (c) => { if (c.brk && Math.hypot((c.minX + c.maxX) / 2 - pos.x, (c.minZ + c.maxZ) / 2 - pos.z) < R) hit.push(c); }, true);
+      for (const c of hit) {
+        const dx = (c.minX + c.maxX) / 2 - pos.x, dz = (c.minZ + c.maxZ) / 2 - pos.z, d = Math.hypot(dx, dz) || 1, k = 14 * (1 - d / R) + 5;
+        W.breakProp(c, { x: dx / d * k, z: dz / d * k }, { byPlayer: p.source === 'player' });
+      }
+    });
+    ev?.on?.('prop:broken', (e) => { if (e?.kind === 'hydrant' && (this._jets || (this._jets = [])).length < 4) this._jets.push({ x: e.x, z: e.z, t: 0 }); });
 
     // the player's own ride outside the safehouse + initial traffic
     this._spawnHomeCar();
@@ -1508,6 +1520,7 @@ export class Vehicles {
     this._pedHits(dt);
     // damage fx, wreck lifetime
     for (let i = list.length - 1; i >= 0; i--) this._fx(list[i], dt);
+    if (this._jets?.length) this._hydrantJets(dt);
     this._render(dt);
     this.smoke.update(dt, cam, G.renderer, G);
     this.flame.update(dt, cam, G.renderer, G);
@@ -2249,7 +2262,17 @@ export class Vehicles {
         for (let i = 0; i < n; i++) {
           const off = n === 1 ? 0 : -hl + (2 * hl * i) / (n - 1);
           const cx = nx + s1 * off, cz = nz + c1 * off;
-          const res = this._worldCircle(W, cx, cz, r, maxH);
+          const res = this._worldCircle(W, cx, cz, r, maxH, vx, vz, v);
+          if (res.broke.length) {
+            // knocked a street prop over: lose a little speed, small damage, a jolt
+            for (const spec of res.broke) {
+              const k = 1 - spec.speedLoss; vx *= k; vz *= k; wv *= 0.85;
+              this.damage(v, spec.damage * (0.7 + Math.random() * 0.6), v.driver === 'player' ? { type: 'crash', byPlayerCar: true } : { type: 'crash' });
+              v.bounceV += 0.25; v.rollV += (Math.random() - 0.5) * 0.5;
+              if (v.distP < 80) this._sparks(cx, 0.6, cz, spec.tall ? 6 : 3);
+              if (v.driver === 'player') G.cameraRig?.shake?.(spec.tall ? 0.35 : 0.18, 0.25);
+            }
+          }
           if (!res.hit) continue;
           any = true;
           nx += res.dx; nz += res.dz;
@@ -2340,9 +2363,13 @@ export class Vehicles {
 
   // circle vs. world boxes: push-out + averaged normal, and whether the deepest box is a thin prop
   // (lamp post, tree trunk, bollard, sign pole). Uses the world's spatial grid when it is there.
-  _worldCircle(W, x, z, r, maxH) {
-    const out = this._wc || (this._wc = { hit: false, dx: 0, dz: 0, nx: 0, nz: 0, thin: false });
-    out.hit = false; out.dx = 0; out.dz = 0; out.nx = 0; out.nz = 0; out.thin = false;
+  // vx/vz/v (optional): the hitting vehicle's velocity — breakable street props (W.propSpec) hit with a closing speed
+  // above their threshold are knocked over (W.breakProp) instead of stopping the car; out.broke lists their specs
+  _worldCircle(W, x, z, r, maxH, vx = 0, vz = 0, v = null) {
+    const out = this._wc || (this._wc = { hit: false, dx: 0, dz: 0, nx: 0, nz: 0, thin: false, broke: [] });
+    out.hit = false; out.dx = 0; out.dz = 0; out.nx = 0; out.nz = 0; out.thin = false; out.broke.length = 0;
+    const canBreak = !!(v && W.breakProp && W.propSpec);
+    let pend = null;
     if (typeof W._cellsAround !== 'function' || !W.colliders) {
       const res = W.collideCircle(x, z, r, maxH);
       if (res.hit) { out.hit = true; out.dx = res.x - x; out.dz = res.z - z; out.nx = res.nx; out.nz = res.nz; }
@@ -2353,6 +2380,7 @@ export class Vehicles {
       let moved = false;
       W._cellsAround(ox, oz, r, (c) => {
         if (maxH !== Infinity && c.h <= maxH) return;
+        if (c._brkPend) return;
         const qx = clamp(ox, c.minX, c.maxX), qz = clamp(oz, c.minZ, c.maxZ);
         const dx = ox - qx, dz = oz - qz, d2 = dx * dx + dz * dz;
         if (d2 >= r * r) return;
@@ -2363,10 +2391,22 @@ export class Vehicles {
           const m = Math.min(l, rr, t, bb);
           if (m === l) { nx = -1; nz = 0; pen = l + r; } else if (m === rr) { nx = 1; nz = 0; pen = rr + r; } else if (m === t) { nx = 0; nz = -1; pen = t + r; } else { nx = 0; nz = 1; pen = bb + r; }
         }
+        if (canBreak && c.brk) {
+          const spec = W.propSpec(c);
+          // closing speed along the contact normal (prop -> car), with a floor of 60 % of the full speed so a
+          // corner-on hit (the normal swings sideways as the post slides along the bumper) still counts
+          const vc = -(vx * nx + vz * nz), vn = vc > 0 ? Math.max(vc, 0.6 * Math.hypot(vx, vz)) : 0;
+          if (spec && vn >= spec.minSpeed) { c._brkPend = true; (pend || (pend = [])).push(c); return; }
+        }
         ox += nx * pen; oz += nz * pen; snx += nx * pen; snz += nz * pen; moved = true;
         if (pen > deep) { deep = pen; out.thin = Math.max(c.maxX - c.minX, c.maxZ - c.minZ) < 1.6 && c.h > 1.5; }
-      });
+      }, true);
       if (!moved) break;
+    }
+    if (pend) {
+      // knocked over after the grid walk (breakProp emits events; listeners may query the grid themselves)
+      const by = { vehicle: v, byPlayer: v.driver === 'player' };
+      for (const c of pend) { c._brkPend = false; const spec = W.propSpec(c); if (spec && W.breakProp(c, { x: vx, z: vz }, by)) out.broke.push(spec); }
     }
     if (!(deep > 0)) return out;
     const l = Math.hypot(snx, snz);
@@ -2441,6 +2481,23 @@ export class Vehicles {
     }
     if (v.driver === 'ai' || v.driver === 'police') { const d = this._doorWorld(v); v.driver = null; try { G.npcs?.eject?.(d.x, d.z, v); } catch (e) { /* optional */ } }
     v.driver = null;
+  }
+
+  // water jets of knocked-over hydrants (cheap: a few smoke-pool particles per frame, ~7 s, fading)
+  _hydrantJets(dt) {
+    const p = this.G.player?.position;
+    for (let i = this._jets.length - 1; i >= 0; i--) {
+      const J = this._jets[i];
+      J.t += dt;
+      if (J.t > 7) { this._jets.splice(i, 1); continue; }
+      if (p && Math.abs(p.x - J.x) + Math.abs(p.z - J.z) > 160) continue;
+      const k = J.t < 5 ? 1 : (7 - J.t) / 2;
+      J.acc = (J.acc || 0) + dt * 40 * k;
+      for (; J.acc >= 1; J.acc--) {
+        const a = Math.random() * TAU, s = Math.random() * 0.9;
+        this.smoke.spawn(J.x, 0.4, J.z, Math.cos(a) * s, (6.5 + Math.random() * 2.5) * (0.6 + 0.4 * k), Math.sin(a) * s, 1.1 + Math.random() * 0.4, 0.22, 0.9, 0.82, 0.9, 0.97, 0.7, 0.85, 0.92, 0.98, 9, 0.3);
+      }
+    }
   }
 
   _splash(x, z, sp) {

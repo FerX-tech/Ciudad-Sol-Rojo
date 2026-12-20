@@ -40,6 +40,15 @@ html,body{margin:0;height:100%;overflow:hidden;background:#12081f;color:var(--in
 #touch .btns{position:absolute;right:20px;bottom:24px;display:grid;grid-template-columns:repeat(3,64px);gap:10px;pointer-events:auto}
 #touch button{width:64px;height:64px;border-radius:50%;border:2px solid #fff6;background:#0006;color:#fff;font:700 14px Barlow Condensed,sans-serif}
 body:not([data-phase=playing]) #touch{display:none}
+/* top-right touch row: map + pause (also during cutscenes). Touch controls hide while a shop is open (Nico cannot move
+   then; the shop has its own close button) */
+#touch-top{position:fixed;z-index:7;top:max(8px,env(safe-area-inset-top));right:max(10px,env(safe-area-inset-right));display:flex;gap:8px}
+#touch-top[hidden],body:not([data-phase=playing]):not([data-phase=cutscene]) #touch-top,body.sr-shopon #touch-top,body.sr-shopon #touch{display:none}
+#touch-top button{width:44px;height:40px;display:grid;place-items:center;padding:0;border-radius:10px;border:2px solid #fff6;background:#0008;color:#fff}
+#touch-top button svg{width:22px;height:22px;fill:#fff}
+@media (min-width:761px){#touch-top{right:calc(max(10px,env(safe-area-inset-right)) + 200px)}}
+@media (min-width:1001px){#touch-top{right:calc(max(10px,env(safe-area-inset-right)) + 250px)}}
+#touch button:active,#touch-top button:active{background:#ff3d8b99}
 </style>
 <script type="importmap">
 { "imports": {
@@ -62,6 +71,10 @@ body:not([data-phase=playing]) #touch{display:none}
     <button data-act="enter">COCHE</button><button data-act="jump">SALTO</button><button data-act="fire">DISP.</button>
     <button data-act="sprint">CORRER</button><button data-act="aim">APUNT.</button><button data-act="weaponNext">ARMA</button>
   </div>
+</div>
+<div id="touch-top" hidden>
+  <button data-act="map" aria-label="Mapa"><svg viewBox="0 0 24 24"><path d="M9 3 3 5.4v15.4l6-2.4 6 2.4 6-2.4V3l-6 2.4L9 3zm1 2.3 4 1.6v11.8l-4-1.6V5.3zM5 6.7l3-1.2v11.8l-3 1.2V6.7zm14 10.6-3 1.2V6.7l3-1.2v11.8z"/></svg></button>
+  <button data-act="pause" aria-label="Pausa"><svg viewBox="0 0 24 24"><path d="M4 6h16v2.4H4zm0 4.8h16v2.4H4zm0 4.8h16V18H4z"/></svg></button>
 </div>
 <script type="module" src="js/main.js"></script>
 </body>

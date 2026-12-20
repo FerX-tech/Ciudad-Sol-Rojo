@@ -1190,6 +1190,14 @@ export class NPCs {
     if (p.bodyOn) { this._bodyStep(p, dt); return; }
     if (!p.alive) { if (p.state === 'dying') this._dying(p, dt); return; }
     if (p.controller) {
+      // a controlled ped (police officer, mission NPC) knocked down by a car or a blast still has to
+      // get back up through the npcs state machine: the controller is paused until it has finished
+      // (without this the officer stayed in 'getup' forever and its controller kept bailing out)
+      if (p.state === 'getup') {
+        this._sGetupControlled(p, dt);
+        return;
+      }
+      if (p.state === 'knocked') p.state = 'idle';
       let ok = true;
       try { p.controller(p, dt); } catch (e) { ok = false; this._err('controller', e); }
       if (ok && !p.bodyOn && p.alive) { this._controlled(p, dt); this._integrate(p, dt); }
@@ -1587,6 +1595,16 @@ export class NPCs {
       if (P && P.alive && rand() < clamp(0.5 - d * 0.006, 0.08, 0.5)) P.damage?.(damage, { type: 'gun', source: p });
     }
     return res;
+  }
+  // getup for a ped driven by a controller: same animation, then hand the ped back to its controller
+  _sGetupControlled(p, dt) {
+    const ai = p.ai;
+    const k = clamp(ai.t / 1.1, 0, 1), e = ease(k);
+    p.rx = (ai.gp || 0) * (1 - e); p.rz = (ai.gr || 0) * (1 - e);
+    p.py = lerp(ai.gy0 ?? p.groundY + LIE_H, p.groundY + HIP_H * p.scale, e);
+    p.px = p.position.x; p.pz = p.position.z; p.ry = p.heading;
+    p.rootY = 0; p.vx = 0; p.vz = 0; p.speed = 0; p.velocity?.set?.(0, 0, 0);
+    if (k >= 1 || ai.t > 3) { p.rx = 0; p.rz = 0; ai.afterGetup = null; p.state = 'idle'; ai.t = 0; }
   }
   _sGetup(p, dt) {
     const ai = p.ai;

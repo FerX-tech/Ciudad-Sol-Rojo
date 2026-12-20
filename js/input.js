@@ -23,6 +23,15 @@ const ACTIONS = {
   mission: { keys: ['Enter', 'NumpadEnter'], pad: [14] }, // D-pad left (A also skips cutscenes)
 };
 
+// Discrete actions whose presses are buffered: a press that nobody could act on yet (e.g. F in the last frames of a
+// cutscene, or Space a moment before landing) stays available for BUFFER_S and fires once, on the first frame a
+// consumer reads it. Every reader of that frame sees it (same semantics as a live press), later frames do not.
+// Older presses expire, so keys mashed during a long cutscene never fire afterwards.
+const BUFFERED = { enter: 1, interact: 1, jump: 1, weaponNext: 1, weaponPrev: 1, mission: 1 };
+const BUFFER_S = 0.35;
+// sources that are not buffered: Q / LB taps are resolved by combat itself from pressed/released (tap vs hold-wheel)
+const NO_BUFFER = { weaponPrev: { keys: ['KeyQ'], pad: [4] } };
+
 export class Input {
   constructor(G) {
     this.G = G;
@@ -40,6 +49,12 @@ export class Input {
     this._muted = false; this._stash = null;
     this.lockUnavailable = false;   // pointer lock refused by the browser/sandbox -> unlocked mouse-look fallback
     this._lockFails = 0; this._gestureReq = false; this._swallow = false;
+    // press buffer (see BUFFERED): clock in clamped frame seconds (real time at normal frame rates, frame-based
+    // when the page crawls, so a buffered press survives at least ~7 rendered frames)
+    this._clock = 0; this._frame = 0; this._lastMs = 0;
+    this._buf = {};               // name -> { t, used: frame it fired on (-1 = not yet) }
+    this._digitBuf = null;        // { d, t, used }
+    this._consumed = new Set();   // actions consumed for the rest of this frame (input.consume)
   }
 
   async init() {
@@ -109,6 +124,13 @@ export class Input {
   // called first each frame
   update() {
     if (this._muted) this.mute(false);
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const rd = this.G.time?.realDt;
+    const fdt = Number.isFinite(rd) && rd > 0 ? rd : (this._lastMs ? (nowMs - this._lastMs) / 1000 : 0);
+    this._lastMs = nowMs;
+    this._clock += Math.min(0.05, Math.max(0, fdt));
+    this._frame++;
+    this._consumed.clear();
     const m = this.mouse;
     m.dx = this._acc.dx; m.dy = this._acc.dy; m.wheel = this._acc.wheel;
     m.leftPressed = this._acc.lp; m.rightPressed = this._acc.rp;
@@ -128,7 +150,44 @@ export class Input {
       b.forEach((v, i) => { if (v && !this.padPrev[i]) this.padPressed.add(i); });
       this.padPrev = b;
     }
+    this._recordPresses();
   }
+
+  // store this frame's discrete presses in the buffer (keyboard, gamepad, touch buttons, digit slots)
+  _recordPresses() {
+    const driving = !!this.G.player?.vehicle;
+    for (const name in BUFFERED) {
+      // Space / A is the handbrake while driving: a handbrake tap must not turn into a jump right after getting out
+      if (name === 'jump' && driving) continue;
+      const a = ACTIONS[name], ex = NO_BUFFER[name];
+      let hit = a.keys.some((k) => this._pressedNow.has(k) && !(ex?.keys?.includes(k)));
+      if (!hit && a.pad) hit = a.pad.some((i) => this.padPressed.has(i) && !(ex?.pad?.includes(i)));
+      if (!hit) hit = this.touch.pressed.has(name);
+      if (hit) this._buf[name] = { t: this._clock, used: -1 };
+    }
+    if (this._digit) this._digitBuf = { d: this._digit, t: this._clock, used: -1 };
+  }
+  // a buffered press is live if it is fresh and has not fired on an earlier frame
+  _takeBuffered(e) {
+    if (!e || this._muted) return false;
+    if (e.used === this._frame) return true;
+    if (e.used !== -1 || this._clock - e.t > BUFFER_S + 1e-6) return false;
+    e.used = this._frame;
+    return true;
+  }
+  // Drop pending (buffered) presses of the given actions and ignore them for the rest of this frame, e.g. the key
+  // that skipped a cutscene must not also jump / skip again once control returns. No names = every action.
+  consume(...names) {
+    if (!names.length) names = Object.keys(ACTIONS);
+    for (const n of names) {
+      this._consumed.add(n);
+      const e = this._buf[n];
+      if (e) e.used = -2;
+    }
+    if (names.includes('weaponNext') || names.length === Object.keys(ACTIONS).length) this._digitBuf = null;
+  }
+  // forget every buffered press (keeps this frame's live presses)
+  clearBuffer() { this._buf = {}; this._digitBuf = null; }
 
   // Must be called at end of frame by main (no-op kept for API symmetry)
   endFrame() {}
@@ -185,6 +244,11 @@ export class Input {
   action(name) {
     const a = ACTIONS[name];
     if (!a) return false;
+    if (this._consumed.has(name)) return false;
+    if (BUFFERED[name] && !this._muted) {
+      const e = this._buf[name];
+      if (this._takeBuffered(e)) return true;   // covers this frame's live presses too (recorded in update)
+    }
     if (a.keys.some((k) => this.pressed(k))) return true;
     if (a.mouse === 'left' && this.mouse.leftPressed) return true;
     if (a.mouse === 'right' && this.mouse.rightPressed) return true;
@@ -229,7 +293,19 @@ export class Input {
     return { throttle: Math.max(-1, Math.min(1, throttle)), steer: Math.max(-1, Math.min(1, steer)) };
   }
 
-  weaponSlot() { return this._digit; }
+  weaponSlot() {
+    if (this._muted) return 0;
+    const b = this._digitBuf;
+    if (b && this._takeBuffered(b)) return b.d;
+    return this._digit;
+  }
+
+  // Feed a one-shot press of a named action, as if its touch button was tapped (used by on-screen UI such as the
+  // HUD's "tap to skip" / "tap here" prompts). It is seen on the next frame, like any other press.
+  touchPress(name) {
+    if (!ACTIONS[name]) return;
+    this._touchAccPressed.add(name);
+  }
 
   _setupTouch() {
     const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
@@ -237,6 +313,8 @@ export class Input {
     const root = document.getElementById('touch');
     if (!root) return;
     root.hidden = false;
+    const top = document.getElementById('touch-top');
+    if (top) top.hidden = false;
     this.touch.active = true;
     const stick = root.querySelector('.stick'), knob = root.querySelector('.knob');
     let stickId = null, lookId = null, lx = 0, ly = 0;
@@ -267,10 +345,12 @@ export class Input {
       const t = e.changedTouches[0];
       if (lookId === null && t.clientX > innerWidth * 0.35) { lookId = t.identifier; lx = t.clientX; ly = t.clientY; }
     }, { passive: true });
-    for (const b of root.querySelectorAll('[data-act]')) {
+    const btns = [...root.querySelectorAll('[data-act]'), ...(top ? top.querySelectorAll('[data-act]') : [])];
+    for (const b of btns) {
       const act = b.dataset.act;
       b.addEventListener('touchstart', (e) => { e.preventDefault(); this.touch.buttons.add(act); this._touchAccPressed.add(act); }, { passive: false });
-      b.addEventListener('touchend', (e) => { e.preventDefault(); this.touch.buttons.delete(act); }, { passive: false });
+      const up = (e) => { e.preventDefault(); this.touch.buttons.delete(act); };
+      b.addEventListener('touchend', up, { passive: false }); b.addEventListener('touchcancel', up, { passive: false });
     }
   }
 }

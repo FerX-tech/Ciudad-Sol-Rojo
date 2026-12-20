@@ -71,6 +71,16 @@ const INTRO_LINES = [
   ['Marisol', 'Y, por favor, no llames la atención el primer día. Los Tiburones tienen ojos en todas partes.', 4600],
 ];
 
+// touch screens: key caps in hints become the on-screen button that does the same thing; "Pulsa Intro" prompts become
+// tappable ("Toca aquí"). Keys with no touch equivalent keep their key cap.
+const TOUCH_KEYS = { F: 'COCHE', Espacio: 'SALTO', 'Mayús': 'CORRER', 'Clic izq.': 'DISP.', 'Clic der.': 'APUNT.', Rueda: 'ARMA', E: 'ARMA', Q: 'ARMA', M: 'MAPA', Esc: 'PAUSA', P: 'PAUSA', 'Esc / P': 'PAUSA' };
+let TOUCH = false;
+const CONTROLS_TOUCH = [
+  ['Joystick', 'Moverse · acelerar (arriba) / frenar (abajo) / girar'], ['Arrastrar a la derecha', 'Mirar / cámara'], ['CORRER', 'Correr (mantener)'],
+  ['SALTO', 'Saltar · freno de mano'], ['COCHE', 'Entrar / salir del vehículo'], ['DISP. · APUNT.', 'Disparar · apuntar'], ['ARMA', 'Cambiar de arma'],
+  ['Botón mapa', 'Mapa (arriba a la derecha)'], ['Botón ☰', 'Pausa'], ['Tocar la pantalla', 'Saltar escena · aceptar avisos «Toca aquí»'],
+];
+
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // "{texto}" -> highlighted, "[F]" -> key cap, "Pulsa F para" -> key cap
 function fmt(text) {
@@ -78,6 +88,10 @@ function fmt(text) {
   s = s.replace(/\[([^\]]{1,14})\]/g, '<kbd>$1</kbd>');
   s = s.replace(/\b(Pulsa|Mantén|pulsa|mantén|Usa|usa)\s+((?:[A-ZÑ0-9]{1,3}|Espacio|Mayús|Intro|Esc|Tab|Clic izq\.|Clic der\.|Rueda)(?:\/[A-Z0-9]{1,3})?)(?=[\s,.;:)]|$)/g, '$1 <kbd>$2</kbd>');
   s = s.replace(/\{([^}]{1,60})\}/g, '<b class="hl">$1</b>');
+  if (TOUCH) {
+    s = s.replace(/\b(Pulsa|pulsa)\s+<kbd>Intro<\/kbd>/g, (m, w) => (w === 'Pulsa' ? 'Toca aquí' : 'toca aquí'));
+    s = s.replace(/<kbd>([^<]{1,14})<\/kbd>/g, (m, k) => (TOUCH_KEYS[k] ? `<kbd>${TOUCH_KEYS[k]}</kbd>` : m));
+  }
   return s;
 }
 const pad2 = (n) => (n < 10 ? '0' : '') + n;
@@ -275,7 +289,11 @@ const CSS = `
 /* phase visibility */
 #sr-game{transition:opacity .35s}
 body:not([data-phase=playing]):not([data-phase=cutscene]):not([data-phase=dead]):not([data-phase=busted]) #sr-game{opacity:0;visibility:hidden}
-body[data-phase=dead] #sr-game .sr-hide-dead,body[data-phase=busted] #sr-game .sr-hide-dead,body[data-phase=cutscene] #sr-game .sr-hide-cut{opacity:0!important;visibility:hidden}
+/* letterboxed moments (death / arrest, cutscenes, big messages with cinematic bars) fade the gameplay HUD out so
+   nothing sits on the black bars; it comes back with each element's own transition */
+body[data-phase=dead] #sr-game .sr-hide-dead,body[data-phase=busted] #sr-game .sr-hide-dead,body.sr-bigbars #sr-game .sr-hide-dead,body.sr-black #sr-game .sr-hide-dead,body[data-phase=cutscene] #sr-game .sr-hide-cut{opacity:0!important;visibility:hidden;pointer-events:none;transition:opacity .3s,visibility 0s .3s}
+#sr-tr{transition:opacity .35s}
+body[data-phase=dead] #sr-sub,body[data-phase=busted] #sr-sub,body.sr-bigbars #sr-sub{bottom:calc(11vh + 14px)}
 body:not([data-phase=title]) #sr-title{opacity:0;visibility:hidden;pointer-events:none}
 body:not([data-phase=paused]) #sr-pause{opacity:0;visibility:hidden;pointer-events:none}
 body:not([data-phase=map]) #sr-map{opacity:0;visibility:hidden;pointer-events:none}
@@ -445,7 +463,8 @@ body[data-phase=cutscene] #sr-cine .lb{transform:none}
 #sr-shop .more.up{top:0;background:linear-gradient(0deg,transparent,rgba(14,7,26,.98) 70%)}
 #sr-shop.ovf-b .more.dn,#sr-shop.ovf-t .more.up{display:grid}
 #sr-shop li{display:flex;justify-content:space-between;gap:8px;padding:9px 16px;font:600 19px "Barlow Condensed","Arial Narrow",Arial,sans-serif;cursor:pointer;border-left:3px solid transparent}
-#sr-shop li .p{color:#7dffa8}
+#sr-shop li>span:first-child{flex:1 1 auto;min-width:0}
+#sr-shop li .p{color:#7dffa8;flex:none;white-space:nowrap;text-align:right}
 #sr-shop li.dis .p{color:#ff6a7a}
 #sr-shop li.sel{background:linear-gradient(90deg,rgba(255,122,61,.35),rgba(255,61,139,.08));border-left-color:#ff7a3d}
 #sr-shop .info{padding:16px 18px;font:500 17px/1.35 Barlow,sans-serif;display:flex;flex-direction:column;gap:10px}
@@ -643,6 +662,66 @@ body[data-phase=cutscene] #sr-cine .lb{transform:none}
 #sr-pause .sr-ctrl{max-height:none;overflow:visible}
 #hud.touch #sr-help,#hud.touch #sr-notes{left:calc(var(--pad) + var(--rs) + 14px)}
 #hud.touch #sr-speedo{bottom:auto;top:calc(var(--pad) + 190px);transform:scale(.6);transform-origin:top right}
+/* phones (portrait): top row = radar | timer | status column; help & notes drop below the radar so they never cover
+   the money / weapon column, the speedometer sits under the police chatter, location & radio toasts stay clear of
+   the touch buttons; the shop becomes a single column that ends above them */
+@media (max-width:760px){
+ #sr-timer{font-size:28px;padding:3px 10px 5px}#sr-timer small{font-size:9px;letter-spacing:.2em}
+ #hud.touch #sr-help,#hud.touch #sr-notes{left:var(--pad);top:calc(var(--pad) + var(--rs) + 30px);max-width:calc(60vw - 2 * var(--pad))}
+ #hud.touch #sr-notes.below{top:calc(var(--pad) + var(--rs) + 38px + var(--helpH,0px))}
+ #hud.touch #sr-chat{max-width:40vw}
+ #hud.touch #sr-speedo{top:calc(var(--pad) + var(--rs) + 176px)}
+ #hud.touch #sr-loc,#hud.touch #sr-loc.car,#hud.touch.objon #sr-loc:not(.car){bottom:calc(var(--pad) + 176px + var(--objH,40px) + 14px)}
+ #hud.touch #sr-radio{top:34vh}
+ body.sr-shopon #sr-tr,body.sr-shopon #sr-radar,body.sr-shopon #sr-speedo{opacity:0!important}
+ #sr-shop,#sr-shop.on{top:var(--pad);transform:translateX(-50%);width:calc(100vw - 2 * var(--pad))}
+ #sr-shop .hd{padding:12px 16px 10px}#sr-shop .hd h2{font-size:28px}#sr-shop .hd p{font-size:12px;letter-spacing:.1em}
+ #sr-shop .body{grid-template-columns:1fr;min-height:0}
+ #sr-shop ul{border-right:0;border-bottom:1px solid var(--line);max-height:max(120px,calc(100vh - 290px))}
+ #hud.touch #sr-shop ul{max-height:max(120px,calc(100vh - 460px))}
+ #sr-shop li{font-size:17px;padding:8px 14px}
+ #sr-shop.ovf-b .more.dn,#sr-shop.ovf-t .more.up{display:none}
+ #sr-shop.ovf-b ul{-webkit-mask-image:linear-gradient(180deg,#000 calc(100% - 34px),transparent);mask-image:linear-gradient(180deg,#000 calc(100% - 34px),transparent)}
+ #sr-shop .info{padding:10px 14px 12px;gap:6px;font-size:15px}#sr-shop .info h3{font-size:22px}#sr-shop .info .pr{font-size:22px}#sr-shop .info svg{display:none}
+ #sr-shop .ft{flex-wrap:wrap;gap:2px 12px;font-size:13px}
+}
+/* ---------- touch screens: close buttons, tappable prompts, map zoom buttons ---------- */
+.sr-x{position:absolute;right:10px;top:50%;transform:translateY(-50%);width:40px;height:40px;display:grid;place-items:center;padding:0;border-radius:50%;border:2px solid #fff9;background:#0006;color:#fff;font:700 19px/1 Barlow,Arial,sans-serif;cursor:pointer;pointer-events:auto}
+.sr-x:hover,.sr-x:active{background:#ff3d8b}
+#sr-shop .hd{position:relative;padding-right:60px}
+#sr-map .top{padding-right:64px}
+#sr-shop .info .buy{margin-top:2px;padding:10px 14px;border:0;border-radius:4px;background:var(--grad);color:#fff;font:700 19px "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.08em;text-transform:uppercase;cursor:pointer}
+#sr-shop .info .buy.dis{background:#ffffff1f;color:#ffb3bd}
+#sr-map .zbtns{position:absolute;right:12px;bottom:calc(var(--mb) + 100px);display:flex;flex-direction:column;gap:8px;pointer-events:auto}
+#sr-map .zbtns button{width:46px;height:46px;border-radius:50%;border:2px solid #fff8;background:rgba(14,7,26,.85);color:#fff;font:700 24px/1 Barlow,Arial,sans-serif;padding:0}
+#sr-map .zbtns button:active{background:#ff3d8b}
+#sr-map:not(.leg-closed):not(.leg-overlay) .zbtns{right:236px}
+#sr-map .legend .coll{cursor:pointer}
+#sr-map .help b{color:#ffb38a}
+#sr-help.tap.on{pointer-events:auto;cursor:pointer;border-left-color:#2de2e6;box-shadow:0 0 0 2px #2de2e688,0 6px 18px #0007}
+#hud.touch #sr-skip{top:auto;bottom:calc(var(--pad) + 6px);right:50%;transform:translateX(50%);padding:9px 18px;font-size:15px;white-space:nowrap;pointer-events:none}
+#hud.touch #sr-skip b{font-size:20px;line-height:.8}
+/* the top-right touch row (index.html #touch-top: map + pause) sits over the status column on phones: move it down */
+@media (max-width:760px){
+ #hud.touch #sr-tr{top:calc(var(--pad) + 46px)}
+ #hud.touch #sr-speedo{top:calc(var(--pad) + var(--rs) + 222px)}
+ #hud.touch #sr-shop ul{max-height:max(120px,calc(100vh - 340px))}
+}
+/* short landscape screens (phones on their side): the shop sits at the top and fits the height (the touch buttons are
+   hidden while it is open, index.html), two columns, no weapon picture */
+@media (max-height:520px){
+ body.sr-shopon #sr-tr,body.sr-shopon #sr-radar,body.sr-shopon #sr-speedo{opacity:0!important}
+ #sr-shop,#sr-shop.on{top:6px;transform:translateX(-50%);width:min(760px,calc(100vw - 2 * var(--pad)))}
+ #sr-shop .hd{padding:8px 60px 7px 16px}#sr-shop .hd h2{font-size:26px}#sr-shop .hd p{font-size:12px;letter-spacing:.1em}
+ #sr-shop .body{min-height:0}
+ #sr-shop ul{max-height:max(110px,calc(100vh - 140px))}
+ #sr-shop li{font-size:17px;padding:6px 14px}
+ #sr-shop .info{padding:10px 14px;gap:6px;font-size:15px}#sr-shop .info h3{font-size:22px}#sr-shop .info .pr{font-size:20px}#sr-shop .info svg{display:none}
+ #sr-shop .info .buy{padding:7px 12px;font-size:16px}
+ #sr-shop .ft{padding:6px 14px;font-size:13px}#sr-shop .ft .m{font-size:17px}
+ #hud.touch #sr-skip{bottom:3px;padding:5px 14px;font-size:13px}
+}
+/* wider screens: the touch row sits left of the status column instead (index.html), nothing moves */
 `;
 
 // ------------------------------------------------------------------------------------------
@@ -804,6 +883,8 @@ export class HUD {
     style.id = 'sr-hud-style';
     style.textContent = CSS;
     document.head.appendChild(style);
+    this.touch = TOUCH = !!(G.input?.touch?.active || matchMedia('(pointer: coarse)').matches);
+    if (this.touch) this.root.classList.add('touch');
     this._build();
     this._buildRadarBase();
     this._bindEvents();
@@ -812,7 +893,32 @@ export class HUD {
     this._resize();
     addEventListener('resize', () => this._resize());
     addEventListener('keydown', (e) => this._onKey(e), true);
-    if (G.input?.touch?.active || matchMedia('(pointer: coarse)').matches) this.root.classList.add('touch');
+    if (this.touch) this._setupTouchUI();
+  }
+
+  // touch-only extras: tap anywhere to skip a cutscene; "Toca aquí" help prompts feed the mission key (Intro)
+  _setupTouchUI() {
+    const G = this.G;
+    let t0 = null;
+    const onUI = (el) => !!el?.closest?.('#touch-top, #touch, .ui, #sr-help.tap');
+    addEventListener('touchstart', (e) => {
+      const t = e.changedTouches[0];
+      t0 = t && !onUI(e.target) ? { x: t.clientX, y: t.clientY, ms: performance.now(), id: t.identifier } : null;
+    }, { passive: true, capture: true });
+    addEventListener('touchend', (e) => {
+      const s0 = t0; t0 = null;
+      if (!s0) return;
+      const t = [...e.changedTouches].find((x) => x.identifier === s0.id);
+      if (!t || Math.hypot(t.clientX - s0.x, t.clientY - s0.y) > 24 || performance.now() - s0.ms > 700) return;
+      const cut = G.state.phase === 'cutscene' || this.el.skip.classList.contains('force');
+      if (cut) G.input?.touchPress?.('mission');
+    }, { passive: true, capture: true });
+    this.el.help.addEventListener('click', (e) => {
+      if (!this.el.help.classList.contains('tap')) return;
+      e.stopPropagation();
+      G.input?.touchPress?.('mission');
+      this._uiSound('select');
+    });
   }
 
   _build() {
@@ -838,24 +944,26 @@ export class HUD {
   </div>
   <div id="sr-help" class="sr-panel sr-hide-cut"></div>
   <div id="sr-notes" class="sr-hide-cut"></div>
-  <div id="sr-timer" class="sr-panel sr-ts sr-hide-dead"><small>TIEMPO</small><span>0:00</span></div>
-  <div id="sr-radio" class="sr-hide-dead"><div class="st"></div><div class="ge"></div><div class="eq"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
+  <div id="sr-timer" class="sr-panel sr-ts sr-hide-dead sr-hide-cut"><small>TIEMPO</small><span>0:00</span></div>
+  <div id="sr-radio" class="sr-hide-dead sr-hide-cut"><div class="st"></div><div class="ge"></div><div class="eq"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
   <div id="sr-cross"><i class="d"></i><i class="t"></i><i class="b"></i><i class="l"></i><i class="r"></i></div>
   <div id="sr-hit"><i></i><i></i><i></i><i></i></div>
   <div id="sr-loc" class="sr-hide-dead sr-hide-cut sr-ts"><div class="d"></div><div class="s"></div></div>
   <div id="sr-speedo" class="sr-hide-dead sr-hide-cut"></div>
-  <div id="sr-obj" class="sr-panel off sr-hide-dead"><span class="dia"></span><span class="txt"></span><span class="dist"></span></div>
+  <div id="sr-obj" class="sr-panel off sr-hide-dead sr-hide-cut"><span class="dia"></span><span class="txt"></span><span class="dist"></span></div>
   <div id="sr-sub" class="off sr-ts"></div>
-  <div id="sr-skip"><kbd>Intro</kbd><span>Saltar escena</span></div>
+  <div id="sr-skip">${TOUCH ? '<span>Toca para saltar</span><b>»</b>' : '<kbd>Intro</kbd><span>Saltar escena</span>'}</div>
   <div id="sr-fps"></div>
 </div>
 <div id="sr-big"><div class="lb t"></div><div class="lb b"></div><div class="band"><div class="title"></div><div class="rule"></div><div class="sub"></div></div></div>
-<div id="sr-shop" class="ui"><div class="hd"><h2></h2><p></p></div><div class="body"><ul></ul><div class="info"></div><div class="more up">▲</div><div class="more dn">▼</div></div>
-  <div class="ft"><span><kbd>↑</kbd><kbd>↓</kbd> Elegir · <kbd>Intro</kbd> Comprar · <kbd>Esc</kbd> Salir</span><span class="m"></span></div></div>
+<div id="sr-shop" class="ui"><div class="hd"><h2></h2><p></p><button class="sr-x" aria-label="Salir">✕</button></div><div class="body"><ul></ul><div class="info"></div><div class="more up">▲</div><div class="more dn">▼</div></div>
+  <div class="ft"><span>${TOUCH ? 'Toca un artículo para verlo · otra vez o <b>Comprar</b> para comprarlo' : '<kbd>↑</kbd><kbd>↓</kbd> Elegir · <kbd>Intro</kbd> Comprar · <kbd>Esc</kbd> Salir'}</span><span class="m"></span></div></div>
 <div id="sr-map" class="ui"><canvas></canvas>
-  <div class="top"><div class="ttl"><h2>PUERTO PALMERA</h2><p>Mapa de la ciudad</p></div><div class="meta"><div class="sr-prog prog"></div><div class="cursor"></div></div></div>
+  <div class="top"><div class="ttl"><h2>PUERTO PALMERA</h2><p>Mapa de la ciudad</p></div><div class="meta"><div class="sr-prog prog"></div><div class="cursor"></div></div><button class="sr-x" aria-label="Cerrar mapa">✕</button></div>
   <div class="legend sr-panel"></div>
-  <div class="help"><span><kbd>Arrastrar</kbd>/<kbd>WASD</kbd> mover</span><span><kbd>Rueda</kbd> zoom</span><span><kbd>Clic der.</kbd> marcar destino</span><span><kbd>Espacio</kbd> centrar en ti</span><span><kbd>Tab</kbd> coleccionables</span><span><kbd>L</kbd> leyenda</span><span><kbd>M</kbd>/<kbd>Esc</kbd> cerrar</span></div>
+  ${TOUCH ? '<div class="zbtns"><button data-z="in" aria-label="Acercar">+</button><button data-z="out" aria-label="Alejar">−</button><button data-z="me" aria-label="Centrar en ti">◎</button></div>' : ''}
+  <div class="help">${TOUCH ? '<span>Arrastra para mover</span><span>Pellizca o <b>+</b>/<b>−</b> zoom</span><span>Mantén pulsado para marcar destino</span><span><b>◎</b> centrar en ti</span><span><b>✕</b> cerrar</span>'
+    : '<span><kbd>Arrastrar</kbd>/<kbd>WASD</kbd> mover</span><span><kbd>Rueda</kbd> zoom</span><span><kbd>Clic der.</kbd> marcar destino</span><span><kbd>Espacio</kbd> centrar en ti</span><span><kbd>Tab</kbd> coleccionables</span><span><kbd>L</kbd> leyenda</span><span><kbd>M</kbd>/<kbd>Esc</kbd> cerrar</span>'}</div>
 </div>
 <div id="sr-pause" class="ui"></div>
 <div id="sr-title" class="ui"></div>`;
@@ -921,7 +1029,8 @@ export class HUD {
     ev.on('ready', () => { this._refreshTitle(); if (!this.roadsDrawn) this._buildRadarBase(); });
     ev.on('radio', (e) => this._showRadio(e?.name || 'Radio', e?.genre, e?.index));
     ev.on('player:enteredVehicle', (e) => {
-      this._tutorial('car', '[W]/[S] acelerar y frenar · [Espacio] freno de mano · [R] emisora · [C] cámara · [F] salir', 5500, 1.2, () => !!this.G.player?.vehicle);
+      this._tutorial('car', TOUCH ? 'Joystick: arriba acelera, abajo frena, a los lados gira · [SALTO] freno de mano · [COCHE] salir'
+        : '[W]/[S] acelerar y frenar · [Espacio] freno de mano · [R] emisora · [C] cámara · [F] salir', 5500, 1.2, () => !!this.G.player?.vehicle);
     });
     ev.on('player:respawned', () => { this.el.lowhp.classList.remove('on'); document.body.classList.remove('sr-lowhp'); this._lastHealth = null; });
     ev.on('player:died', () => this._closeShop(true));
@@ -1022,8 +1131,14 @@ export class HUD {
 <div class="panel sr-panel" data-p="controls"></div>
 <div class="panel sr-panel" data-p="settings"><h3>AJUSTES</h3><div class="sr-menu"></div><div class="sr-note-s q"></div></div>
 <div class="confirm sr-panel"><h3>¿EMPEZAR DE CERO?</h3><p>Se sobrescribirá tu partida guardada: perderás el progreso de la historia, el dinero y las armas.</p><div class="sr-menu"></div></div>
-<div class="press">Pulsa <kbd>Intro</kbd> para empezar</div>
-<div class="foot"><span>↑ ↓ Navegar · Intro Elegir</span><span>v1.0 · Hecho en el navegador</span></div>`;
+<div class="press">${TOUCH ? 'Toca para empezar' : 'Pulsa <kbd>Intro</kbd> para empezar'}</div>
+<div class="foot"><span>${TOUCH ? 'Toca una opción para elegirla' : '↑ ↓ Navegar · Intro Elegir'}</span><span>v1.0 · Hecho en el navegador</span></div>`;
+    // touch: "Toca para empezar" - a tap on the background (not on a menu / panel) picks the highlighted option
+    if (TOUCH) T.addEventListener('click', (e) => {
+      if (this.G.state.phase !== 'title' || e.target.closest('.sr-menu, .panel, .confirm, button, a')) return;
+      if (this._titlePanel) { if (this._titlePanel !== 'confirm') { this._titleShow(null); this._uiSound('back'); } return; }
+      this.titleMenu.activate(0);
+    });
     this.titleMenu = new MenuList(T.querySelector('.menuwrap .sr-menu'), this);
     this.titleSettings = new MenuList(T.querySelector('[data-p=settings] .sr-menu'), this);
     this.titleConfirm = new MenuList(T.querySelector('.confirm .sr-menu'), this);
@@ -1123,9 +1238,19 @@ export class HUD {
         if (i === 2 && last) last.onStart = () => { this.notify('Llamada entrante: {Marisol «La Jefa» Duarte}', 3000); G.audio?.play?.('ui'); };
       });
       // runs when the call ends or is cut short (e.g. the player walks into Mission 1 during the call)
+      // The movement hint is only for a player who is still standing around: not once a mission / cutscene has started
+      // (walking into Mission 1 during the call cuts it short) or Nico is driving, and not if he already walked off.
+      const sp = G.player?.position ? { x: G.player.position.x, z: G.player.position.z } : null;
+      const idle = () => {
+        const M = G.missions, P = G.player;
+        if (M?.run || M?.cut || M?._seq || M?.side || P?.vehicle || G.state.phase === 'cutscene') return false;
+        return !(sp && P?.position && Math.hypot(P.position.x - sp.x, P.position.z - sp.z) > 12);
+      };
       if (last) last.onEnd = () => {
         G.events?.emit?.('intro:done', {});
-        this._tutorial('move', 'Usa [W][A][S][D] para moverte, el ratón para mirar y [Mayús] para correr. Pulsa [M] para ver el mapa.', 7000, 0.4);
+        if (!idle()) return;
+        this._tutorial('move', TOUCH ? 'Mueve el {joystick} para andar, arrastra en la parte derecha de la pantalla para mirar y mantén [CORRER] para correr. El botón de arriba a la derecha abre el {mapa}.'
+          : 'Usa [W][A][S][D] para moverte, el ratón para mirar y [Mayús] para correr. Pulsa [M] para ver el mapa.', 7000, 0.4, idle);
       };
     }, 2600);
     G.events?.emit?.('intro:start', {});
@@ -1153,7 +1278,7 @@ export class HUD {
   }
   _controlsHTML() {
     const col = (title, rows) => `<div class="col"><h4>${title}</h4>${rows.map(([k, d]) => `<div class="row"><span>${esc(k)}</span><span>${esc(d)}</span></div>`).join('')}</div>`;
-    return `<h3>CONTROLES</h3><div class="sr-ctrl">${col('TECLADO Y RATÓN', CONTROLS_KB)}${col('MANDO', CONTROLS_PAD)}</div>`;
+    return `<h3>CONTROLES</h3><div class="sr-ctrl">${TOUCH ? col('PANTALLA TÁCTIL', CONTROLS_TOUCH) : ''}${col('TECLADO Y RATÓN', CONTROLS_KB)}${col('MANDO', CONTROLS_PAD)}</div>`;
   }
 
   // ---------------------------------------------------------------- pause menu
@@ -1163,7 +1288,7 @@ export class HUD {
 <div class="hdr"><h1>PAUSA</h1><p>Puerto Palmera</p><div class="sr-prog"></div></div>
 <div class="menuwrap"><div class="sr-menu main"></div><div class="sr-menu settings" style="display:none"></div><div class="sr-note-s hint"></div><div class="sr-note-s q"></div></div>
 <div class="side sr-panel"></div>
-<div class="foot"><span><kbd>↑</kbd><kbd>↓</kbd> Navegar</span><span><kbd>Intro</kbd> Elegir</span><span><kbd>Esc</kbd> Volver</span><span class="pg"><kbd>Re Pág</kbd><kbd>Av Pág</kbd> Desplazar</span></div>`;
+<div class="foot">${TOUCH ? '<span>Toca una opción para elegirla</span>' : '<span><kbd>↑</kbd><kbd>↓</kbd> Navegar</span><span><kbd>Intro</kbd> Elegir</span><span><kbd>Esc</kbd> Volver</span><span class="pg"><kbd>Re Pág</kbd><kbd>Av Pág</kbd> Desplazar</span>'}</div>`;
     const side = P.querySelector('.side');
     side.addEventListener('scroll', () => this._pauseOverflow(), { passive: true });
     this.pauseMain = new MenuList(P.querySelector('.sr-menu.main'), this);
@@ -1217,7 +1342,7 @@ export class HUD {
     const P = this.el.pause;
     P.dataset.page = page;
     const hint = P.querySelector('.menuwrap .hint');
-    if (hint) hint.innerHTML = page === 'settings' ? 'Usa <kbd>←</kbd> <kbd>→</kbd> para cambiar valores. La sensibilidad, el volumen y el eje Y se aplican al instante.' : '';
+    if (hint) hint.innerHTML = page === 'settings' ? (TOUCH ? 'Toca una opción para cambiarla o arrastra los deslizadores.' : 'Usa <kbd>←</kbd> <kbd>→</kbd> para cambiar valores.') + ' La sensibilidad, el volumen y el eje Y se aplican al instante.' : '';
     const main = P.querySelector('.sr-menu.main'), set = P.querySelector('.sr-menu.settings');
     main.style.display = page === 'main' || page === 'controls' || page === 'confirm' ? '' : 'none';
     set.style.display = page === 'settings' ? '' : 'none';
@@ -1354,11 +1479,13 @@ export class HUD {
     const h = this._help;
     // the cutscene skip hint has its own prompt (#sr-skip, visible only while a cutscene plays)
     if (text && /saltar la escena/i.test(text)) return;
-    if (!text) { h.until = 0; h.text = ''; this.el.help.classList.remove('on'); this.el.notes.classList.remove('below'); return; }
+    if (!text) { h.until = 0; h.text = ''; this.el.help.classList.remove('on', 'tap'); this.el.notes.classList.remove('below'); return; }
     h.until = this._now + ms / 1000; h.ext = true;
     if (h.text !== text) {
       h.text = text;
       this.el.help.innerHTML = fmt(text);
+      // touch: a "Pulsa Intro para …" prompt is a button (tap = the mission key)
+      this.el.help.classList.toggle('tap', TOUCH && /\b(Pulsa|pulsa)\s+\[?Intro\b/.test(text));
       this.el.help.classList.remove('on'); void this.el.help.offsetWidth;
       this.G.audio?.play?.('ui', { volume: 0.2, pitch: 1.6 });
     }
@@ -1472,13 +1599,17 @@ export class HUD {
     el.style.setProperty('--bc', col);
     this.el.bigTitle.textContent = title || '';
     this.el.bigSub.textContent = sub || '';
-    el.querySelectorAll('.lb').forEach((b) => { b.style.display = opts.noBars ? 'none' : ''; });
+    // on touch screens the joystick / buttons stay up while playing: no cinematic bars under them (HUD stays too)
+    const noBars = !!opts.noBars || (!!this.G.input?.touch?.active && this.G.state.phase === 'playing');
+    el.querySelectorAll('.lb').forEach((b) => { b.style.display = noBars ? 'none' : ''; });
     el.classList.remove('on'); void el.offsetWidth; el.classList.add('on');
     B.until = performance.now() + ms; B.desat = !opts.noDesat;
     document.body.classList.toggle('sr-desat', B.desat);
     document.body.classList.add('sr-bigon');
+    // cinematic bars: radar / weapon / money / objective / speedometer step aside until the message is gone
+    document.body.classList.toggle('sr-bigbars', !noBars);
   }
-  _hideBig() { this._big.until = 0; this.el.big.classList.remove('on'); document.body.classList.remove('sr-desat', 'sr-bigon'); }
+  _hideBig() { this._big.until = 0; this.el.big.classList.remove('on'); document.body.classList.remove('sr-desat', 'sr-bigon', 'sr-bigbars'); }
 
   showTimer(seconds, label) {
     const T = this._timer;
@@ -1526,6 +1657,7 @@ export class HUD {
     G.input?.unlock?.();
     const el = this.el.shop;
     el.querySelector('.hd h2').textContent = opts.title || 'ARMERÍA PLOMO';
+    el.querySelector('.hd .sr-x').onclick = (e) => { e.stopPropagation(); this._closeShop(); };
     el.querySelector('.hd p').textContent = opts.subtitle || 'Género de calidad · sin preguntas';
     this._renderShop();
     el.classList.add('on');
@@ -1544,19 +1676,33 @@ export class HUD {
     ul.innerHTML = S.items.map((it, i) => {
       const owned = it.owned || it.disabled;
       const price = it.price > 0 ? formatMoney(it.price) : (it.price === 0 ? 'Gratis' : '');
-      return `<li data-i="${i}" class="${i === S.sel ? 'sel' : ''} ${it.price > money && !owned ? 'dis' : ''}"><span>${esc(it.label)}</span><span class="p">${owned ? 'COMPRADO' : esc(price)}</span></li>`;
+      return `<li data-i="${i}" class="${i === S.sel ? 'sel' : ''} ${it.price > money && !owned ? 'dis' : ''}"><span>${esc(it.label ?? it.name ?? '')}</span><span class="p">${owned ? 'COMPRADO' : esc(price)}</span></li>`;
     }).join('') + `<li data-i="-1" class="${S.sel === S.items.length ? 'sel' : ''}"><span>Salir</span><span class="p"></span></li>`;
+    ul.onpointerdown = (e) => { this._shopPtr = e.pointerType; };
     ul.querySelectorAll('li').forEach((li) => {
       const i = +li.dataset.i;
-      li.onmouseenter = () => { const v = i < 0 ? S.items.length : i; if (S.sel !== v) { S.sel = v; this._renderShop(); this._uiSound('tick'); } };
-      li.onclick = () => { S.sel = i < 0 ? S.items.length : i; this._shopBuy(); };
+      li.onpointerenter = (e) => { if (e.pointerType !== 'mouse') return; const v = i < 0 ? S.items.length : i; if (S.sel !== v) { S.sel = v; this._renderShop(); this._uiSound('tick'); } };
+      li.onclick = () => {
+        const v = i < 0 ? S.items.length : i;
+        const touchy = this._shopPtr ? this._shopPtr !== 'mouse' : TOUCH;
+        this._shopPtr = null;
+        // touch has no hover: the first tap on an item only shows it (price, description), the next one buys
+        if (touchy && S.tapSel !== v && i >= 0) { S.sel = S.tapSel = v; this._renderShop(); this._uiSound('tick'); return; }
+        S.sel = v; this._shopBuy();
+      };
     });
     const it = S.items[S.sel];
     const info = el.querySelector('.info');
     if (it) {
       const wid = WEAPON_SVG[it.id] ? it.id : (WEAPON_SVG[it.weapon] ? it.weapon : null);
-      info.innerHTML = `<h3>${esc(it.label)}</h3>${wid ? `<svg viewBox="0 0 120 48">${WEAPON_SVG[wid]}</svg>` : ''}<div>${fmt(it.desc || '')}</div><div class="pr">${it.price > 0 ? formatMoney(it.price) : ''}</div>`;
-    } else info.innerHTML = '<h3>Salir</h3><div>Vuelve cuando quieras. Aquí no hacemos preguntas.</div>';
+      const owned = it.owned || it.disabled, poor = !owned && it.price > money;
+      const buy = !TOUCH ? '' : owned ? '<button class="buy dis" disabled>Ya lo tienes</button>'
+        : `<button class="buy${poor ? ' dis' : ''}">${poor ? 'Te faltan ' + formatMoney(it.price - money) : 'Comprar' + (it.price > 0 ? ' · ' + formatMoney(it.price) : '')}</button>`;
+      info.innerHTML = `<h3>${esc(it.label ?? it.name ?? '')}</h3>${wid ? `<svg viewBox="0 0 120 48">${WEAPON_SVG[wid]}</svg>` : ''}<div>${fmt(it.desc || '')}</div><div class="pr">${it.price > 0 ? formatMoney(it.price) : ''}</div>${buy}`;
+      const b = info.querySelector('button.buy:not([disabled])');
+      if (b) b.onclick = (e) => { e.stopPropagation(); this._shopBuy(); };
+    } else info.innerHTML = `<h3>Salir</h3><div>Vuelve cuando quieras. Aquí no hacemos preguntas.</div>${TOUCH ? '<button class="buy">Salir de la tienda</button>' : ''}`;
+    if (!it) { const b = info.querySelector('button.buy'); if (b) b.onclick = (e) => { e.stopPropagation(); this._closeShop(); }; }
     el.querySelector('.ft .m').textContent = formatMoney(money);
     const sel = ul.querySelector('li.sel'); sel?.scrollIntoView?.({ block: 'nearest' });
     this._shopOverflow();
@@ -1613,6 +1759,7 @@ export class HUD {
 
     // big message timeout (real time)
     if (this._big.until && nowMs > this._big.until) this._hideBig();
+    this._updateBlackout();
     this._updateGrade(rdt);
 
     if (ph === 'title') return;
@@ -1629,6 +1776,19 @@ export class HUD {
     if (this._timer.on && ph === 'playing') { this._timer.left = Math.max(0, this._timer.left - dt); this._renderTimer(); }
     if (G.settings.showFps) { this.el.fps.style.display = 'block'; if (((this._t * 4) | 0) !== this._cache.fpsT) { this._cache.fpsT = (this._t * 4) | 0; this.el.fps.textContent = (G.fps || 0) + ' FPS'; } }
     else if (this.el.fps.style.display !== 'none') this.el.fps.style.display = 'none';
+  }
+
+  // full-screen black layers (main.js respawn card #sr-fade, missions' #sr-msn-fade): while the picture is mostly
+  // black the gameplay HUD steps aside instead of floating over the location card
+  _updateBlackout() {
+    const els = this._fadeEls || (this._fadeEls = []);
+    if (els.length < 2 && (this._t - (this._fadeLook || -9)) > 1) {
+      this._fadeLook = this._t;
+      for (const id of ['sr-fade', 'sr-msn-fade']) { const e = document.getElementById(id); if (e && !els.includes(e)) els.push(e); }
+    }
+    let black = false;
+    for (const e of els) if (e.style.display !== 'none' && (+e.style.opacity || 0) > 0.6) black = true;
+    if (black !== !!this._cache.black) { this._cache.black = black; document.body.classList.toggle('sr-black', black); }
   }
 
   // colour grade of the 3D view (big-message desaturation, low health) through the world's output-pass uniforms
@@ -1764,7 +1924,7 @@ export class HUD {
     const aiming = G.state.phase === 'playing' && !G.player?.vehicle && (mode === 'aim' || (!!P?.isAiming && wid !== 'fist'));
     if (aiming !== cache.aim) {
       cache.aim = aiming; E.cross.classList.toggle('on', aiming);
-      if (aiming && wid !== 'fist') this._tutorial('aim', '[Clic izq.] dispara · [T] recarga · [Rueda] o [1]-[5] cambia de arma', 4500, 0);
+      if (aiming && wid !== 'fist') this._tutorial('aim', TOUCH ? '[DISP.] dispara · [ARMA] cambia de arma · recarga automática al vaciar el cargador' : '[Clic izq.] dispara · [T] recarga · [Rueda] o [1]-[5] cambia de arma', 4500, 0);
     }
     if (aiming) {
       const enemy = !!(CB?.aimTarget || CB?.aimingAtEnemy);
@@ -2168,21 +2328,59 @@ export class HUD {
   // ---------------------------------------------------------------- full map
   _setupMapInput() {
     const el = this.el.map, M = this._map;
-    let drag = null;
-    this.el.mapLegend.addEventListener('click', (e) => { if (e.target.closest('.hd')) this._toggleLegend(); });
+    let drag = null, pinch = null, press = null;
+    const ptrs = new Map();   // active pointers (touch: two fingers pinch-zoom)
+    this.el.mapLegend.addEventListener('click', (e) => {
+      if (e.target.closest('.hd')) this._toggleLegend();
+      else if (e.target.closest('.coll')) this._toggleCollectibles();
+    });
+    el.querySelector('.top .sr-x')?.addEventListener('click', (e) => { e.stopPropagation(); if (this.G.state.phase === 'map') { this._uiSound('back'); this.G.setPhase?.('playing'); } });
+    for (const b of el.querySelectorAll('.zbtns [data-z]')) {
+      b.addEventListener('pointerdown', (e) => e.stopPropagation());
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const z = b.dataset.z;
+        if (z === 'me') this._mapCenter();
+        else this._mapZoomAt(z === 'in' ? 1.4 : 1 / 1.4, M.L?.cx ?? innerWidth / 2, M.L?.cy ?? innerHeight / 2);
+        this._uiSound('tick');
+      });
+    }
+    const toggleWaypoint = (cx, cy) => {
+      const w = this._mapToWorld(cx, cy);
+      if (this.waypoint && Math.hypot(this.waypoint.x - w.x, this.waypoint.z - w.z) < 12 / M.zoom + 6) this.setWaypoint(null);
+      else this.setWaypoint(w);
+    };
+    const cancelPress = () => { if (press) { clearTimeout(press.timer); press = null; } };
     el.addEventListener('pointerdown', (e) => {
-      if (e.target.closest('.legend')) return;
-      if (e.button === 2) {
-        const w = this._mapToWorld(e.clientX, e.clientY);
-        if (this.waypoint && Math.hypot(this.waypoint.x - w.x, this.waypoint.z - w.z) < 12 / M.zoom + 6) this.setWaypoint(null);
-        else this.setWaypoint(w);
+      if (e.target.closest('.legend, button')) return;
+      if (e.button === 2) { toggleWaypoint(e.clientX, e.clientY); return; }
+      ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      el.setPointerCapture?.(e.pointerId);
+      if (ptrs.size >= 2) {
+        // second finger: pinch-zoom around the midpoint, no drag / long-press
+        cancelPress(); drag = null;
+        const [a, b] = [...ptrs.values()];
+        pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, zoom: M.zoom };
         return;
       }
       drag = { x: e.clientX, y: e.clientY, cx: M.cx, cz: M.cz };
       el.classList.add('drag');
-      el.setPointerCapture?.(e.pointerId);
+      // touch / pen: hold still for half a second to mark (or clear) the destination
+      if (e.pointerType !== 'mouse') {
+        const x = e.clientX, y = e.clientY;
+        press = { x, y, timer: setTimeout(() => { press = null; drag = null; el.classList.remove('drag'); toggleWaypoint(x, y); try { navigator.vibrate?.(30); } catch (er) { /* ignore */ } }, 550) };
+      }
     });
     el.addEventListener('pointermove', (e) => {
+      const p = ptrs.get(e.pointerId);
+      if (p) { p.x = e.clientX; p.y = e.clientY; }
+      if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) cancelPress();
+      if (pinch && ptrs.size >= 2) {
+        const [a, b] = [...ptrs.values()];
+        const d = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+        this._mapZoomAt((pinch.zoom * d / pinch.d) / M.zoom, (a.x + b.x) / 2, (a.y + b.y) / 2);
+        return;
+      }
       const w = this._mapToWorld(e.clientX, e.clientY);
       M.cursor = w;
       if (drag) { M.cx = drag.cx - (e.clientX - drag.x) / M.zoom; M.cz = drag.cz - (e.clientY - drag.y) / M.zoom; this._clampMap(); M.dirty = true; }
@@ -2191,17 +2389,27 @@ export class HUD {
       const txt = z ? (st ? `${z} · ${st}` : z) : '';
       if (txt !== this._cache.mapCur) { this._cache.mapCur = txt; this.el.mapCursor.textContent = txt; }
     });
-    const end = () => { drag = null; el.classList.remove('drag'); };
+    const end = (e) => {
+      ptrs.delete(e.pointerId); cancelPress();
+      if (ptrs.size < 2) pinch = null;
+      if (ptrs.size === 1) { const [q] = [...ptrs.values()]; drag = { x: q.x, y: q.y, cx: M.cx, cz: M.cz }; return; }
+      drag = null; el.classList.remove('drag');
+    };
     el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
     el.addEventListener('wheel', (e) => {
       e.preventDefault();
-      const before = this._mapToWorld(e.clientX, e.clientY);
-      M.zoom = clamp(M.zoom * (e.deltaY < 0 ? 1.18 : 1 / 1.18), this._mapMinZoom(), 5);
-      const after = this._mapToWorld(e.clientX, e.clientY);
-      M.cx += before.x - after.x; M.cz += before.z - after.z;
-      this._clampMap(); M.dirty = true;
+      this._mapZoomAt(e.deltaY < 0 ? 1.18 : 1 / 1.18, e.clientX, e.clientY);
     }, { passive: false });
     el.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+  // zoom the full map by factor k keeping the world point under screen point (cx, cy) fixed
+  _mapZoomAt(k, cx, cy) {
+    const M = this._map;
+    const before = this._mapToWorld(cx, cy);
+    M.zoom = clamp(M.zoom * k, this._mapMinZoom(), 5);
+    const after = this._mapToWorld(cx, cy);
+    M.cx += before.x - after.x; M.cz += before.z - after.z;
+    this._clampMap(); M.dirty = true;
   }
   _toggleCollectibles() {
     const M = this._map;
@@ -2215,14 +2423,14 @@ export class HUD {
     const leg = [['player', 'Tú'], ['target', 'Objetivo'], ['mission', 'Misión de la historia'], ['waypoint', 'Destino marcado'], ['safehouse', 'Piso franco'],
       ['gun', 'Armería Plomo'], ['spray', 'Pintura Exprés'], ['race', 'Carrera del Malecón'], ['delivery', 'Repartos Pollo Loco Loco'],
       ['hospital', 'Hospital'], ['police', 'Comisaría'], ['garage', 'Taller'], ['policeUnit', 'Policía'], ['route', 'Ruta GPS']];
-    let html = `<h4 class="hd"><span>LEYENDA</span><kbd>L</kbd></h4><div class="rows">` + leg.map(([k, l]) => row(k, l)).join('');
+    let html = `<h4 class="hd"><span>LEYENDA</span>${TOUCH ? '<b>▾</b>' : '<kbd>L</kbd>'}</h4><div class="rows">` + leg.map(([k, l]) => row(k, l)).join('');
     if (M.coll && MI) {
       const sh = MI.shells || [], nf = sh.filter((x) => x?.found).length;
       const jd = MI.jumpsDone?.size ?? 0, jt = MI.jumps?.length ?? 0;
       html += '<div class="sep"></div><h4>COLECCIONABLES</h4>' + row('jump', `Salto único (${jd}/${jt})`) + row('jumpDone', 'Salto completado') +
         row('shellOpen', `Concha encontrada (${nf}/${sh.length})`) + (nf >= 10 ? row('shell', 'Concha por encontrar') : `<div class="tg">Encuentra 10 conchas para revelar el resto</div>`);
     }
-    html += `<div class="tg"><kbd>Tab</kbd> ${M.coll ? 'Ocultar' : 'Mostrar'} coleccionables</div></div>`;
+    html += `<div class="tg coll">${TOUCH ? '' : '<kbd>Tab</kbd> '}${M.coll ? 'Ocultar' : 'Mostrar'} coleccionables</div></div>`;
     this.el.mapLegend.innerHTML = html;
     this._applyLegendState();
   }

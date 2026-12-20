@@ -987,6 +987,8 @@ export class Missions {
     }
     this.cut = { left: dur + 0.3, then, t: 0, sched, line: -1, contact: opts.contact || null };
     if (G.state.phase === 'playing') G.setPhase?.('cutscene');
+    // a skip key pressed just before the scene started (buffered by input) must not skip it straight away
+    G.input?.consume?.('mission');
     G.hud?.help?.('Pulsa Intro para saltar la escena', 3000);
     // face Nico toward the contact for the conversation
     const c = this._contactPed(opts.contact);
@@ -1002,7 +1004,7 @@ export class Missions {
     c.t += dt;
     c.left -= dt;
     const ph = G.state.phase;
-    if (ph === 'dead' || ph === 'busted') { this.cut = null; G.cameraRig?.clearCinematic?.(); return; }
+    if (ph === 'dead' || ph === 'busted') { this.cut = null; G.cameraRig?.clearCinematic?.(); G.hud?.clearSubtitles?.(true); return; }
     if (ph !== 'cutscene' && ph !== 'playing') return; // paused/map: wait
     // camera: cut to a new angle on each new line
     let li = 0;
@@ -1010,7 +1012,9 @@ export class Missions {
     if (li !== c.line) this._cutShot(li);
     const skip = c.t > 0.6 && (this._missionPressed() || G.input?.pressed?.('Space'));
     if (c.left <= 0 || skip) {
-      if (skip) G.hud?.clearSubtitles?.();
+      // the key that skipped the scene must not also jump / skip something else once control returns; any other
+      // key pressed in the last moments (F to enter a car, weapon keys) stays buffered and fires on the next frame
+      if (skip) { G.hud?.clearSubtitles?.(); G.input?.consume?.('mission', 'jump'); }
       this.cut = null;
       G.cameraRig?.clearCinematic?.();
       G.cameraRig?.snapBehind?.();
@@ -1070,7 +1074,11 @@ export class Missions {
   }
   _missionPressed() {
     const I = this.G.input;
-    return !!(I?.action?.('mission') || I?.padPressed?.has?.(14));
+    const hit = !!(I?.action?.('mission') || I?.padPressed?.has?.(14));
+    // during a cutscene A (= jump) also counts as the skip key: the press is used up here, so it cannot make Nico
+    // jump the moment the scene hands control back
+    if (hit && this.G.state.phase === 'cutscene') I?.consume?.('jump');
+    return hit;
   }
 
   // ------------------------------------------------------------------ fade / credits overlay (own DOM, under the HUD)

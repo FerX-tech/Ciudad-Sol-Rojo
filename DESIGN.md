@@ -12,9 +12,22 @@ All player-facing text is in **Spanish**.
 ## Setting & art direction
 - Fictional sunny coastal city **Puerto Palmera** (subtropical, palm trees,
   pastel art-deco low-rises, a glass downtown, a beach and a teal ocean on the
-  east, a port with containers to the south, a hillside/villa district north-west,
+  east, a cargo port with containers to the north, a hillside/villa district south-west,
   a highway loop). Day/night cycle: golden sunsets (orange/pink/purple sky),
   nights with neon (hot pink #ff3d8b, cyan #2de2e6, amber street lights).
+- Map orientation (full map / radar): **north = −Z (top), south = +Z, east = +X (ocean), west = −X**.
+  Districts as generated (`world.districtName(x, z)`):
+  - *Centro Financiero* (downtown towers): centre, x −240..160, |z| < 240.
+  - *Barrio Art Déco*: the east side x > 160, from the port down to the south edge, along the
+    *Bulevar del Mar* (x = 385), promenade and *Playa Coral* (beach x 400..470, ocean x > 470, *Muelle del Sol* pier at z ≈ 96).
+  - *Puerto de Carga*: the north strip z < −400, x −80..385 (containers, cranes, quay on the north-east coast).
+  - *Zona Industrial*: north-west, z < −400 and x < −80 (west of the port).
+  - *La Ribera* (mixed mid-rise with shops): north and south of downtown, x −240..160, |z| > 240
+    (around *Parque de la Laguna*, x −160..0, z 240..400, in the south).
+  - *Villa Hibisco* (suburban houses): west, x < −240, z < 240.
+  - *Colinas de Altamira* (walled villas, *Motel Flamenco*): south-west, x < −160, z > 240.
+  - Ring highway: *Autopista Norte* (z = −560), *Autopista Sur* (z = 560), *Autopista del Oeste* (x = −560);
+    the east side is the *Bulevar del Mar*. Hills ring the city to the north, west and south.
 - Stylised low-poly but dense & detailed: procedural canvas textures for
   facades (lit windows at night), awnings, rooftops (AC units, water tanks,
   antennas), billboards with our fake brands, street lights, traffic lights,
@@ -23,7 +36,11 @@ All player-facing text is in **Spanish**.
   **Marisol "La Jefa" Duarte** (fixer), **Tito Brava** (mechanic),
   **Inspector Ramos** (corrupt cop). Rival gang: **Los Tiburones**.
 - Fake brands: "Cerveza Faro", "Pollo Loco Loco", "Banco Palmera", "Mango Cola",
-  "Motel Flamenco", "Radio Ola", "Seguros Tortuga", "Cine Coral".
+  "Motel Flamenco", "Radio Ola", "Seguros Tortuga", "Cine Coral". Street-level shops (world.js shop atlas) add
+  "Café Brisa", "Frutería La Huerta", "Panadería El Trigal", "Moda Coral", "Zapatos Pasito", "Electro Ola",
+  "Peluquería Rosi", "Floristería Jazmín", "Libros La Gaviota", "Heladería Coco", "Surf Ola Alta", "Kiosco Mango",
+  "Óptica Lince", "Lavandería Burbujas", "Ferretería El Tornillo", "Bar El Ancla", "Bodega 24H", "Cócteles Medusa",
+  "Pizzería Volcán", "Taquería La Ceiba", "Recreativos Neón".
 
 ## Tech
 - Plain ES modules, no build step. `three@0.160.0` via import map
@@ -122,6 +139,20 @@ A click that only (re)acquires pointer lock does not fire. If the browser refuse
 - `world.colliders`: `[{minX, maxX, minZ, maxZ, h}]` solid boxes (buildings, walls, big props).
 - `world.collideCircle(x, z, r)` → `{x, z, hit:boolean, nx, nz}` corrected position + normal.
 - `world.raycast(origin:Vector3, dir:Vector3(normalised), maxDist)` → `{dist, point:Vector3, normal:Vector3} | null` against colliders + ground.
+- Breakable street furniture (street / park lamps, street trees, small palms ≤ 9.6 m, benches, bins, hydrants,
+  quay bollards, mailboxes; big palms, planters, traffic-light poles and walls stay solid). Their colliders carry
+  `c.brk` (record) and, for props that had no collider before (bins, hydrants, benches, bollards, mailboxes, park
+  lamps), `c.veh = true`: only vehicles collide with those (`world._cellsAround(x, z, r, fn, veh=true)`); walkers,
+  `collideCircle` and `raycast` ignore them. Knocked-down colliders get `c.off = true` and are skipped everywhere.
+  - `world.isBreakable(collider)` → bool; `world.propSpec(collider)` → `{kind, minSpeed, speedLoss, damage, tall}`
+    or null (kind: 'lamp','lampPark','tree','palm','bench','bin','hydrant','bollard','mailbox').
+  - `world.breakProp(collider, impulse?:{x, z} (hitter velocity, m/s), by?:{vehicle, byPlayer})` → bool: removes the
+    collider, hides the static copy inside its merged cell (no extra draw calls), spawns a short-lived falling copy
+    (tips over / tumbles, fades after ~22 s; max 6 at a time), plays 'crash', emits
+    `'prop:broken' {kind, x, z, position, speed, byPlayer, vehicle}`. Vehicles call it when a hit's closing speed
+    is ≥ minSpeed (≈3.5-7 m/s) and keep (1 − speedLoss) of their speed (6-25 %) plus small damage; slower = solid.
+  - Props respawn by themselves ≥ 30 s later when player and camera are > 150 m away and the spot is out of view;
+    `world.respawnProp(collider)` forces it. `world.brokenCount` = props currently down.
 - `world.groundHeight(x, z)` → 0 on land, -0.6 in the ocean; `world.isWater(x, z)`.
 - `world.isRoad(x, z)`, `world.isSidewalk(x, z)`.
 - `world.randomSidewalkPoint(near?:{x,z}, radius?)`, `world.randomRoadPoint(near?, radius?)`
@@ -133,6 +164,17 @@ A click that only (re)acquires pointer lock does not fire. If the browser refuse
   next to buildings (used by missions/hud/police).
 - `world.isNight()` → bool, `world.sunDir` Vector3. World owns sky, fog, lights, water,
   street lights, day/night, optional bloom (`G.post`).
+- `world.districtName(x, z)` → Spanish district name (see Setting), `world.streetName(x, z)` → street name or null.
+- Ground-floor shopfronts follow the clock (purely visual, no API): every 4 m shop of a facade gets a front from
+  a shared shop atlas (`makeShopAtlas`, 8×5 cells) chosen in the facade shader from a per-face seed (aTile = 10 +
+  16·seed) and `G.time.hour` — no extra draw calls. ≈59 % day shops (open ≈ 8:00-21:00: lit window with interior,
+  open door, hours + "ABIERTO" plate), ≈25 % bars / late venues / 24 h stores (open 11:00-≈3:00, neon-lit at night),
+  ≈16 % empty premises (graffiti shutter, "SE ALQUILA"). Closed shops roll their shutter down under their own sign.
+  Special buildings force a cell (gun shop, cinema lobby, hospital / police lobby, gas-station minimarket, kiosks).
+  Street life merged into the existing cells / chunks: café tables + chairs, fruit and flower stands, chalk A-frame
+  boards (day shops' props are folded away 21:00-8:00 in the shader: `aSway = −1` in the prop cells, `u + 10` on
+  sign quads, driven by the `uDayOpen` uniform), festoon string lights across some narrow streets of the Art Déco
+  district / La Ribera (glow at night). `world.shopStats` holds generation counts (debug).
 - headings everywhere: radians, 0 = facing +Z, increasing counter-clockwise seen from above,
   i.e. forward vector = `(sin h, 0, cos h)`.
 
@@ -165,7 +207,8 @@ A click that only (re)acquires pointer lock does not fire. If the browser refuse
 - `vehicles.nearest(pos, maxDist, filterFn?)`, `vehicles.damage(v, amount, source)`,
   `vehicles.explode(v)` (uses `G.combat?.explosion?.(pos, radius)` if present + own effect).
 - Player driving: arcade physics with drift/handbrake, collisions with world colliders, other
-  cars (bump/push), NPCs (`G.npcs?.hitByVehicle?.(npc, v)`), police.
+  cars (bump/push), NPCs (`G.npcs?.hitByVehicle?.(npc, v)`), police. Fast hits on breakable street props knock
+  them over through `world.breakProp` (see world); a knocked hydrant sprays water for ~7 s.
 - Traffic AI: ~25-40 cars around player (spawn/despawn ring 60-220 m), follow `world.nodes`,
   stop at red lights (world may expose `world.trafficLightState(nodeId, axis)`), brake for
   obstacles, honk, flee from gunfire. Parked cars along curbs.

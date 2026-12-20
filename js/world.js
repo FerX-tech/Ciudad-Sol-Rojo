@@ -32,8 +32,27 @@ const LOD_HI = [140, 235, 560], LOD_LO = [55, 140, 320];
 const SHORE_X = 470;
 const BOULEVARD_X = 385;
 const PROM_X0 = 394, PROM_X1 = 402;
-const QUAY_Z = -400; // south of this the coast is a concrete quay (port)
+const QUAY_Z = -400; // north of this (z < QUAY_Z, top of the map) the coast is a concrete quay (port)
 const WATER_Y = -0.6;
+// breakable street furniture: a vehicle closing faster than minSpeed (m/s, normal to the contact) knocks the prop over
+// and keeps (1 - speedLoss) of its speed; slower it is solid. half / h = collider half size / height (when not given by
+// the placement). veh = collider only seen by vehicles (these props had no collider before: walkers pass as always).
+// tall = tips over around its base; otherwise it is thrown and tumbles (rest = resting height of its centre).
+const PROP_KINDS = {
+  lamp: { minSpeed: 6.0, speedLoss: 0.2, damage: 30, tall: true, half: 0.2, h: 7.5 },
+  lampPark: { minSpeed: 4.5, speedLoss: 0.12, damage: 14, tall: true, half: 0.15, h: 3.9, veh: true },
+  tree: { minSpeed: 6.0, speedLoss: 0.22, damage: 35, tall: true },
+  palm: { minSpeed: 6.5, speedLoss: 0.22, damage: 40, tall: true },
+  bench: { minSpeed: 4.0, speedLoss: 0.14, damage: 12, rest: 0.32, h: 0.9, veh: true },
+  bin: { minSpeed: 3.5, speedLoss: 0.08, damage: 5, rest: 0.3, half: 0.32, h: 1.0, veh: true },
+  hydrant: { minSpeed: 4.5, speedLoss: 0.15, damage: 15, rest: 0.17, half: 0.2, h: 0.8, veh: true, spray: true },
+  bollard: { minSpeed: 5.0, speedLoss: 0.2, damage: 20, rest: 0.22, half: 0.24, h: 0.8, veh: true },
+  mailbox: { minSpeed: 3.5, speedLoss: 0.06, damage: 4, rest: 0.15, half: 0.22, h: 1.3, veh: true },
+};
+for (const k in PROP_KINDS) PROP_KINDS[k].kind = k;
+const PROP_PIECES_MAX = 6, PROP_LIFE = 22, PROP_FADE = 2.5, PROP_RESPAWN_AFTER = 30, PROP_RESPAWN_DIST = 150;
+const _pq = new THREE.Quaternion(), _pq2 = new THREE.Quaternion(), _pAxis = new THREE.Vector3(), _pUp = new THREE.Vector3(0, 1, 0);
+const _pSphere = new THREE.Sphere(), _pFrustum = new THREE.Frustum(), _pMat = new THREE.Matrix4();
 
 const XL = [-600, -560, -480, -400, -320, -240, -160, -80, 0, 80, 160, 240, 320, 385];
 const ZL = [-600, -560, -480, -400, -320, -240, -160, -80, 0, 80, 160, 240, 320, 400, 480, 560, 600];
@@ -47,9 +66,9 @@ const X_NAMES = {
   '160': 'Calle Sirena', '240': 'Calle Flamenco', '320': 'Calle Coral', '385': 'Bulevar del Mar',
 };
 const Z_NAMES = {
-  '-560': 'Autopista Sur', '-480': 'Calle Grúa', '-400': 'Calle Ostra', '-320': 'Avenida del Puerto', '-240': 'Calle Brisa',
+  '-560': 'Autopista Norte', '-480': 'Calle Grúa', '-400': 'Calle Ostra', '-320': 'Avenida del Puerto', '-240': 'Calle Brisa',
   '-160': 'Calle Delfín', '-80': 'Calle Faro', '0': 'Avenida Libertad', '80': 'Calle Marea', '160': 'Calle Arena',
-  '240': 'Calle Tortuga', '320': 'Avenida Altamira', '400': 'Calle Jazmín', '480': 'Calle Mirador', '560': 'Autopista Norte',
+  '240': 'Calle Tortuga', '320': 'Avenida Altamira', '400': 'Calle Jazmín', '480': 'Calle Mirador', '560': 'Autopista Sur',
 };
 const MAIN_X = new Set([-560, -320, 0, 385]);
 const MAIN_Z = new Set([-560, -320, 0, 320, 560]);
@@ -289,6 +308,7 @@ function concatBuckets(tiers) {
       pos.set(b.pos.subarray(0, b.nv * 3), ov * 3); nor.set(b.nor.subarray(0, b.nv * 3), ov * 3); col.set(b.col.subarray(0, b.nv * 3), ov * 3);
       sw.set(b.sway.subarray(0, b.nv), ov);
       for (let k = 0; k < b.ni; k++) idx[oi + k] = b.idx[k] + ov;
+      if (b._brk) (b._geo || (b._geo = [])).push([null, ov]); // geometry filled in below (breakable props)
       ov += b.nv; oi += b.ni;
     }
     ranges[t] = oi;
@@ -301,6 +321,7 @@ function concatBuckets(tiers) {
   g.setIndex(new THREE.BufferAttribute(idx, 1));
   g.computeBoundingSphere(); g.computeBoundingBox();
   g.userData.ranges = ranges;
+  for (const b of tiers) if (b && b._geo) for (const e of b._geo) if (!e[0]) e[0] = g;
   return g;
 }
 
@@ -568,7 +589,7 @@ function makeFacadeAtlas() {
     unclip();
   }
 
-  // 10: shop fronts (4 shops)
+  // 10: shop fronts — legacy tile: the facade shader now draws every shop from the shop atlas (makeShopAtlas)
   {
     const [ox, oy] = tiles[10]; const rng = makeRng(210); clip(ox, oy);
     R(ox, oy, S, S, '#d9d4cc', '#000', rm(255, 0.8, 0));
@@ -952,8 +973,482 @@ function makeSignAtlas() {
   panel('s_chiringuito', 384, 100, '#2b7a78', '#ffe66d', 'CHIRINGUITO', 'Bebidas frías', '#ffe66d');
   panel('s_parking', 160, 160, '#1d5fa8', '#ffffff', 'P', null, '#9fd0ff');
   panel('s_stunt', 384, 110, '#111111', '#f1c40f', 'SALTO', 'Pista de acrobacias', '#f1c40f');
+  // --- chalk A-frame boards outside shops (no emissive)
+  const aframe = (name, lines, accent) => {
+    const [x, y] = alloc(name, 128, 176);
+    m.fillStyle = '#9a6a3a'; m.fillRect(x, y, 128, 176); m.fillStyle = '#7a5028'; m.fillRect(x, y + 168, 128, 8);
+    m.fillStyle = '#1f2b27'; m.fillRect(x + 8, y + 8, 112, 156);
+    m.fillStyle = 'rgba(255,255,255,0.06)'; for (let k = 0; k < 40; k++) m.fillRect(x + 10 + ((k * 37) % 100), y + 12 + ((k * 53) % 140), 8, 2);
+    m.textAlign = 'center'; m.textBaseline = 'middle';
+    lines.forEach((l, i) => {
+      const big = i < 2;
+      m.font = big ? FONT(fitPx(m, l, 100, 26)) : FONT2(fitPx(m, l, 104, 18, FONT2));
+      m.fillStyle = big ? (i === 0 ? accent : '#f4f1e0') : '#e8e4d4';
+      m.fillText(l, x + 64, y + 30 + i * 32);
+    });
+    m.strokeStyle = accent; m.lineWidth = 2; m.beginPath(); m.moveTo(x + 24, y + 152); m.lineTo(x + 104, y + 152); m.stroke();
+  };
+  aframe('af_cafe', ['CAFÉ', 'BRISA', 'café con leche', 'tostada + zumo $3'], '#7fe0e6');
+  aframe('af_pan', ['PAN', 'RECIÉN HECHO', 'pan de coco', 'empanadas $1'], '#ffd27a');
+  aframe('af_helado', ['HELADOS', 'COCO', 'mango · maracuyá', '2 bolas $2,5'], '#ff9ec4');
+  aframe('af_menu', ['HOY', 'MANGO COLA', 'bien fría $1', 'prensa · revistas'], '#ffb347');
+  aframe('af_bar', ['2x1', 'CERVEZA FARO', 'de 18 a 21 h', 'tapas caseras'], '#ffb347');
+  aframe('af_pizza', ['PIZZA', 'AL CORTE', 'porción $2', 'horno de leña'], '#ff7a5a');
+  aframe('af_pollo', ['MENÚ', 'LOCO LOCO', 'pollo + papas', '+ Mango Cola $6'], '#ffe066');
+  aframe('af_taco', ['TACOS', 'AL PASTOR', '3 tacos $4', 'salsa de la casa'], '#57ff8a');
+  aframe('af_coctel', ['HORA', 'FELIZ', 'mojito $4', 'de 20 a 22 h'], '#ff6ad5');
   const map = toTex(mc, true, true, 2), emi = toTex(ec, true, true, 1);
   return { map, emi, rects };
+}
+
+// Shop-front atlas for every ground-floor shop (facade tile 10): 8 x 5 cells of 256 x 256 px, one cell = one 4 m wide
+// shop, 4.5 m tall. Rows 0-1: day shops (open ~8:00-21:00), row 2: roll-down shutters with graffiti (closed shops and
+// empty premises), row 3: bars / late-night venues / 24 h stores, row 4: special fronts (lobby, minimarket, gun shop,
+// kiosks, cinema) + 2 more day shops. The atlas shader (patchAtlasMaterial) picks a cell per shop from a per-face seed
+// stored in aTile and the hour (see shopInfo) — same draw calls as before. Emissive = interior light + sign band.
+// Cell layout (px from the top): 0-8 cornice, 8-54 sign band, 54-62 lintel, 62-226 glass, 226-246 riser, 246-256 plinth.
+const SHOP_SIGN_V = 1 - 54 / 256; // v (from the bottom of the cell) where the sign band starts
+const SHOP_DAY = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 38, 39]; // day-shop cells
+const SHOP_PROP_CELLS = new Set([0, 2, 8, 10]); // day shops with day-only street props: fixed 8:00-21:00 hours
+const SHOP_24H = new Set([25, 29]);
+const SHOP_FORCE = 4000; // aTile seed >= SHOP_FORCE: always-open forced cell (seed - SHOP_FORCE)
+// A-frame boards (sign atlas 'af_*') and matching upper-floor neon signs per shop cell
+const SHOP_AFRAME = { 1: 'af_pan', 2: 'af_cafe', 10: 'af_helado', 13: 'af_menu', 24: 'af_bar', 27: 'af_pizza', 28: 'af_pollo', 30: 'af_taco', 26: 'af_coctel' };
+const SHOP_NEON = { 2: 'n_cafe', 3: 'n_farmacia', 7: 'n_salon', 10: 'n_helados', 13: 'n_mango', 24: 'n_cerveza', 25: 'n_bodega', 26: 'n_cocteles', 27: 'n_pizza', 29: 'n_farmacia', 30: 'n_tacos', 38: 'n_lavanderia' };
+// integer hash shared with the shader (uint maths): seed = face seed, i = shop index along the face (floor(u * 4))
+function shopHash(seed, i) {
+  let h = (Math.imul(seed, 747796405) + Math.imul(i, 2891336453 | 0) + 12345) >>> 0;
+  h ^= h >>> 16; h = Math.imul(h, 2246822519 | 0) >>> 0; h ^= h >>> 13; h = Math.imul(h, 3266489917 | 0) >>> 0; h ^= h >>> 16;
+  return h >>> 0;
+}
+// what a shop is (mirrors the GLSL in patchAtlasMaterial): cell, category, opening hours
+function shopInfo(seed, i) {
+  if (seed >= SHOP_FORCE) return { cell: seed - SHOP_FORCE, cat: 'force', open: [0, 24], shutter: 16 };
+  const h = shopHash(seed, i), c = (h & 1023) / 1024, j = ((h >>> 20) & 255) / 255, shutter = 16 + ((h >>> 14) & 7);
+  if (c < 0.15) return { cell: shutter, cat: 'empty', open: null, shutter };
+  if (c < 0.42) {
+    const cell = 24 + ((h >>> 10) & 7);
+    return { cell, cat: 'night', open: SHOP_24H.has(cell) ? [0, 24] : [11 + j * 2, 2.5 + j * 2], shutter };
+  }
+  const cell = SHOP_DAY[((h >>> 10) >>> 0) % 18];
+  const fixed = SHOP_PROP_CELLS.has(cell);
+  return { cell, cat: 'day', open: fixed ? [8, 21] : [7.5 + j * 1.5, 20.5 + ((j * 7.31) % 1) * 1.5], shutter };
+}
+
+const SHOP_CELLS = [
+  // ---- row 0: day shops
+  { name: 'FRUTERÍA LA HUERTA', band: '#2e8b57', ink: '#fff6d8', int: 'fruit', wall: '#f3ead2', door: 'l', hours: '8:00 - 21:00' },
+  { name: 'PANADERÍA EL TRIGAL', band: '#8a5a2b', ink: '#ffe9b8', int: 'bread', wall: '#f6dfb8', door: 'r', hours: '7:30 - 20:30' },
+  { name: 'CAFÉ BRISA', band: '#1f6f78', ink: '#ffffff', int: 'cafe', wall: '#e9d6bc', door: 'l', hours: '8:00 - 21:00', tag: 'café · zumos · tostadas' },
+  { name: 'FARMACIA', band: '#178a4a', ink: '#ffffff', int: 'pharmacy', wall: '#f2f6f4', door: 'r', hours: '9:00 - 21:00', cross: true },
+  { name: 'MODA CORAL', band: '#ff6f7d', ink: '#ffffff', int: 'fashion', wall: '#fbeee8', door: 'l', hours: '10:00 - 21:00' },
+  { name: 'ZAPATOS PASITO', band: '#3b3f8f', ink: '#ffd66b', int: 'shoes', wall: '#efe8f4', door: 'r', hours: '10:00 - 21:00' },
+  { name: 'ELECTRO OLA', band: '#0d4f9e', ink: '#7ff3ff', int: 'electro', wall: '#dfe6ee', door: 'l', hours: '10:00 - 21:00' },
+  { name: 'PELUQUERÍA ROSI', band: '#c2408f', ink: '#ffffff', int: 'salon', wall: '#fbe4ef', door: 'r', hours: '9:30 - 20:00' },
+  // ---- row 1: day shops
+  { name: 'FLORISTERÍA JAZMÍN', band: '#6a3f8f', ink: '#ffe0f4', int: 'flowers', wall: '#eef4e4', door: 'l', hours: '8:00 - 21:00' },
+  { name: 'LIBROS LA GAVIOTA', band: '#5a3b2a', ink: '#f6e2b8', int: 'books', wall: '#efe2cc', door: 'r', hours: '10:00 - 20:30' },
+  { name: 'HELADERÍA COCO', band: '#ff9ec4', ink: '#5a2340', int: 'icecream', wall: '#fff4f8', door: 'l', hours: '8:00 - 21:00', tag: 'mango · coco · maracuyá' },
+  { name: 'BANCO PALMERA', band: '#0b3d5c', ink: '#ffd166', int: 'bank', wall: '#e8eef2', door: 'r', hours: '8:30 - 14:30', tag: 'cajero 24 h' },
+  { name: 'SURF OLA ALTA', band: '#00a6a6', ink: '#fff36b', int: 'surf', wall: '#e6f6f4', door: 'l', hours: '10:00 - 20:00' },
+  { name: 'KIOSCO MANGO', band: '#ff8a1f', ink: '#ffffff', int: 'kiosk', wall: '#fff0dc', door: 'r', hours: '7:00 - 21:00', tag: 'prensa · Mango Cola' },
+  { name: 'SEGUROS TORTUGA', band: '#2f6b3a', ink: '#e8ffd8', int: 'office', wall: '#eef0ea', door: 'l', hours: '9:00 - 18:00' },
+  { name: 'ÓPTICA LINCE', band: '#22252b', ink: '#9fe7ff', int: 'optics', wall: '#f4f6f8', door: 'r', hours: '10:00 - 20:30' },
+  // ---- row 2: roll-down shutters (graffiti); the band shows only on empty premises
+  { kind: 'shutter', metal: '#8d9399', band: '#c9c2b5', ink: '#b03a2e', name: 'SE ALQUILA', tags: ['OLA', '#ff3d8b', '#2de2e6'] },
+  { kind: 'shutter', metal: '#6f8f7a', band: '#b9b3a8', ink: '#555', name: '', tags: ['KRAK', '#ffd23f', '#e84a5f'] },
+  { kind: 'shutter', metal: '#7d8ea8', band: '#d8d0c0', ink: '#1d5fa8', name: 'SE TRASPASA', tags: ['ZUMO', '#57ff8a', '#7a4dff'] },
+  { kind: 'shutter', metal: '#a8735f', band: '#bfb6a6', ink: '#666', name: '', tags: ['RUIDO', '#ffffff', '#ff5f3a'] },
+  { kind: 'shutter', metal: '#9a9a8a', band: '#cfc8bb', ink: '#b03a2e', name: 'SE VENDE', tags: ['MAREA', '#2de2e6', '#1a1a2e'] },
+  { kind: 'shutter', metal: '#5f6b78', band: '#a9a397', ink: '#444', name: '', tags: ['NEÓN', '#ff3d8b', '#ffd23f'] },
+  { kind: 'shutter', metal: '#b0a48a', band: '#d6cdbd', ink: '#2e6b4e', name: 'SE ALQUILA', tags: ['BRISA', '#4d7cff', '#ffffff'] },
+  { kind: 'shutter', metal: '#7a6f8f', band: '#c4bcb0', ink: '#555', name: '', tags: ['SOL', '#ffb347', '#20a9a3'] },
+  // ---- row 3: bars, late-night venues, 24 h stores (stay open at night)
+  { name: 'BAR EL ANCLA', band: '#3a1d12', ink: '#ffb347', int: 'bar', wall: '#4a2a1a', door: 'r', hours: '11:00 - 3:00', tag: 'Cerveza Faro bien fría', night: true },
+  { name: 'BODEGA 24H', band: '#c0392b', ink: '#ffffff', int: 'bodega', wall: '#f4f6f6', door: 'l', hours: 'ABIERTO 24 H', night: true },
+  { name: 'CÓCTELES MEDUSA', band: '#2a0f3a', ink: '#ff6ad5', int: 'cocktail', wall: '#3a1a4a', door: 'r', hours: '18:00 - 4:00', night: true },
+  { name: 'PIZZERÍA VOLCÁN', band: '#b8321f', ink: '#ffe9a8', int: 'pizza', wall: '#f1d6b0', door: 'l', hours: '12:00 - 2:00', tag: 'horno de leña', night: true },
+  { name: 'POLLO LOCO LOCO', band: '#ffcf1f', ink: '#c0161b', int: 'chicken', wall: '#fff1cc', door: 'r', hours: '11:00 - 2:00', tag: '¡el más loco del puerto!', night: true },
+  { name: 'FARMACIA 24H', band: '#0f7a3e', ink: '#ffffff', int: 'pharmacy', wall: '#eef8f2', door: 'l', hours: 'DE GUARDIA 24 H', cross: true, night: true },
+  { name: 'TAQUERÍA LA CEIBA', band: '#1f8a70', ink: '#ffe066', int: 'tacos', wall: '#ffe2c2', door: 'r', hours: '12:00 - 3:00', night: true },
+  { name: 'RECREATIVOS NEÓN', band: '#14082a', ink: '#2de2e6', int: 'arcade', wall: '#1c1030', door: 'l', hours: '11:00 - 3:00', night: true },
+  // ---- row 4: special fronts (forced cells) + two more day shops
+  { name: '', band: '#d9d4cc', ink: '#333', int: 'lobby', wall: '#e9edf0', door: 'c', hours: '' },
+  { name: 'MINIMARKET 24H', band: '#e63946', ink: '#ffffff', int: 'bodega', wall: '#f4f6f6', door: 'r', hours: 'ABIERTO 24 H', night: true },
+  { name: 'ARMAS · CAZA · TIRO', band: '#3b2a22', ink: '#e8c07a', int: 'guns', wall: '#5a4a3e', door: 'l', hours: '10:00 - 22:00' },
+  { name: 'PRENSA · REFRESCOS', band: '#1d5fa8', ink: '#ffffff', int: 'kiosk', wall: '#fff0dc', door: 'c', hours: '' },
+  { name: 'HELADOS', band: '#2de2e6', ink: '#14304a', int: 'icecream', wall: '#fff4f8', door: 'c', hours: '' },
+  { name: 'TAQUILLA', band: '#7a0f1c', ink: '#ffd166', int: 'cinema', wall: '#3a0d14', door: 'c', hours: 'sesiones 17 · 19:30 · 22', night: true },
+  { name: 'LAVANDERÍA BURBUJAS', band: '#4db8ff', ink: '#ffffff', int: 'laundry', wall: '#eaf6ff', door: 'l', hours: '8:00 - 22:00' },
+  { name: 'FERRETERÍA EL TORNILLO', band: '#d35400', ink: '#ffffff', int: 'hardware', wall: '#eee6da', door: 'r', hours: '8:30 - 20:00' },
+];
+const SHOP_CELL_FORCE = { lobby: 32, minimarket: 33, guns: 34, kiosk: 35, icecream: 36, cinema: 37 };
+
+function makeShopAtlas() {
+  const C = 256, W = 2048, H = 1280;
+  const mc = mkCanvas(W, H), ec = mkCanvas(W / 2, H / 2);
+  const m = mc.getContext('2d'), e = ec.getContext('2d');
+  e.scale(0.5, 0.5); e.fillStyle = '#000'; e.fillRect(0, 0, W, H);
+  SHOP_CELLS.forEach((d, i) => {
+    const ox = (i % 8) * C, oy = Math.floor(i / 8) * C;
+    for (const c of [m, e]) { c.save(); c.beginPath(); c.rect(ox, oy, C, C); c.clip(); c.translate(ox, oy); }
+    try { drawShopCell(m, e, mc, ox, oy, d, makeRng(500 + i)); } catch (err) { console.warn('[world] shop cell', i, err); }
+    m.restore(); e.restore();
+  });
+  return { map: toTex(mc, true, true, 4), emi: toTex(ec, true, true, 2) };
+}
+
+function drawShopCell(m, e, mc, ox, oy, d, rng) {
+  const X0 = 8, X1 = 248, GY0 = 62, GY1 = 226;
+  const fitText = (ctx, text, x, y, maxW, px, font, col, align = 'center') => {
+    ctx.font = font(px); const w = ctx.measureText(text).width; if (w > maxW) ctx.font = font(Math.max(8, Math.floor(px * maxW / w)));
+    ctx.fillStyle = col; ctx.textAlign = align; ctx.textBaseline = 'middle'; ctx.fillText(text, x, y);
+  };
+  const box = (x, y, w, h, c) => { m.fillStyle = c; m.fillRect(x, y, w, h); };
+  // stone frame
+  box(0, 0, 256, 256, '#d9d4cc');
+  noise(m, 0, 0, 256, 256, 260, ['#cfc9bf', '#e3ded6', '#d2ccc2'], rng);
+  box(0, 6, 256, 2, 'rgba(0,0,0,0.18)');
+  // sign band
+  const band = () => {
+    box(X0, 8, X1 - X0, 46, d.band);
+    box(X0, 8, X1 - X0, 3, 'rgba(255,255,255,0.18)'); box(X0, 51, X1 - X0, 3, 'rgba(0,0,0,0.25)');
+    if (d.name) {
+      if (d.cross) {
+        m.fillStyle = '#57ff8a'; m.fillRect(X0 + 10, 21, 20, 6); m.fillRect(X0 + 17, 14, 6, 20);
+        fitText(m, d.name, 138, d.tag ? 26 : 31, 186, 30, FONT, d.ink);
+      } else fitText(m, d.name, 128, d.tag ? 26 : 31, 224, 30, FONT, d.ink);
+      if (d.tag) fitText(m, d.tag, 128, 44, 210, 12, FONT2, d.ink);
+    }
+  };
+  if (d.kind === 'shutter') { drawShutter(m, d, rng, band, box, fitText); return; }
+  band();
+  // ---- interior (lit room): back wall, ceiling lights, floor
+  const wall = new THREE.Color(d.wall);
+  const g = m.createLinearGradient(0, GY0, 0, GY1);
+  g.addColorStop(0, '#' + wall.clone().lerp(new THREE.Color('#ffffff'), 0.35).getHexString()); g.addColorStop(0.75, d.wall);
+  g.addColorStop(1, '#' + wall.clone().multiplyScalar(0.72).getHexString());
+  m.fillStyle = g; m.fillRect(X0, GY0, X1 - X0, 246 - GY0);
+  const dark = wall.getHSL({}).l < 0.35;
+  box(X0, 206, X1 - X0, 40, dark ? '#2a1c16' : '#c9b9a2');
+  box(X0, 206, X1 - X0, 2, 'rgba(0,0,0,0.25)');
+  for (let k = 0; k < 3; k++) { box(X0 + 30 + k * 78, GY0 + 2, 34, 4, dark ? '#ffcf8a' : '#fffbe8'); }
+  drawInterior(m, d, rng, box, fitText);
+  // ---- emissive: the lit interior + sign band (warm light), then cut out the frame
+  e.drawImage(mc, ox + X0, oy + 8, X1 - X0, 46, X0, 8, X1 - X0, 46);
+  e.drawImage(mc, ox + X0, oy + GY0, X1 - X0, 246 - GY0, X0, GY0, X1 - X0, 246 - GY0);
+  e.save(); e.globalCompositeOperation = 'multiply';
+  e.fillStyle = d.night ? '#e8c8ff' : '#ffe2b8'; e.fillRect(X0, GY0, X1 - X0, 246 - GY0);
+  e.fillStyle = 'rgba(70,60,50,1)'; e.fillRect(X0, 206, X1 - X0, 40);
+  e.restore();
+  // ---- door (open, glass leaf swung inside) + glass + mullions
+  const dw = 58, dx = d.door === 'l' ? X0 + 6 : d.door === 'r' ? X1 - 6 - dw : 128 - dw / 2;
+  const frame = d.night ? '#2a2a30' : '#5c6268';
+  // deeper interior through the open door
+  box(dx, 72, dw, 174, 'rgba(0,0,0,0.22)'); e.fillStyle = 'rgba(0,0,0,0.3)'; e.fillRect(dx, 72, dw, 174);
+  const hingeL = d.door !== 'r';
+  m.fillStyle = 'rgba(170,205,220,0.35)'; m.strokeStyle = frame; m.lineWidth = 3;
+  m.beginPath();
+  if (hingeL) { m.moveTo(dx + 2, 74); m.lineTo(dx + 20, 84); m.lineTo(dx + 20, 236); m.lineTo(dx + 2, 244); }
+  else { m.moveTo(dx + dw - 2, 74); m.lineTo(dx + dw - 20, 84); m.lineTo(dx + dw - 20, 236); m.lineTo(dx + dw - 2, 244); }
+  m.closePath(); m.fill(); m.stroke();
+  box(dx - 3, 69, dw + 6, 4, frame); box(dx - 3, 69, 4, 177, frame); box(dx + dw - 1, 69, 4, 177, frame);
+  box(dx, 244, dw, 2, '#8a8478');
+  // window riser below the glass (not under the door)
+  const wins = d.door === 'c' ? [[X0, dx - 3], [dx + dw + 3, X1]] : d.door === 'l' ? [[dx + dw + 3, X1]] : [[X0, dx - 3]];
+  for (const [a, b] of wins) {
+    box(a, GY1, b - a, 20, '#bdb5a8'); box(a, GY1, b - a, 3, '#e9e4dc');
+    e.fillStyle = '#000'; e.fillRect(a, GY1, b - a, 20);
+    // glass sheen + reflections (diffuse only)
+    m.fillStyle = 'rgba(190,225,240,0.10)'; m.fillRect(a, GY0, b - a, GY1 - GY0);
+    m.fillStyle = 'rgba(255,255,255,0.16)';
+    for (let k = 0; k < 2; k++) { const sx = a + 10 + rng() * (b - a - 40); m.beginPath(); m.moveTo(sx, GY0); m.lineTo(sx + 22, GY0); m.lineTo(sx - 18, GY1); m.lineTo(sx - 40, GY1); m.fill(); }
+    // mullions
+    box(a, GY0, b - a, 3, frame); box(a, GY1 - 3, b - a, 3, frame);
+    if (b - a > 120) box((a + b) / 2 - 1.5, GY0, 3, GY1 - GY0, frame);
+  }
+  box(0, 246, 256, 10, '#8a8478'); box(0, 54, 256, 8, '#cfc8bd'); box(0, 60, 256, 2, 'rgba(0,0,0,0.2)');
+  box(0, 0, X0, 256, '#d2ccc2'); box(X1, 0, 256 - X1, 256, '#d2ccc2');
+  e.fillStyle = '#000'; e.fillRect(0, 246, 256, 10); e.fillRect(0, 54, 256, 8); e.fillRect(0, 0, X0, 256); e.fillRect(X1, 0, 256 - X1, 256);
+  // glass decals: opening hours + "ABIERTO" plate next to the door
+  if (d.hours) {
+    const hx = d.door === 'l' ? dx + dw + 34 : d.door === 'r' ? dx - 34 : 60;
+    m.fillStyle = 'rgba(255,255,255,0.85)'; m.fillRect(hx - 26, 150, 52, 22);
+    fitText(m, 'HORARIO', hx, 156, 48, 8, FONT2, '#333'); fitText(m, d.hours, hx, 166, 48, 8, FONT2, '#111');
+    e.fillStyle = '#5a5a5a'; e.fillRect(hx - 26, 150, 52, 22);
+  }
+  if (d.door !== 'c') {
+    const px = d.door === 'l' ? dx + dw + 26 : dx - 26;
+    m.fillStyle = '#ffffff'; m.fillRect(px - 20, 118, 40, 14); fitText(m, 'ABIERTO', px, 125, 36, 10, FONT2, '#d6202a');
+    e.fillStyle = '#ff5050'; e.fillRect(px - 20, 118, 40, 14);
+  }
+}
+
+function drawShutter(m, d, rng, band, box, fitText) {
+  // empty premises keep a faded band ("SE ALQUILA"...); closed shops show their own band (shader)
+  box(8, 8, 240, 46, d.band); noise(m, 8, 8, 240, 46, 160, ['rgba(0,0,0,0.08)', 'rgba(255,255,255,0.1)'], rng);
+  if (d.name) { m.save(); m.translate(128, 31); m.rotate(-0.03); fitText(m, d.name, 0, 0, 200, 26, FONT, d.ink); m.restore(); }
+  else { m.fillStyle = 'rgba(0,0,0,0.12)'; for (let k = 0; k < 5; k++) m.fillRect(20 + k * 44, 20, 30, 22); }
+  box(0, 54, 256, 8, '#cfc8bd');
+  // shutter housing + slats
+  box(6, 60, 244, 10, '#5d6066');
+  const metal = new THREE.Color(d.metal);
+  for (let y = 70; y < 246; y += 6) {
+    const k = 0.9 + 0.1 * Math.sin(y * 0.7);
+    m.fillStyle = '#' + metal.clone().multiplyScalar(k).getHexString(); m.fillRect(8, y, 240, 6);
+    m.fillStyle = 'rgba(0,0,0,0.22)'; m.fillRect(8, y + 4, 240, 2);
+    m.fillStyle = 'rgba(255,255,255,0.18)'; m.fillRect(8, y, 240, 1);
+  }
+  noise(m, 8, 70, 240, 176, 500, ['rgba(80,50,30,0.25)', 'rgba(0,0,0,0.12)', 'rgba(255,255,255,0.12)'], rng);
+  box(8, 238, 240, 8, '#4d5056'); box(118, 232, 20, 12, '#2b2d31');
+  // graffiti: bubble tag with outline + drips + small throw-ups
+  const [word, fill, line] = d.tags;
+  m.save(); m.translate(128, 150); m.rotate((rng() - 0.5) * 0.2);
+  m.font = FONT(64); m.textAlign = 'center'; m.textBaseline = 'middle';
+  const w = m.measureText(word).width, s = Math.min(1, 200 / w); m.scale(s, s * 1.1);
+  m.lineJoin = 'round'; m.lineWidth = 14; m.strokeStyle = '#111'; m.strokeText(word, 4, 5);
+  m.lineWidth = 9; m.strokeStyle = line; m.strokeText(word, 0, 0);
+  m.fillStyle = fill; m.fillText(word, 0, 0);
+  m.fillStyle = 'rgba(255,255,255,0.55)'; m.fillRect(-w / 2, -6, w, 4);
+  m.restore();
+  m.fillStyle = fill;
+  for (let k = 0; k < 7; k++) { const x = 40 + rng() * 176, y = 168 + rng() * 14; m.fillRect(x, y, 3, 8 + rng() * 26); }
+  m.strokeStyle = line; m.lineWidth = 3;
+  for (let k = 0; k < 2; k++) { const x = 30 + rng() * 190, y = 90 + rng() * 30; m.beginPath(); m.moveTo(x, y); for (let q = 0; q < 5; q++) m.lineTo(x + q * 8 + rng() * 6, y + (q % 2 ? 10 : -4)); m.stroke(); }
+  // stuck-on poster
+  if (rng() < 0.7) { const px = 26 + rng() * 150; m.fillStyle = '#f4efe2'; m.fillRect(px, 196, 46, 34); m.fillStyle = '#e84a5f'; m.fillRect(px + 4, 200, 38, 10); m.fillStyle = '#333'; for (let q = 0; q < 3; q++) m.fillRect(px + 5, 214 + q * 5, 30 - q * 6, 2); }
+  box(0, 0, 8, 256, '#d2ccc2'); box(248, 0, 8, 256, '#d2ccc2'); box(0, 246, 256, 10, '#8a8478');
+}
+
+function drawInterior(m, d, rng, box, fitText) {
+  const X0 = 8, X1 = 248, FY = 206; // floor line
+  const pick = (a) => a[(rng() * a.length) | 0];
+  const shelves = (x0, x1, ys, cols, itemW = [6, 12], hMin = 8) => {
+    for (const y of ys) {
+      box(x0, y, x1 - x0, 4, '#6b5a48');
+      for (let x = x0 + 2; x < x1 - 4;) { const w = itemW[0] + rng() * (itemW[1] - itemW[0]), h = hMin + rng() * 10; box(x, y - h, Math.min(w, x1 - 2 - x), h, pick(cols)); x += w + 1 + rng() * 2; }
+    }
+  };
+  const counter = (x0, x1, y0, c, top = '#f2efe8') => { box(x0, y0, x1 - x0, FY - y0 + 6, c); box(x0 - 2, y0 - 4, x1 - x0 + 4, 5, top); box(x0, y0 + 6, x1 - x0, 2, 'rgba(0,0,0,0.18)'); };
+  const board = (x, y, w, h, title, lines, bg = '#22282a', ink = '#f4f1e0') => {
+    box(x, y, w, h, '#6b4a2e'); box(x + 2, y + 2, w - 4, h - 4, bg);
+    if (title) fitText(m, title, x + w / 2, y + 9, w - 8, 10, FONT, ink);
+    m.fillStyle = ink; lines.forEach((l, i) => { fitText(m, l, x + w / 2, y + 21 + i * 9, w - 8, 8, FONT2, ink); });
+  };
+  const person = (x, y, shirt) => { // back-of-shop silhouette (clerk / customer)
+    m.fillStyle = '#6b4a3a'; m.beginPath(); m.arc(x, y, 7, 0, TAU); m.fill();
+    box(x - 9, y + 7, 18, 30, shirt); box(x - 8, y + 37, 16, FY - y - 37, '#2f3a4a');
+  };
+  const pendant = (x, c = '#ffd27a') => { box(x - 1, 62, 2, 18, '#333'); m.fillStyle = c; m.beginPath(); m.moveTo(x - 9, 88); m.lineTo(x + 9, 88); m.lineTo(x + 5, 80); m.lineTo(x - 5, 80); m.fill(); };
+  const FR = ['#ff8a1f', '#e8322b', '#ffd23f', '#5fbf3f', '#9b3fbf', '#ff5f6d'];
+  const PROD = ['#e84a5f', '#4d7cff', '#ffd23f', '#20a9a3', '#ff8a1f', '#f4f1ea', '#57c46b', '#b46bff'];
+  switch (d.int) {
+    case 'fruit': {
+      for (let r = 0; r < 3; r++) for (let k = 0; k < 4; k++) {
+        const x = X0 + 12 + k * 56, y = 112 + r * 32; box(x, y + 12, 50, 14, '#a8743f');
+        const c = pick(FR); m.fillStyle = c; for (let q = 0; q < 9; q++) { m.beginPath(); m.arc(x + 6 + (q % 5) * 10, y + 10 - ((q / 5) | 0) * 6, 5, 0, TAU); m.fill(); }
+      }
+      board(X0 + 160, 74, 64, 34, 'HOY', ['mango $1', 'papaya $2']); person(X0 + 108, 140, '#2e8b57');
+      break;
+    }
+    case 'bread': {
+      shelves(X0 + 10, X1 - 70, [110, 140, 170], ['#c8843f', '#e0a85a', '#9a5a2a', '#f0c27a'], [10, 18], 8);
+      counter(X0 + 6, X1 - 10, 176, '#b07a4a'); for (let k = 0; k < 6; k++) { m.fillStyle = pick(['#e0a85a', '#c8843f', '#ffe0a0']); m.beginPath(); m.ellipse(X0 + 30 + k * 32, 172, 12, 5, 0, 0, TAU); m.fill(); }
+      person(X1 - 40, 120, '#ffffff');
+      break;
+    }
+    case 'cafe': {
+      board(X0 + 30, 74, 80, 46, 'CARTA', ['café 1,5', 'cortado 1,8', 'zumo 3']);
+      shelves(X0 + 130, X1 - 20, [100], ['#8a5a2b', '#f4f1ea', '#20a9a3'], [6, 10]);
+      counter(X0 + 20, X1 - 20, 160, '#1f6f78');
+      box(X0 + 150, 132, 40, 26, '#c9ccce'); box(X0 + 156, 138, 8, 10, '#333'); box(X0 + 176, 138, 8, 10, '#333');
+      for (const x of [X0 + 60, X0 + 120, X0 + 180]) pendant(x);
+      person(X0 + 100, 118, '#f4f1ea');
+      break;
+    }
+    case 'pharmacy': {
+      shelves(X0 + 6, X1 - 6, [100, 128, 156, 184], ['#ffffff', '#57c46b', '#4d7cff', '#ffd23f', '#e8f0ff'], [6, 10], 9);
+      m.fillStyle = '#18a050'; m.fillRect(120, 70, 16, 40); m.fillRect(108, 82, 40, 16);
+      counter(X0 + 40, X1 - 40, 180, '#e9f2ee'); person(X0 + 130, 126, '#ffffff');
+      break;
+    }
+    case 'fashion': {
+      for (let k = 0; k < 3; k++) {
+        const x = X0 + 50 + k * 70, c = pick(['#ff6f7d', '#20a9a3', '#ffd23f', '#7a4dff', '#f4f1ea']);
+        m.fillStyle = '#e8d8c8'; m.beginPath(); m.arc(x, 104, 8, 0, TAU); m.fill();
+        m.fillStyle = c; m.beginPath(); m.moveTo(x - 14, 114); m.lineTo(x + 14, 114); m.lineTo(x + 22, 172); m.lineTo(x - 22, 172); m.fill();
+        box(x - 2, 172, 4, 34, '#555'); box(x - 12, 202, 24, 4, '#555');
+      }
+      box(X0 + 6, 84, X1 - X0 - 12, 3, '#999');
+      for (let x = X0 + 12; x < X1 - 12; x += 9) box(x, 87, 6, 18 + rng() * 10, pick(PROD));
+      break;
+    }
+    case 'shoes': {
+      for (let r = 0; r < 4; r++) { const y = 98 + r * 26; box(X0 + 10, y, X1 - X0 - 20, 3, '#ddd'); for (let k = 0; k < 7; k++) { m.fillStyle = pick(PROD); const x = X0 + 18 + k * 31; m.beginPath(); m.moveTo(x, y); m.lineTo(x + 18, y); m.lineTo(x + 18, y - 6); m.lineTo(x + 6, y - 9); m.lineTo(x, y - 9); m.fill(); } }
+      box(X0 + 70, 186, 100, 20, '#3b3f8f');
+      break;
+    }
+    case 'electro': {
+      for (let r = 0; r < 2; r++) for (let k = 0; k < 4; k++) {
+        const x = X0 + 16 + k * 56, y = 80 + r * 50; box(x, y, 48, 34, '#111');
+        const gg = m.createLinearGradient(x, y, x + 48, y + 34); gg.addColorStop(0, pick(['#2de2e6', '#ff3d8b', '#ffd23f', '#57ff8a'])); gg.addColorStop(1, pick(['#4d7cff', '#7a4dff', '#ff8a1f']));
+        m.fillStyle = gg; m.fillRect(x + 3, y + 3, 42, 28);
+      }
+      counter(X0 + 30, X1 - 30, 186, '#0d4f9e');
+      break;
+    }
+    case 'salon': {
+      for (let k = 0; k < 3; k++) {
+        const x = X0 + 40 + k * 72; box(x - 20, 84, 40, 56, '#c9e8f5'); box(x - 22, 82, 44, 3, '#c2408f');
+        box(x - 14, 150, 28, 30, '#2b2b2b'); box(x - 16, 140, 32, 12, '#2b2b2b'); box(x - 2, 180, 4, 26, '#888');
+      }
+      person(X0 + 112, 118, '#c2408f');
+      break;
+    }
+    case 'flowers': {
+      for (let r = 0; r < 2; r++) for (let k = 0; k < 6; k++) {
+        const x = X0 + 22 + k * 38, y = 150 + r * 34; box(x - 9, y, 18, 20, '#6a7a8a');
+        m.fillStyle = '#3f8f2f'; m.fillRect(x - 6, y - 14, 12, 14);
+        m.fillStyle = pick(['#ff5f8f', '#ffd23f', '#ffffff', '#ff8a1f', '#b46bff', '#e8322b']);
+        for (let q = 0; q < 5; q++) { m.beginPath(); m.arc(x - 8 + rng() * 16, y - 14 - rng() * 12, 5, 0, TAU); m.fill(); }
+      }
+      for (let k = 0; k < 5; k++) { m.fillStyle = '#4a8a36'; m.beginPath(); m.arc(X0 + 30 + k * 46, 78, 12, 0, TAU); m.fill(); box(X0 + 29 + k * 46, 62, 2, 8, '#666'); }
+      break;
+    }
+    case 'books': {
+      shelves(X0 + 6, X1 - 6, [96, 124, 152, 180], ['#c0392b', '#2e86de', '#27ae60', '#f1c40f', '#8e44ad', '#ecf0f1', '#d35400', '#34495e'], [3, 6], 14);
+      box(X0 + 70, 188, 100, 18, '#5a3b2a');
+      break;
+    }
+    case 'icecream': {
+      counter(X0 + 14, X1 - 14, 150, '#ffffff', '#cfe8f0');
+      box(X0 + 20, 132, X1 - X0 - 40, 18, 'rgba(200,235,245,0.7)');
+      for (let k = 0; k < 8; k++) { box(X0 + 24 + k * 25, 138, 22, 10, pick(['#ffe066', '#ff9ec4', '#f4e1c1', '#8a5a2b', '#b5f0a8', '#ff8a1f', '#ffffff'])); }
+      board(X0 + 70, 74, 100, 44, 'HELADOS', ['1 bola $1,5', '2 bolas $2,5']);
+      person(X0 + 40, 104, '#ff9ec4');
+      break;
+    }
+    case 'bank': {
+      box(X0 + 6, 80, X1 - X0 - 12, 30, '#0b3d5c'); fitText(m, 'BANCO PALMERA', 128, 95, 180, 16, FONT, '#ffd166');
+      counter(X0 + 20, X1 - 60, 160, '#cfd8dc'); for (let k = 0; k < 3; k++) box(X0 + 50 + k * 50, 126, 3, 34, 'rgba(255,255,255,0.6)');
+      box(X1 - 50, 120, 34, 86, '#5a6670'); box(X1 - 44, 128, 22, 16, '#7ff3ff'); box(X1 - 44, 150, 22, 10, '#333');
+      person(X0 + 75, 118, '#0b3d5c');
+      break;
+    }
+    case 'surf': {
+      for (let k = 0; k < 6; k++) {
+        const x = X0 + 24 + k * 36, c = pick(['#ff3d8b', '#2de2e6', '#ffd23f', '#ffffff', '#ff8a1f', '#57c46b']);
+        m.fillStyle = c; m.beginPath(); m.ellipse(x, 140, 12, 64, 0, 0, TAU); m.fill();
+        m.fillStyle = 'rgba(0,0,0,0.25)'; m.fillRect(x - 1, 80, 2, 120);
+      }
+      break;
+    }
+    case 'kiosk': {
+      for (let r = 0; r < 4; r++) for (let k = 0; k < 6; k++) box(X0 + 10 + k * 24, 82 + r * 28, 20, 24, pick(PROD));
+      box(X1 - 70, 76, 58, 130, '#ff8a1f'); box(X1 - 64, 84, 46, 110, 'rgba(255,255,255,0.35)');
+      fitText(m, 'MANGO', X1 - 41, 80, 50, 9, FONT, '#fff'); for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) box(X1 - 62 + k * 11, 92 + r * 26, 8, 18, pick(['#ff8a1f', '#ffd23f', '#e84a5f']));
+      break;
+    }
+    case 'office': {
+      for (let k = 0; k < 2; k++) {
+        const x = X0 + 40 + k * 110; box(x - 30, 160, 60, 6, '#8a6a4a'); box(x - 26, 166, 4, 40, '#555'); box(x + 22, 166, 4, 40, '#555');
+        box(x - 12, 136, 24, 18, '#222'); box(x - 10, 138, 20, 14, '#9fd0ff'); person(x + 4, 120, '#2f6b3a');
+      }
+      m.fillStyle = '#3f8f2f'; m.beginPath(); m.arc(X1 - 24, 160, 14, 0, TAU); m.fill(); box(X1 - 30, 172, 12, 34, '#8a6a4a');
+      box(X0 + 60, 74, 110, 20, '#2f6b3a'); fitText(m, 'SEGUROS TORTUGA', X0 + 115, 84, 104, 10, FONT, '#e8ffd8');
+      break;
+    }
+    case 'optics': {
+      for (let r = 0; r < 4; r++) for (let k = 0; k < 6; k++) {
+        const x = X0 + 26 + k * 36, y = 88 + r * 26; m.strokeStyle = pick(['#222', '#8a5a2b', '#c0392b', '#2e86de']); m.lineWidth = 2.5;
+        m.beginPath(); m.arc(x - 6, y, 5, 0, TAU); m.stroke(); m.beginPath(); m.arc(x + 6, y, 5, 0, TAU); m.stroke();
+      }
+      box(X0 + 60, 190, 120, 16, '#22252b');
+      break;
+    }
+    case 'laundry': {
+      for (let k = 0; k < 4; k++) { const x = X0 + 34 + k * 56; box(x - 24, 140, 48, 66, '#ffffff'); m.fillStyle = '#9fd8ff'; m.beginPath(); m.arc(x, 172, 16, 0, TAU); m.fill(); m.strokeStyle = '#777'; m.lineWidth = 3; m.stroke(); }
+      for (let k = 0; k < 4; k++) box(X0 + 10 + k * 60, 96, 50, 30, '#ffffff');
+      break;
+    }
+    case 'hardware': {
+      box(X0 + 6, 76, X1 - X0 - 12, 70, '#b08a5a'); m.fillStyle = 'rgba(0,0,0,0.25)'; for (let y = 82; y < 146; y += 8) for (let x = X0 + 10; x < X1 - 10; x += 8) m.fillRect(x, y, 2, 2);
+      for (let k = 0; k < 9; k++) { const x = X0 + 20 + k * 25; box(x, 86 + rng() * 10, 4, 34, pick(['#d35400', '#333', '#c0392b', '#f1c40f'])); box(x - 5, 84, 14, 6, '#666'); }
+      shelves(X0 + 10, X1 - 10, [176, 200], ['#d35400', '#7f8c8d', '#f1c40f', '#2e86de'], [10, 18]);
+      break;
+    }
+    case 'bar': {
+      box(X0 + 6, 76, X1 - X0 - 12, 70, '#2a160c');
+      for (let r = 0; r < 2; r++) { box(X0 + 10, 108 + r * 32, X1 - X0 - 20, 3, '#ffb347'); for (let x = X0 + 14; x < X1 - 14; x += 10) { box(x, 92 + r * 32, 6, 16, pick(['#ffb347', '#7fd36f', '#ffd27a', '#e84a5f', '#d9f0ff'])); } }
+      box(X0 + 80, 78, 80, 12, '#ffb347'); fitText(m, 'CERVEZA FARO', X0 + 120, 84, 76, 9, FONT, '#3a1d12');
+      counter(X0 + 6, X1 - 6, 166, '#5a2e18', '#a8703f');
+      for (const x of [X0 + 50, X0 + 120, X0 + 190]) { pendant(x, '#ffb347'); box(x - 6, 190, 12, 4, '#222'); box(x - 1, 194, 2, 12, '#222'); }
+      person(X0 + 150, 122, '#f4f1ea');
+      break;
+    }
+    case 'bodega': {
+      for (let k = 0; k < 2; k++) { const x = X0 + 10 + k * 56; box(x, 74, 50, 132, '#cfd8dc'); for (let r = 0; r < 5; r++) for (let q = 0; q < 5; q++) box(x + 4 + q * 9, 80 + r * 25, 7, 18, pick(['#ff8a1f', '#e84a5f', '#4d7cff', '#57c46b', '#ffd23f', '#2de2e6'])); box(x, 74, 50, 132, 'rgba(220,245,255,0.25)'); }
+      shelves(X0 + 124, X1 - 10, [110, 140, 170], PROD, [6, 12]);
+      box(X0 + 124, 182, X1 - X0 - 134, 24, '#c0392b');
+      break;
+    }
+    case 'cocktail': {
+      const gg = m.createLinearGradient(X0, 62, X1, 206); gg.addColorStop(0, '#5a1a6a'); gg.addColorStop(1, '#1a2a6a'); m.fillStyle = gg; m.fillRect(X0, 62, X1 - X0, 144);
+      m.strokeStyle = '#ff6ad5'; m.lineWidth = 4; m.beginPath(); m.moveTo(X0 + 90, 80); m.lineTo(X0 + 130, 80); m.lineTo(X0 + 110, 104); m.closePath(); m.stroke(); box(X0 + 108, 104, 4, 20, '#ff6ad5'); box(X0 + 98, 124, 24, 3, '#ff6ad5');
+      for (let x = X0 + 14; x < X1 - 14; x += 11) box(x, 140, 6, 14, pick(['#2de2e6', '#ff6ad5', '#ffd27a', '#b46bff']));
+      box(X0 + 10, 154, X1 - X0 - 20, 3, '#2de2e6');
+      for (const x of [X0 + 50, X0 + 180]) { m.fillStyle = '#111'; m.beginPath(); m.ellipse(x, 182, 20, 5, 0, 0, TAU); m.fill(); box(x - 2, 182, 4, 24, '#111'); }
+      person(X0 + 118, 150, '#ff6ad5');
+      break;
+    }
+    case 'pizza': {
+      m.fillStyle = '#b8a090'; m.beginPath(); m.arc(X0 + 70, 150, 46, Math.PI, 0); m.lineTo(X0 + 116, 196); m.lineTo(X0 + 24, 196); m.fill();
+      const fg = m.createRadialGradient(X0 + 70, 168, 4, X0 + 70, 168, 30); fg.addColorStop(0, '#fff2a0'); fg.addColorStop(0.5, '#ff8a1f'); fg.addColorStop(1, '#5a1a0a');
+      m.fillStyle = fg; m.beginPath(); m.arc(X0 + 70, 176, 26, Math.PI, 0); m.fill();
+      board(X0 + 140, 74, 90, 50, 'PIZZAS', ['margarita $6', 'tropical $8', 'del volcán $9']);
+      counter(X0 + 130, X1 - 10, 168, '#b8321f'); person(X0 + 186, 132, '#ffffff');
+      break;
+    }
+    case 'chicken': {
+      for (let k = 0; k < 3; k++) board(X0 + 12 + k * 76, 72, 70, 40, ['POLLO', 'COMBOS', 'BEBIDAS'][k], [['1/2 pollo $5', 'entero $9'], ['loco $7', 'muy loco $10'], ['Mango Cola', 'agua']][k], '#c0161b', '#ffe066');
+      box(X0 + 20, 122, 80, 40, '#3a1a0a'); const rg = m.createLinearGradient(0, 122, 0, 162); rg.addColorStop(0, '#ffcf6a'); rg.addColorStop(1, '#ff6a1f'); m.fillStyle = rg; m.fillRect(X0 + 24, 126, 72, 32);
+      for (let k = 0; k < 4; k++) { m.fillStyle = '#a8501f'; m.beginPath(); m.ellipse(X0 + 34 + k * 17, 142, 7, 5, 0, 0, TAU); m.fill(); }
+      counter(X0 + 10, X1 - 10, 172, '#ffcf1f', '#c0161b'); person(X0 + 160, 128, '#c0161b');
+      break;
+    }
+    case 'tacos': {
+      for (let k = 0; k < 9; k++) { m.fillStyle = pick(['#ff3d8b', '#ffd23f', '#2de2e6', '#57c46b', '#ff8a1f']); const x = X0 + 10 + k * 26; m.beginPath(); m.moveTo(x, 66); m.lineTo(x + 22, 66); m.lineTo(x + 18, 82); m.lineTo(x + 4, 82); m.fill(); }
+      board(X0 + 40, 92, 90, 46, 'TACOS', ['al pastor $1,5', 'de pescado $2']);
+      counter(X0 + 10, X1 - 10, 170, '#1f8a70', '#ffe066'); person(X0 + 180, 128, '#ffe066');
+      break;
+    }
+    case 'arcade': {
+      for (let k = 0; k < 4; k++) {
+        const x = X0 + 14 + k * 58; box(x, 96, 46, 110, pick(['#2a1a4a', '#3a0a2a', '#0a2a3a']));
+        const gg = m.createLinearGradient(x, 104, x, 140); gg.addColorStop(0, pick(['#2de2e6', '#ff3d8b', '#ffd23f'])); gg.addColorStop(1, pick(['#7a4dff', '#57ff8a']));
+        m.fillStyle = gg; m.fillRect(x + 6, 106, 34, 30); box(x + 4, 96, 38, 8, pick(['#ff3d8b', '#2de2e6', '#ffd23f'])); box(x + 10, 146, 26, 6, '#888');
+      }
+      break;
+    }
+    case 'lobby': {
+      box(X0 + 60, 160, 120, 46, '#cfd8dc'); box(X0 + 58, 156, 124, 5, '#ffffff');
+      for (const x of [X0 + 20, X1 - 20]) { m.fillStyle = '#3f8f2f'; m.beginPath(); m.arc(x, 150, 14, 0, TAU); m.fill(); box(x - 7, 162, 14, 44, '#8a8a8a'); }
+      box(X0 + 90, 80, 60, 36, '#9aa6ae'); person(X0 + 120, 130, '#2f3a4a');
+      break;
+    }
+    case 'guns': {
+      box(X0 + 6, 76, X1 - X0 - 12, 86, '#3a2a20');
+      for (let k = 0; k < 6; k++) { const y = 86 + k * 13; box(X0 + 20, y, 140, 4, '#1a1a1a'); box(X0 + 120, y + 3, 30, 6, '#5a3a22'); }
+      counter(X0 + 10, X1 - 10, 172, '#5a3a22', '#8a6a4a'); person(X0 + 190, 128, '#3a3a3a');
+      break;
+    }
+    case 'cinema': {
+      for (let k = 0; k < 3; k++) { const x = X0 + 14 + k * 76; box(x, 72, 60, 84, '#111'); box(x + 4, 76, 52, 76, pick(['#ff3d8b', '#2de2e6', '#ffb347', '#7a4dff'])); box(x + 8, 126, 44, 18, 'rgba(0,0,0,0.45)'); }
+      counter(X0 + 40, X1 - 40, 176, '#7a0f1c', '#ffd166');
+      break;
+    }
+    default: break;
+  }
 }
 
 function makeGlowTexture() {
@@ -1026,11 +1521,52 @@ function injectWorldLight(sh, U) {
     .replace('#include <aomap_fragment>', WL_FRAG + '\n#include <aomap_fragment>');
 }
 
+// Shop fronts (facade tile 10): the cell of the shop atlas (makeShopAtlas) is chosen per shop from the face seed
+// (aTile / 16) and the shop index along the face (floor(u * 4)), with the same integer hash as shopInfo() in JS.
+// Closed shops (outside their hours / empty premises) show a roll-down shutter below their own sign band.
+const SHOP_GLSL_FN = `
+uint shHash(uint s, uint i) {
+  uint h = s * 747796405u + i * 2891336453u + 12345u;
+  h ^= h >> 16u; h *= 2246822519u; h ^= h >> 13u; h *= 3266489917u; h ^= h >> 16u;
+  return h;
+}`;
+const SHOP_GLSL_MAP = `
+bool shOn = atI > 9.5 && atI < 10.5;
+float shOpen = 0.0, shSignF = 0.0; vec2 shUv = vec2(0.0);
+vec2 shDx = dFdx(vAtUv) * vec2(4.0 * 0.98 / 8.0, 0.992 / 5.0), shDy = dFdy(vAtUv) * vec2(4.0 * 0.98 / 8.0, 0.992 / 5.0);
+if (shOn) {
+  uint shSeed = uint(floor(atRaw / 16.0 + 0.001));
+  float shU = vAtUv.x * 4.0;
+  uint shIdx = uint(max(floor(shU + 0.0005), 0.0));
+  float shV = clamp(vAtUv.y, 0.0, 1.0);
+  uint h = shHash(shSeed, shIdx);
+  float cat = float(h & 1023u) / 1024.0, j = float((h >> 20u) & 255u) / 255.0;
+  float shut = 16.0 + float((h >> 14u) & 7u), cell;
+  if (shSeed >= ${SHOP_FORCE}u) { cell = float(shSeed - ${SHOP_FORCE}u); shOpen = 1.0; }
+  else if (cat < 0.15) { cell = shut; shOpen = 0.0; }
+  else if (cat < 0.42) {
+    cell = 24.0 + float((h >> 10u) & 7u);
+    shOpen = (cell == 25.0 || cell == 29.0 || uHour >= 11.0 + j * 2.0 || uHour < 2.5 + j * 2.0) ? 1.0 : 0.0;
+  } else {
+    uint dv = (h >> 10u) % 18u;
+    cell = dv < 16u ? float(dv) : float(dv + 22u);
+    bool fixedH = dv == 0u || dv == 2u || dv == 8u || dv == 10u;
+    float o0 = fixedH ? 8.0 : 7.5 + j * 1.5, o1 = fixedH ? 21.0 : 20.5 + fract(j * 7.31) * 1.5;
+    shOpen = (uHour >= o0 && uHour < o1) ? 1.0 : 0.0;
+  }
+  shSignF = step(${SHOP_SIGN_V.toFixed(5)}, shV);
+  if (shOpen < 0.5 && shSignF < 0.5) cell = shut;
+  vec2 shC = vec2(mod(cell, 8.0), floor(cell / 8.0 + 0.001));
+  shUv = vec2((shC.x + 0.01 + fract(shU) * 0.98) / 8.0, (4.0 - shC.y + 0.004 + shV * 0.992) / 5.0);
+  sampledDiffuseColor = textureGrad(uShopMap, shUv, shDx, shDy);
+}`;
+
 // Atlas material: per-vertex 'aTile' selects a 4x4 atlas cell, uv repeats inside it (fract + textureGrad).
 function patchAtlasMaterial(mat, U, { rm = false, emi = false, reflect = false, key = 'atlas' } = {}) {
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, { uNight: U.uNight, uSkyZenith: U.uSkyZenith, uSkyHorizon: U.uSkyHorizon, uSunDirW: U.uSunDirW, uSunCol: U.uSunCol, uLitFrac: U.uLitFrac, uLitEpoch: U.uLitEpoch });
     if (rm) sh.uniforms.uRM = { value: rm };
+    if (emi) Object.assign(sh.uniforms, { uShopMap: U.uShopMap, uShopEmi: U.uShopEmi, uHour: U.uHour });
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute float aTile;\nvarying vec2 vAtUv;\nvarying float vAtTile;')
       .replace('#include <uv_vertex>', '#include <uv_vertex>\nvAtUv = uv; vAtTile = aTile;');
@@ -1039,14 +1575,19 @@ function patchAtlasMaterial(mat, U, { rm = false, emi = false, reflect = false, 
 uniform float uNight; uniform vec3 uSkyZenith; uniform vec3 uSkyHorizon; uniform vec3 uSunDirW; uniform vec3 uSunCol;
 uniform float uLitFrac; uniform float uLitEpoch;
 ${rm ? 'uniform sampler2D uRM;' : ''}
+${emi ? 'uniform sampler2D uShopMap; uniform sampler2D uShopEmi; uniform float uHour;' : ''}
 varying vec2 vAtUv; varying float vAtTile;
-float atHash(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }`)
+float atHash(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
+${emi ? SHOP_GLSL_FN : ''}`)
       .replace('#include <map_fragment>', `
-float atI = floor(vAtTile + 0.5);
+// aTile = atlas tile (0-15) + 16 * shop-face seed (shop fronts only)
+float atRaw = floor(vAtTile + 0.5);
+float atI = mod(atRaw, 16.0);
 vec2 atOff = vec2(mod(atI, 4.0), 3.0 - floor(atI / 4.0)) * 0.25;
 vec2 atUv = atOff + 0.004 + fract(vAtUv) * 0.242;
 vec2 atDx = dFdx(vAtUv) * 0.242; vec2 atDy = dFdy(vAtUv) * 0.242;
 vec4 sampledDiffuseColor = textureGrad(map, atUv, atDx, atDy);
+${emi ? SHOP_GLSL_MAP : ''}
 diffuseColor *= sampledDiffuseColor;
 ${rm ? 'vec4 atRM = textureGrad(uRM, atUv, atDx, atDy);' : ''}
 `);
@@ -1059,30 +1600,29 @@ vec3 atTint = vec3(1.0);
 {
   // per-window id (facade repetition + 4x4 cell); thresholds stay monotone in atRM.r so filtered pane
   // borders fade out cleanly instead of sparkling
-  bool atShop = atI > 9.5 && atI < 10.5;
   vec2 atRep = floor(vAtUv + 0.001);
-  vec2 atCell = floor(fract(vAtUv) * 4.0); if (atShop) atCell.y = 0.0;
+  vec2 atCell = floor(fract(vAtUv) * 4.0);
   vec3 atWin = vec3(atRep * 4.0 + atCell, atI);
   float atH = atHash(atWin);
   float atR = atRM.r;
   float atThr = atR + (atH - 0.5) * 0.6 * (1.0 - smoothstep(0.9, 0.985, atR));
-  float atFrac = atShop ? min(uLitFrac * 2.0 + 0.1, 0.9) : uLitFrac;
-  atLit = step(atThr, atFrac);
+  atLit = step(atThr, uLitFrac);
   if (atHash(atWin + vec3(17.0, 3.0, uLitEpoch)) < 0.04 && atR < 0.9) atLit = 1.0 - atLit;
   atLit *= step(0.02, uNight);
-  if (!atShop) {
-    float atC = fract(atH * 13.7);
-    atTint = atC < 0.62 ? vec3(1.0, 0.56, 0.24) : atC < 0.78 ? vec3(1.0, 0.74, 0.46) : atC < 0.88 ? vec3(0.42, 0.62, 1.0)
-           : atC < 0.95 ? vec3(0.62, 1.0, 0.72) : vec3(1.0, 0.45, 0.85);
-    atTint *= 0.5 + 0.25 * fract(atH * 41.3);
-  }
+  float atC = fract(atH * 13.7);
+  atTint = atC < 0.62 ? vec3(1.0, 0.56, 0.24) : atC < 0.78 ? vec3(1.0, 0.74, 0.46) : atC < 0.88 ? vec3(0.42, 0.62, 1.0)
+         : atC < 0.95 ? vec3(0.62, 1.0, 0.72) : vec3(1.0, 0.45, 0.85);
+  atTint *= 0.5 + 0.25 * fract(atH * 41.3);
 }
-vec3 atE = textureGrad(emissiveMap, atUv, atDx, atDy).rgb;
-if (atI > 9.5 && atI < 10.5) {
-  float atLv = fract(vAtUv.y);
-  float atSign = step(0.79, atLv) * step(atLv, 0.97);
-  totalEmissiveRadiance = atE * mix(0.65, 2.6, atSign) * mix(atLit, max(atLit, 0.85 * step(0.02, uNight)), atSign);
+if (shOn) {
+  // shop fronts: lit interior while open (dimmer by day), sign band lit only while open; shutters stay dark
+  vec3 shE = textureGrad(uShopEmi, shUv, shDx, shDy).rgb;
+  float shWin = smoothstep(0.02, 0.1, dot(shE, vec3(0.333))) * (1.0 - shSignF);
+  totalEmissiveRadiance = shE * shOpen * mix(mix(0.3, 1.05, uNight), mix(0.12, 2.0, uNight), shSignF);
+  atRM.b = shOpen * shWin * mix(0.32, 0.12, uNight);
+  atLit = 0.0;
 } else {
+  vec3 atE = textureGrad(emissiveMap, atUv, atDx, atDy).rgb;
   float atLum = dot(atE, vec3(0.299, 0.587, 0.114));
   totalEmissiveRadiance = vec3(atLum) * atTint * atLit * 1.15;
 }`);
@@ -1115,22 +1655,38 @@ function patchProp(mat, U) {
 
 function patchFoliage(mat, U) {
   mat.onBeforeCompile = (sh) => {
-    sh.uniforms.uTime = U.uTime;
+    sh.uniforms.uTime = U.uTime; sh.uniforms.uDayOpen = U.uDayOpen;
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float aSway;\nuniform float uTime;')
+      .replace('#include <common>', '#include <common>\nattribute float aSway;\nuniform float uTime; uniform float uDayOpen;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
+float swA = max(aSway, 0.0);
 float swP = uTime * 1.3 + position.x * 0.07 + position.z * 0.05;
-transformed.x += sin(swP) * aSway * 0.22 + sin(swP * 2.7) * max(aSway - 1.0, 0.0) * 0.12;
-transformed.z += cos(swP * 0.8) * aSway * 0.16;
-transformed.y += sin(swP * 3.1) * max(aSway - 1.0, 0.0) * 0.1;`);
+transformed.x += sin(swP) * swA * 0.22 + sin(swP * 2.7) * max(swA - 1.0, 0.0) * 0.12;
+transformed.z += cos(swP * 0.8) * swA * 0.16;
+transformed.y += sin(swP * 3.1) * max(swA - 1.0, 0.0) * 0.1;
+// aSway = -1: day-only street props (café tables, fruit / flower stands) are folded away outside 8:00-21:00
+if (aSway < -0.5 && uDayOpen < 0.5) transformed = vec3(0.0, -60.0, 0.0);`);
     injectWorldLight(sh, U);
   };
   mat.customProgramCacheKey = () => 'foliage';
   return mat;
 }
 
-function patchSign(mat) {
+function patchSign(mat, U) {
   mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uDayOpen = U.uDayOpen;
+    // quads emitted with u + 10 are day-only (A-frame boards of day shops): folded away outside 8:00-21:00
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uDayOpen;')
+      .replace('#include <uv_vertex>', `#include <uv_vertex>
+#ifdef USE_MAP
+if (uv.x > 5.0) vMapUv.x -= 10.0;
+#endif
+#ifdef USE_EMISSIVEMAP
+if (uv.x > 5.0) vEmissiveMapUv.x -= 10.0;
+#endif`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+if (uv.x > 5.0 && uDayOpen < 0.5) transformed = vec3(0.0, -60.0, 0.0);`);
     sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', `
 #ifdef USE_EMISSIVEMAP
   totalEmissiveRadiance *= texture2D(emissiveMap, vEmissiveMapUv).rgb * vColor.rgb;
@@ -1279,6 +1835,31 @@ function makeTemplates() {
   T.sailboat.raw([[-0.02, 1.6, 0.9], [-0.02, 9.2, 0.85], [-0.02, 1.6, -2.8], [0.02, 1.6, 0.9], [0.02, 9.2, 0.85], [0.02, 1.6, -2.8]], [[0, 1, 2], [3, 5, 4]], () => '#fdfbf5');
   T.sailboat.raw([[-0.05, 1.5, 0.95], [-0.05, 6.2, 0.9], [-0.05, 1.5, 3.4], [0.05, 1.5, 0.95], [0.05, 6.2, 0.9], [0.05, 1.5, 3.4]], [[0, 2, 1], [3, 4, 5]], () => '#f2efe6');
   T.yacht = new Template().add(boxG(4, 1.6, 14), M4(0, 0.3, 0), '#fafafa').add(boxG(3.2, 1.4, 6), M4(0, 1.8, -1), '#f0f0f0').add(boxG(3.3, 0.5, 6.1), M4(0, 2.1, -1), '#20323f').add(boxG(2.4, 0.9, 3), M4(0, 3.0, -1.5), '#fafafa').add(boxG(4.1, 0.2, 14.1), M4(0, -0.4, 0), '#c0392b');
+  // street life outside shops (sway -1 = day-only: hidden by the foliage shader while uDayOpen = 0)
+  const cafeSet = (sw) => {
+    const t = new Template()
+      .add(cyl(0.36, 0.36, 0.04, 8), M4(0, 0.74, 0), '#f4f1ea', sw).add(cyl(0.03, 0.03, 0.72, 4), M4(0, 0.37, 0), '#6a6a6a', sw)
+      .add(cyl(0.2, 0.22, 0.03, 6), M4(0, 0.015, 0), '#555555', sw);
+    for (const sx of [-1, 1]) {
+      t.add(boxG(0.4, 0.05, 0.4), M4(sx * 0.62, 0.45, 0), '#ffffff', sw).add(boxG(0.05, 0.42, 0.4), M4(sx * 0.84, 0.68, 0), '#ffffff', sw)
+        .add(boxG(0.36, 0.43, 0.04), M4(sx * 0.62, 0.215, 0.17), '#d0d0d0', sw).add(boxG(0.36, 0.43, 0.04), M4(sx * 0.62, 0.215, -0.17), '#d0d0d0', sw);
+    }
+    return t;
+  };
+  T.cafeSet = cafeSet(0); T.cafeSetDay = cafeSet(-1);
+  // fruit stand: trestle table with three tilted crates (local +z = towards the street)
+  T.fruitStand = new Template().add(boxG(1.7, 0.06, 0.75), M4(0, 0.7, 0), '#a8743f', -1)
+    .add(boxG(0.06, 0.7, 0.7), M4(-0.8, 0.35, 0), '#7a5430', -1).add(boxG(0.06, 0.7, 0.7), M4(0.8, 0.35, 0), '#7a5430', -1);
+  [['#ff8a1f', -0.55], ['#e8322b', 0], ['#7fcf3f', 0.55]].forEach(([c, x]) => {
+    T.fruitStand.add(boxG(0.5, 0.16, 0.62), M4(x, 0.86, -0.02, 0.32), '#b98550', -1).add(boxG(0.44, 0.07, 0.56), M4(x, 0.96, 0.0, 0.32), c, -1);
+  });
+  T.fruitStand.add(boxG(0.5, 0.14, 0.5), M4(0.5, 0.07, 0.55), '#b98550', -1).add(boxG(0.44, 0.06, 0.44), M4(0.5, 0.15, 0.55), '#ffd23f', -1);
+  // flower stand: stepped shelf with buckets of colour
+  T.flowerStand = new Template().add(boxG(1.6, 0.35, 0.8), M4(0, 0.175, 0), '#8a8a8a', -1).add(boxG(1.6, 0.35, 0.4), M4(0, 0.525, -0.2), '#8a8a8a', -1);
+  ['#ff5f8f', '#ffd23f', '#ffffff', '#b46bff', '#ff8a1f', '#e8322b'].forEach((c, i) => {
+    const x = -0.55 + (i % 3) * 0.55, y = i < 3 ? 0.7 : 0.35, z = i < 3 ? -0.2 : 0.2;
+    T.flowerStand.add(cyl(0.13, 0.11, 0.24, 6), M4(x, y + 0.12, z), '#5f7080', -1).add(new THREE.IcosahedronGeometry(0.2, 0), M4(x, y + 0.36, z, 0, i, 0, 1, 0.7, 1), c, -1);
+  });
   for (const k in T) { if (Array.isArray(T[k])) T[k].forEach((t, i) => { t._n = k + i; }); else T[k]._n = k; }
   return T;
 }
@@ -1300,10 +1881,14 @@ export class World {
     this.blocks = []; this.walkStrips = []; this.edges = [];
     this._buckets = new Map();
     this._tl = []; this._tlTimer = 0; this._plTimer = 0;
+    // breakable props: records (one per prop), falling copies, sim clock
+    this.props = []; this._pieces = []; this._propT = 0; this._propTimer = 0; this._rec = null; this._pieceGeo = new Map(); this.brokenCount = 0;
     this.U = {
       uNight: { value: 0 }, uSkyZenith: { value: new THREE.Color('#3c7fd0') }, uSkyHorizon: { value: new THREE.Color('#bfe0f0') },
       uSunDirW: { value: new THREE.Vector3(0, 1, 0) }, uSunCol: { value: new THREE.Color('#ffffff') }, uTime: { value: 0 },
       uLitFrac: { value: 0 }, uLitEpoch: { value: 0 },
+      // shop fronts: atlas textures, game hour (opening hours) and 1 while day-only street props are out (8:00-21:00)
+      uShopMap: { value: null }, uShopEmi: { value: null }, uHour: { value: 12 }, uDayOpen: { value: 1 },
       uFarShMat: { value: new THREE.Matrix4() }, uFarShMap: { value: null }, uFarShOn: { value: 0 }, uDynShMat: { value: new THREE.Matrix4() },
       uFarShTexel: { value: new THREE.Vector2(1 / 2048, 1 / 2048) },
       uLampGrid: { value: null }, uLampOn: { value: 0 }, uLampCol: { value: new THREE.Color('#ffb066') },
@@ -1318,7 +1903,8 @@ export class World {
     if (LOWQ) { G.camera.far = 820; G.camera.updateProjectionMatrix(); } // fog is opaque by ~720 m in low quality
     this._layout();
     try { await Promise.race([document.fonts?.load?.('64px Anton'), new Promise((r) => setTimeout(r, 1200))]); } catch (e) { /* ignore */ }
-    this.tex = { facade: makeFacadeAtlas(), ground: makeGroundAtlas(), sign: makeSignAtlas(), glow: makeGlowTexture() };
+    this.tex = { facade: makeFacadeAtlas(), ground: makeGroundAtlas(), sign: makeSignAtlas(), glow: makeGlowTexture(), shop: makeShopAtlas() };
+    this.U.uShopMap.value = this.tex.shop.map; this.U.uShopEmi.value = this.tex.shop.emi;
     this._makeMaterials();
     this.T = makeTemplates();
     this._generate();
@@ -1464,7 +2050,7 @@ export class World {
     this.mats[M_PROPBIG] = patchProp(new THREE.MeshLambertMaterial({ vertexColors: true }), U);
     this.mats[M_FOL] = patchFoliage(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), U);
     this.mats[M_PROP] = this.mats[M_FOL]; // small props live in the foliage cells (sway 0)
-    this.mats[M_SIGN] = patchSign(new THREE.MeshLambertMaterial({ map: t.sign.map, emissiveMap: t.sign.emi, emissive: 0xffffff, emissiveIntensity: 1, vertexColors: true }));
+    this.mats[M_SIGN] = patchSign(new THREE.MeshLambertMaterial({ map: t.sign.map, emissiveMap: t.sign.emi, emissive: 0xffffff, emissiveIntensity: 1, vertexColors: true }), this.U);
     this.signRects = t.sign.rects;
   }
 
@@ -1494,7 +2080,9 @@ export class World {
   collider(x0, z0, x1, z1, h = 10) {
     if (x1 < x0) [x0, x1] = [x1, x0];
     if (z1 < z0) [z0, z1] = [z1, z0];
-    this.colliders.push({ minX: x0, maxX: x1, minZ: z0, maxZ: z1, h });
+    const c = { minX: x0, maxX: x1, minZ: z0, maxZ: z1, h };
+    this.colliders.push(c);
+    return c;
   }
 
   // ------------------------------------------------------------------------- emit helpers
@@ -1504,11 +2092,20 @@ export class World {
     B.color(tint); B.t = st.tile;
     const uo = o.uo || 0, vo = o.vo || 0, tw = o.tw || st.tw, th = o.th || st.th;
     const v0 = vo, v1 = vo + (y1 - y0) / th, wx = (x1 - x0) / tw, wz = (z1 - z0) / tw;
-    B.quad(x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1, uo, v0, uo + wx, v1);
-    B.quad(x1, y0, z0, x0, y0, z0, x0, y1, z0, x1, y1, z0, uo + 0.5, v0, uo + 0.5 + wx, v1);
-    B.quad(x1, y0, z1, x1, y0, z0, x1, y1, z0, x1, y1, z1, uo + 0.25, v0, uo + 0.25 + wz, v1);
-    B.quad(x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0, uo + 0.75, v0, uo + 0.75 + wz, v1);
+    // shop fronts: every face gets its own seed (aTile = 10 + 16 * seed) so the shader can pick each shop's front
+    // and hours; o.shopCell forces one always-open cell (special buildings)
+    let seeds = null;
+    if (st === FS.shop) {
+      if (o.shopCell !== undefined) seeds = [0, 1, 2, 3].map(() => SHOP_FORCE + o.shopCell);
+      else { const n = (this._shopSeq = (this._shopSeq || 0) + 1); seeds = [0, 1, 2, 3].map((f) => 1 + ((n * 4 + f) % 3999)); }
+    }
+    const S = (f) => { if (seeds) B.t = st.tile + 16 * seeds[f]; };
+    S(0); B.quad(x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1, uo, v0, uo + wx, v1);
+    S(1); B.quad(x1, y0, z0, x0, y0, z0, x0, y1, z0, x1, y1, z0, uo + 0.5, v0, uo + 0.5 + wx, v1);
+    S(2); B.quad(x1, y0, z1, x1, y0, z0, x1, y1, z0, x1, y1, z1, uo + 0.25, v0, uo + 0.25 + wz, v1);
+    S(3); B.quad(x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0, uo + 0.75, v0, uo + 0.75 + wz, v1);
     if (o.roof !== false) { B.t = o.roof ?? T_ROOF_GRAVEL; B.color(o.roofTint || '#ffffff'); B.hquad(x0, z0, x1, z1, y1, 16); }
+    return seeds ? { seeds, uo, tw } : null;
   }
   // convex polygon prism (pts: [[x,z],...])
   polyPrism(pts, y0, y1, st, tint = '#ffffff', o = {}) {
@@ -1585,7 +2182,9 @@ export class World {
     if (mat === M_PROP && T._r * sc > 10) mat = M_PROPBIG;
     this._tierHint = T._r * sc < 2.2 ? 0 : 1; // benches, bins, hydrants, bushes, pumps... only drawn up close
     const B = this.B(mat, x, z); this._tierHint = null;
+    const v0 = B.nv;
     appendTemplate(B, T, x, y, z, rot, sc, tint);
+    if (this._rec) this._recSeg(B, v0, T, x, y, z, rot, sc);
     const st = this._tplStats || (this._tplStats = {}); st[T._n || '?'] = (st[T._n || '?'] || 0) + T.i.length / 3;
   }
   // ground quad with atlas tile
@@ -1622,6 +2221,7 @@ export class World {
   // glowing box (lamp lenses, neon strips) using a sign swatch
   sbox(x0, y0, z0, x1, y1, z1, name = 'lamp', hex = '#ffd9a0') {
     const r = this.signRects[name]; const B = this.B(M_SIGN, (x0 + x1) / 2, (z0 + z1) / 2); B.color(hex);
+    if (this._rec) this._recSeg(B, B.nv);
     const u0 = r[0] + 0.0005, v0 = r[1] + 0.0005, u1 = r[2] - 0.0005, v1 = r[3] - 0.0005;
     B.quad(x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1, u0, v0, u1, v1);
     B.quad(x1, y0, z0, x0, y0, z0, x0, y1, z0, x1, y1, z0, u0, v0, u1, v1);
@@ -1629,6 +2229,7 @@ export class World {
     B.quad(x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0, u0, v0, u1, v1);
     B.quad(x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0, u0, v0, u1, v1);
     B.quad(x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1, u0, v0, u1, v1);
+    if (this._rec) this._recSegEnd(B);
   }
   // awning: sloped striped canopy over a facade, centred at (cx,cz), facing rot, width w, top at y
   awning(cx, y, cz, rot, w, depth = 1.6, idx = 0) {
@@ -1650,15 +2251,18 @@ export class World {
   _loc(x, z, rot, lx, lz) { const c = Math.cos(rot), s = Math.sin(rot); return [x + lx * c + lz * s, z - lx * s + lz * c]; }
   addLamp(x, z, rot, kind = 'street') {
     if (kind === 'street') {
+      const rec = this._propBegin('lamp', x, z);
       this.tpl(this.T.lamp, x, 0, z, rot);
       const [hx, hz] = this._loc(x, z, rot, 0, 2.1);
       this.sbox(hx - 0.18, 7.22, hz - 0.18, hx + 0.18, 7.32, hz + 0.18, 'lamp', '#ffcf8a');
-      this.lamps.push({ x: hx, y: 7.1, z: hz });
-      this.collider(x - 0.2, z - 0.2, x + 0.2, z + 0.2, 7.5);
+      rec.lamp = this.lamps.length; this.lamps.push({ x: hx, y: 7.1, z: hz });
+      this._propEnd(rec);
     } else if (kind === 'park') {
+      const rec = this._propBegin('lampPark', x, z);
       this.tpl(this.T.lampPark, x, 0, z, rot);
       this.sbox(x - 0.22, 3.55, z - 0.22, x + 0.22, 3.85, z + 0.22, 'lamp', '#ffe2b0');
-      this.lamps.push({ x, y: 3.7, z, small: true });
+      rec.lamp = this.lamps.length; this.lamps.push({ x, y: 3.7, z, small: true });
+      this._propEnd(rec);
     } else if (kind === 'tower') {
       this.tpl(this.T.lampTower, x, 0, z, rot);
       for (const lx of [-1.1, -0.35, 0.35, 1.1]) { const [hx, hz] = this._loc(x, z, rot, lx, 0.25); this.sbox(hx - 0.25, 21.4, hz - 0.2, hx + 0.25, 21.9, hz + 0.2, 'lamp', '#fff1d6'); }
@@ -1666,11 +2270,44 @@ export class World {
       this.collider(x - 0.5, z - 0.5, x + 0.5, z + 0.5, 22);
     }
   }
+  // ------------------------------------------------------------------------- breakable props (generation side)
+  // every tpl()/sbox() emitted between _propBegin and _propEnd is recorded as vertex ranges of its bucket, so the prop
+  // can later be hidden inside the merged cell geometry (collapsed to a point) and restored, at no draw-call cost
+  _propBegin(kind, x, z) {
+    const rec = { k: PROP_KINDS[kind], x, z, y: 0, rot: 0, sc: 1, T: null, segs: [], c: null, lamp: -1, broken: false, bt: 0, piece: null };
+    this._rec = rec;
+    return rec;
+  }
+  _recSeg(B, v0, T = null, x = 0, y = 0, z = 0, rot = 0, sc = 1) {
+    const rec = this._rec;
+    B._brk = true;
+    rec.segs.push({ b: B, v0, v1: T ? B.nv : -1 });
+    if (T && !rec.T) { rec.T = T; rec.y = y; rec.rot = rot; rec.sc = sc; }
+  }
+  _recSegEnd(B) { const sg = this._rec.segs[this._rec.segs.length - 1]; if (sg && sg.b === B && sg.v1 < 0) sg.v1 = B.nv; }
+  _propEnd(rec, half, h) {
+    this._rec = null;
+    const K = rec.k, x = rec.x, z = rec.z;
+    let hx = half ?? K.half ?? 0.3, hz = hx;
+    if (K.kind === 'bench') { const c = Math.abs(Math.cos(rec.rot)), s = Math.abs(Math.sin(rec.rot)); hx = c * 0.95 + s * 0.27; hz = s * 0.95 + c * 0.27; }
+    const col = this.collider(x - hx, z - hz, x + hx, z + hz, h ?? K.h ?? 4);
+    col.brk = rec; if (K.veh) col.veh = true;
+    rec.c = col;
+    this.props.push(rec);
+    return rec;
+  }
+  _propCancel() { this._rec = null; }
+  brkTpl(kind, T, x, y, z, rot = 0, sc = 1) {
+    const rec = this._propBegin(kind, x, z);
+    this.tpl(T, x, y, z, rot, sc);
+    return this._propEnd(rec);
+  }
   // detailed version (tier 1) + low-poly proxy for the far tier (2), same transform
   addPalm(x, z, rng, sc = 1) {
     const i = (rng() * 4) | 0, r = rng() * TAU, s = sc * (0.85 + rng() * 0.3);
     this.tpl(this.T.palms[i], x, 0, z, r, s, M_FOL);
     this._tierForce = 2; this.tpl(this.T.palmsFar[i], x, 0, z, r, s, M_FOL); this._tierForce = null;
+    return [8, 10.5, 12.5, 7][i] * s; // height
   }
   addTree(x, z, rng, sc = 1) {
     const i = (rng() * 3) | 0, r = rng() * TAU, s = sc * (0.8 + rng() * 0.4);
@@ -1721,6 +2358,7 @@ export class World {
       this._genFurniture(b, r);
     }
     this._genTrafficPoles();
+    try { this._genStringLights(makeRng(0x5f1e57a)); } catch (e) { console.warn('[world] string lights', e); }
     this._genCoast(rng);
     this._genOutskirts(rng);
     // places fallbacks
@@ -1827,10 +2465,13 @@ export class World {
         for (let t = 12; t < L - 10; t += step + rng() * 4) {
           if (!free(t, 3)) continue;
           const [x, z] = at(t, 1.0);
-          if (treeKind === 'palm') this.addPalm(x, z, rng);
-          else if (treeKind === 'planter') { this.pbox(x - 0.8, 0, z - 0.8, x + 0.8, 0.55, z + 0.8, '#8c8a84'); this.addTree(x, z, rng, 0.6); }
-          else this.addTree(x, z, rng, 0.85);
-          this.collider(x - 0.35, z - 0.35, x + 0.35, z + 0.35, 4);
+          // street trees and small palms (<= 9.6 m) break; big palms and concrete planters stay solid
+          if (treeKind === 'palm') {
+            const rec = this._propBegin('palm', x, z);
+            const ph = this.addPalm(x, z, rng);
+            if (ph <= 9.6) this._propEnd(rec, 0.35, 4); else { this._propCancel(rec); this.collider(x - 0.35, z - 0.35, x + 0.35, z + 0.35, 4); }
+          } else if (treeKind === 'planter') { this.pbox(x - 0.8, 0, z - 0.8, x + 0.8, 0.55, z + 0.8, '#8c8a84'); this.addTree(x, z, rng, 0.6); this.collider(x - 0.35, z - 0.35, x + 0.35, z + 0.35, 4); }
+          else { const rec = this._propBegin('tree', x, z); this.addTree(x, z, rng, 0.85); this._propEnd(rec, 0.35, 4); }
           used.push(t);
         }
       }
@@ -1841,9 +2482,9 @@ export class World {
         for (let tries = 0; tries < 4; tries++) {
           const t = 8 + rng() * (L - 16);
           if (!free(t, 2.2)) continue;
-          if (kind === 'hydrant') { const [x, z] = at(t, 0.6); this.tpl(this.T.hydrant, x, CURB_H, z, sd.rot); }
-          else if (kind === 'bin') { const [x, z] = at(t, 0.65); this.tpl(this.T.bin, x, CURB_H, z, sd.rot); }
-          else { const [x, z] = at(t, 1.0); this.tpl(this.T.bench, x, CURB_H, z, sd.rot + Math.PI); }
+          if (kind === 'hydrant') { const [x, z] = at(t, 0.6); this.brkTpl('hydrant', this.T.hydrant, x, CURB_H, z, sd.rot); }
+          else if (kind === 'bin') { const [x, z] = at(t, 0.65); this.brkTpl('bin', this.T.bin, x, CURB_H, z, sd.rot); }
+          else { const [x, z] = at(t, 1.0); this.brkTpl('bench', this.T.bench, x, CURB_H, z, sd.rot + Math.PI); }
           used.push(t); break;
         }
       }
@@ -2105,7 +2746,7 @@ export class World {
     const tint = opts.tint || PAL.deco[(rng() * PAL.deco.length) | 0];
     const accent = PAL.decoAccent[(rng() * PAL.decoAccent.length) | 0];
     const st = rng() < 0.55 ? FS.decoA : FS.decoB;
-    this.prism(r[0], r[1], r[2], r[3], 0, 4.5, FS.shop, '#ffffff', { roof: false, uo: ((rng() * 4) | 0) * 0.25 });
+    const shopFace = this.prism(r[0], r[1], r[2], r[3], 0, 4.5, FS.shop, '#ffffff', { roof: false, uo: ((rng() * 4) | 0) * 0.25 });
     this.prism(r[0], r[1], r[2], r[3], 4.5, H, st, tint, { uo: ((rng() * 4) | 0) * 0.25, vo: ((rng() * 4) | 0) * 0.25, roofTint: '#ffffff' });
     this.collider(r[0], r[1], r[2], r[3], H + 1);
     // accent band & parapet
@@ -2128,9 +2769,10 @@ export class World {
     // awning + neon sign
     const [ax, az] = this._frontPoint(r, l.front, 0.02);
     const fw = this._faceWidth(r, l.front);
-    if (rng() < 0.8) this.awning(ax, 3.9, az, f.rot, Math.min(fw - 1, 9), 1.5, (rng() * 8) | 0);
+    if (rng() < 0.8) this.awning(ax, 3.5, az, f.rot, Math.min(fw - 1, 9), 1.5, (rng() * 8) | 0);
+    const shops = this._shopFront(r, l.front, shopFace, rng);
     const neonNames = Object.keys(this.signRects).filter((k) => k.startsWith('n_'));
-    const nn = opts.neon || neonNames[(rng() * neonNames.length) | 0];
+    const nn = opts.neon || this._shopNeon(shops, fw) || neonNames[(rng() * neonNames.length) | 0];
     const [sx, sz] = this._frontPoint(r, l.front, 0.08);
     this.sign(nn, sx, 5.6, sz, f.rot, Math.min(fw - 1.5, 5.4), Math.min(fw - 1.5, 5.4) * 96 / 320);
     if (floors >= 3 && rng() < 0.35) {
@@ -2155,7 +2797,7 @@ export class World {
     const base = shop ? 4.5 : 0;
     const H = base + (floors - (shop ? 1 : 0)) * 3.2;
     const tint = PAL.apt[(rng() * PAL.apt.length) | 0];
-    if (shop) this.prism(r[0], r[1], r[2], r[3], 0, 4.5, FS.shop, '#ffffff', { roof: false, uo: ((rng() * 4) | 0) * 0.25 });
+    const shopFace = shop ? this.prism(r[0], r[1], r[2], r[3], 0, 4.5, FS.shop, '#ffffff', { roof: false, uo: ((rng() * 4) | 0) * 0.25 }) : null;
     const st = rng() < 0.15 ? FS.office : FS.apt;
     this.prism(r[0], r[1], r[2], r[3], base, H, st, tint, { uo: ((rng() * 4) | 0) * 0.25, vo: ((rng() * 4) | 0) * 0.25 });
     this.collider(r[0], r[1], r[2], r[3], H + 1);
@@ -2163,15 +2805,119 @@ export class World {
     if (shop) {
       this.pbox(r[0] - 0.1, 4.4, r[1] - 0.1, r[2] + 0.1, 4.6, r[3] + 0.1, '#7a6a5a');
       const [ax, az] = this._frontPoint(r, l.front, 0.02);
-      if (rng() < 0.6) this.awning(ax, 3.9, az, f.rot, Math.min(this._faceWidth(r, l.front) - 1, 8), 1.4, (rng() * 8) | 0);
+      if (rng() < 0.6) this.awning(ax, 3.5, az, f.rot, Math.min(this._faceWidth(r, l.front) - 1, 8), 1.4, (rng() * 8) | 0);
+      const shops = this._shopFront(r, l.front, shopFace, rng);
       if (rng() < 0.5) {
         const neonNames = Object.keys(this.signRects).filter((k) => k.startsWith('n_'));
         const [sx, sz] = this._frontPoint(r, l.front, 0.08);
-        this.sign(neonNames[(rng() * neonNames.length) | 0], sx, 5.4, sz, f.rot, 4.4, 4.4 * 96 / 320);
+        this.sign(this._shopNeon(shops, this._faceWidth(r, l.front)) || neonNames[(rng() * neonNames.length) | 0], sx, 5.4, sz, f.rot, 4.4, 4.4 * 96 / 320);
       }
     }
     this._roofClutter(r[0] + 0.4, r[1] + 0.4, r[2] - 0.4, r[3] - 0.4, H, rng, 3, true);
     return { rect: r, H };
+  }
+
+  // street life in front of the shops of one facade (the lot's front face): café tables, fruit / flower stands and chalk
+  // A-frame boards, chosen from the same per-shop data the facade shader uses (shopInfo). Props of day shops are
+  // day-only (folded away 21:00-8:00 as their fronts close); bars / late venues keep theirs out. Returns the shops.
+  _shopFront(r, front, face, rng) {
+    if (!face) return null;
+    const fi = { pz: 0, nz: 1, px: 2, nx: 3 }[front], seed = face.seeds[fi], tw = face.tw;
+    const L = this._faceWidth(r, front), u0 = face.uo + [0, 0.5, 0.25, 0.75][fi], rot = FACING[front];
+    // t = distance along the face in the direction u grows (left -> right seen from the street)
+    const P = (t, off) => {
+      switch (front) {
+        case 'pz': return [r[0] + t, r[3] + off];
+        case 'nz': return [r[2] - t, r[1] - off];
+        case 'px': return [r[2] + off, r[3] - t];
+        default: return [r[0] - off, r[1] + t];
+      }
+    };
+    const shops = [];
+    for (let k = Math.floor(u0 * 4 + 1e-4); k < 4096; k++) {
+      const ta = (k / 4 - u0) * tw; if (ta >= L - 0.05) break;
+      const a = Math.max(0, ta), b = Math.min(L, ta + tw / 4);
+      shops.push({ k, a, b, ...shopInfo(seed, k) });
+    }
+    const st = this.shopStats || (this.shopStats = { faces: 0, shops: 0, empty: 0, night: 0, day: 0, tables: 0, stands: 0, boards: 0, list: [] });
+    st.faces++;
+    const TABLE_TINT = { 2: [0.55, 0.85, 0.9], 10: [1, 0.72, 0.85], 24: [0.62, 0.45, 0.32], 26: [0.75, 0.5, 0.95], 27: [1, 0.55, 0.45], 30: [0.6, 1, 0.8] };
+    for (const s of shops) {
+      if (s.b - s.a >= 3.9) { st.shops++; st[s.cat] = (st[s.cat] || 0) + 1; }
+      if (s.b - s.a < 3.9 || s.cat === 'empty' || s.cat === 'force') continue;
+      const def = SHOP_CELLS[s.cell]; if (!def) continue;
+      const day = s.cat === 'day';
+      const tProp = s.a + (def.door === 'l' ? 2.6 : 1.4), tBoard = s.a + (def.door === 'l' ? 1.45 : 2.55);
+      if (TABLE_TINT[s.cell] && rng() < 0.85) {
+        const [x, z] = P(tProp, 0.85);
+        this.tpl(day ? this.T.cafeSetDay : this.T.cafeSet, x, CURB_H, z, rot, 1, M_PROP, TABLE_TINT[s.cell]);
+        st.tables++; if (st.list.length < 400) st.list.push({ x, z, rot, cell: s.cell, what: 'mesas' });
+      } else if (s.cell === 0 || s.cell === 8) {
+        const [x, z] = P(tProp, 0.55); this.tpl(s.cell === 0 ? this.T.fruitStand : this.T.flowerStand, x, CURB_H, z, rot);
+        st.stands++; if (st.list.length < 400) st.list.push({ x, z, rot, cell: s.cell, what: 'puesto' });
+      }
+      const af = SHOP_AFRAME[s.cell];
+      if (af && rng() < 0.75) { const [x, z] = P(tBoard, 0.6); this._aframe(af, x, z, rot, day); st.boards++; }
+    }
+    return shops;
+  }
+  // upper-floor neon matching the shop in the middle of the facade (if it has one)
+  _shopNeon(shops, L) {
+    if (!shops) return null;
+    const s = shops.find((q) => q.a <= L / 2 && q.b > L / 2);
+    return s && s.cat !== 'empty' && SHOP_NEON[s.cell] && this.signRects[SHOP_NEON[s.cell]] ? SHOP_NEON[s.cell] : null;
+  }
+  // chalk A-frame board (two leaning boards) on the sidewalk, facing rot; day-only boards use u + 10 (sign shader)
+  _aframe(name, x, z, rot, dayOnly) {
+    const r = this.signRects[name]; if (!r) return;
+    const B = this.B(M_SIGN, x, z); B.color('#ffffff');
+    const du = dayOnly ? 10 : 0, nx = Math.sin(rot), nz = Math.cos(rot), rx = nz, rz = -nx, hw = 0.3, sp = 0.24, y0 = CURB_H, y1 = CURB_H + 0.95;
+    B.quad(x - rx * hw + nx * sp, y0, z - rz * hw + nz * sp, x + rx * hw + nx * sp, y0, z + rz * hw + nz * sp, x + rx * hw, y1, z + rz * hw, x - rx * hw, y1, z - rz * hw, r[0] + du, r[1], r[2] + du, r[3]);
+    B.quad(x + rx * hw - nx * sp, y0, z + rz * hw - nz * sp, x - rx * hw - nx * sp, y0, z - rz * hw - nz * sp, x - rx * hw, y1, z - rz * hw, x + rx * hw, y1, z + rz * hw, r[0] + du, r[1], r[2] + du, r[3]);
+  }
+  // festoon string lights zig-zagging across some narrow streets (deco / La Ribera), hung between facing facades;
+  // warm or multicolour bulbs on the sign material (they glow at night with its emissive intensity)
+  _genStringLights(rng) {
+    const cols = this.colliders.filter((c) => c.h >= 8 && !c.brk);
+    const solid = (x, z) => cols.some((c) => x > c.minX && x < c.maxX && z > c.minZ && z < c.maxZ);
+    const lampR = this.signRects.lamp, darkR = this.signRects.dark;
+    if (!lampR || !darkR) return;
+    const lu = (lampR[0] + lampR[2]) / 2, lv = (lampR[1] + lampR[3]) / 2, du = (darkR[0] + darkR[2]) / 2, dv = (darkR[1] + darkR[3]) / 2;
+    let strands = 0;
+    for (const e of this.edges) {
+      if (e.width !== 12) continue;
+      const mx = (e.a.x + e.b.x) / 2, mz = (e.a.z + e.b.z) / 2, d = this._districtOf(mx, mz);
+      if (rng() >= (d === 'deco' ? 0.6 : d === 'mixed' ? 0.3 : d === 'downtown' ? 0.12 : 0)) continue;
+      const alongZ = e.axis === 'z';
+      const s0 = (alongZ ? Math.min(e.a.z, e.b.z) : Math.min(e.a.x, e.b.x)) + 14, s1 = (alongZ ? Math.max(e.a.z, e.b.z) : Math.max(e.a.x, e.b.x)) - 14;
+      const pal = rng() < 0.55 ? ['#ffd9a0', '#ffc878'] : ['#ff3d8b', '#2de2e6', '#ffd23f', '#57ff8a', '#ffb347'];
+      const pt = (s, o) => (alongZ ? [e.line + o, s] : [s, e.line + o]);
+      const STEP = 6, Y = 7.0, SAG = 1.1, N = 8;
+      for (let s = s0, side = -1; s + STEP <= s1; s += STEP, side = -side) {
+        const a = pt(s, side * 9.98), b = pt(s + STEP, -side * 9.98);
+        const ai = pt(s, side * 10.3), bi = pt(s + STEP, -side * 10.3);
+        if (!solid(ai[0], ai[1]) || !solid(bi[0], bi[1])) continue;
+        const B = this.B(M_SIGN, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+        const P = (k) => { const t = k / N; return [a[0] + (b[0] - a[0]) * t, Y - SAG * 4 * t * (1 - t), a[1] + (b[1] - a[1]) * t]; };
+        // wire: a thin ribbon facing down (seen from the street)
+        B.color('#ffffff');
+        for (let k = 0; k < N; k++) {
+          const p = P(k), q = P(k + 1), dx = q[0] - p[0], dz = q[2] - p[2], l = Math.hypot(dx, dz) || 1, wx = -dz / l * 0.015, wz = dx / l * 0.015;
+          B.quad(p[0] - wx, p[1], p[2] - wz, q[0] - wx, q[1], q[2] - wz, q[0] + wx, q[1], q[2] + wz, p[0] + wx, p[1], p[2] + wz, du, dv, du, dv);
+        }
+        // bulbs: small octahedra hanging under the wire
+        for (let k = 1; k < N; k++) {
+          const p = P(k), c = p[1] - 0.1, R = 0.085;
+          B.color(pal[(k + strands) % pal.length]);
+          const V = [[0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]].map(([x, y, z]) => B.v(p[0] + x * R, c + y * R * 1.3, p[2] + z * R, x, y, z, lu, lv));
+          const [T0, B0, X1, X0, Z1, Z0] = V;
+          B.tri(T0, Z1, X1); B.tri(T0, X1, Z0); B.tri(T0, Z0, X0); B.tri(T0, X0, Z1);
+          B.tri(B0, X1, Z1); B.tri(B0, Z0, X1); B.tri(B0, X0, Z0); B.tri(B0, Z1, X0);
+        }
+        strands++;
+      }
+    }
+    this.stringLightStrands = strands;
   }
 
   // suburban house
@@ -2200,7 +2946,7 @@ export class World {
     }
     // mailbox & yard trees & pool
     const [mx, mz] = this._frontPoint(r, l.front, 4.4);
-    this.tpl(this.T.mailbox, mx - rx * side * 2, 0, mz - rz * side * 2, f.rot);
+    this.brkTpl('mailbox', this.T.mailbox, mx - rx * side * 2, 0, mz - rz * side * 2, f.rot);
     if (rng() < 0.7) { const [tx, tz] = this._frontPoint(r, l.front, 2.6); if (rng() < 0.5) this.addPalm(tx - rx * side * (w / 2 - 1), tz - rz * side * (w / 2 - 1), rng, 0.8); else this.addTree(tx - rx * side * (w / 2 - 1), tz - rz * side * (w / 2 - 1), rng, 0.8); }
     for (let k = 0; k < 3; k++) { const [bx, bz] = this._frontPoint(r, l.front, 0.8); this.tpl(rng() < 0.4 ? this.T.flowerBush : this.T.bush, bx + rx * (k - 1) * w * 0.3, 0, bz + rz * (k - 1) * w * 0.3, rng() * TAU, 0.7, M_FOL); }
     // back yard
@@ -2246,7 +2992,7 @@ export class World {
     // planters & trees in the plaza margins
     for (let k = 0; k < 4; k++) {
       const x = lerp(b.ix0 + 1.5, b.ix1 - 1.5, rng()), z = rng() < 0.5 ? b.iz0 + 1.4 : b.iz1 - 1.4;
-      this.tpl(this.T.bench, x, 0, z, z < b.cz ? Math.PI : 0);
+      this.brkTpl('bench', this.T.bench, x, 0, z, z < b.cz ? Math.PI : 0);
     }
   }
 
@@ -2471,8 +3217,8 @@ export class World {
       this.collider(x - 0.4, z - 0.4, x + 0.4, z + 0.4, 4);
     }
     // benches & lamps along paths
-    for (let x = x0 + 14; x < x1 - 10; x += 18) { this.tpl(this.T.bench, x, 0, cz - 40 - 3, 0); this.addLamp(x + 8, cz - 40 + 2.8, 0, 'park'); }
-    for (let z = z0 + 14; z < z1 - 10; z += 20) { this.tpl(this.T.bench, cx + 30 + 3, 0, z, -Math.PI / 2); this.addLamp(cx + 30 - 2.8, z + 9, 0, 'park'); }
+    for (let x = x0 + 14; x < x1 - 10; x += 18) { this.brkTpl('bench', this.T.bench, x, 0, cz - 40 - 3, 0); this.addLamp(x + 8, cz - 40 + 2.8, 0, 'park'); }
+    for (let z = z0 + 14; z < z1 - 10; z += 20) { this.brkTpl('bench', this.T.bench, cx + 30 + 3, 0, z, -Math.PI / 2); this.addLamp(cx + 30 - 2.8, z + 9, 0, 'park'); }
     this.places.park = { x: cx + 30, z: b.z0 + 2.2, name: 'Parque de la Laguna' };
   }
 
@@ -2544,7 +3290,7 @@ export class World {
         const lf = this._lotFrame(l);
         const w = Math.min(lf.w - 1, 16), d = Math.min(lf.d - 2, 12);
         const r = this._placeInLot(l, w, d, 0);
-        this.prism(r[0], r[1], r[2], r[3], 0, 4.5, FS.shop, '#8a6a6a', { roof: false });
+        this.prism(r[0], r[1], r[2], r[3], 0, 4.5, FS.shop, '#c9b8b0', { roof: false, shopCell: SHOP_CELL_FORCE.guns });
         this.prism(r[0], r[1], r[2], r[3], 4.5, 7.2, FS.brick, '#ffffff', { th: 12, roof: T_ROOF_CONC, vo: 0.6 });
         this.collider(r[0], r[1], r[2], r[3], 7.5);
         const [sx, sz] = this._frontPoint(r, f, 0.1);
@@ -2558,7 +3304,7 @@ export class World {
         const lf = this._lotFrame(l);
         const w = Math.floor((lf.w - 1) / 3.5) * 3.5, d = Math.min(lf.d - 1, 20);
         const r = this._placeInLot(l, w, d, 0);
-        this.prism(r[0], r[1], r[2], r[3], 0, 5, FS.shop, '#ffffff', { roof: false, th: 5 });
+        this.prism(r[0], r[1], r[2], r[3], 0, 5, FS.shop, '#ffffff', { roof: false, th: 5, shopCell: SHOP_CELL_FORCE.cinema });
         this.prism(r[0], r[1], r[2], r[3], 5, 16, FS.decoB, '#ffd1dc', { roof: T_ROOF_GRAVEL });
         this.collider(r[0], r[1], r[2], r[3], 17);
         this._parapet(r[0], r[1], r[2], r[3], 16, '#e84a5f', 0.8, 0.4);
@@ -2576,7 +3322,7 @@ export class World {
     if (kind === 'hospital') {
       this.gq(G_ASPH, b.ix0, b.iz0, b.ix1, b.iz1, 0.0, 8);
       const r = this._placeInLot(lotFront, Math.floor((fr.w - 8) / 3) * 3, 24, 12);
-      this.prism(r[0], r[1], r[2], r[3], 0, 4.5, FS.shop, '#e8f1f4', { roof: false });
+      this.prism(r[0], r[1], r[2], r[3], 0, 4.5, FS.shop, '#e8f1f4', { roof: false, shopCell: SHOP_CELL_FORCE.lobby });
       this.prism(r[0], r[1], r[2], r[3], 4.5, 26.1, FS.office, '#f4f8fa', { roof: T_ROOF_CONC });
       this._parapet(r[0], r[1], r[2], r[3], 26.1, '#ffffff', 1, 0.4);
       this.collider(r[0], r[1], r[2], r[3], 27);
@@ -2601,7 +3347,7 @@ export class World {
     if (kind === 'police') {
       this.gq(G_ASPH, b.ix0, b.iz0, b.ix1, b.iz1, 0, 8);
       const r = this._placeInLot(lotFront, 42, 22, 4);
-      this.prism(r[0], r[1], r[2], r[3], 0, 4.5, FS.shop, '#cfe0f5', { roof: false });
+      this.prism(r[0], r[1], r[2], r[3], 0, 4.5, FS.shop, '#cfe0f5', { roof: false, shopCell: SHOP_CELL_FORCE.lobby });
       this.prism(r[0], r[1], r[2], r[3], 4.5, 15.3, FS.office, '#dfe8f2', { roof: T_ROOF_CONC });
       this.pbox(r[0] - 0.15, 4.3, r[1] - 0.15, r[2] + 0.15, 4.8, r[3] + 0.15, '#0d3b8c');
       this._parapet(r[0], r[1], r[2], r[3], 15.3, '#0d3b8c', 0.9, 0.35);
@@ -2668,7 +3414,7 @@ export class World {
       const [sx, sz] = this._frontPoint(cr, f, 0.08);
       this.sign('s_gas', sx, 5.7, sz, rot, 6, 1.5);
       const shop = this._placeInLot(lotFront, 18, 10, fr.d - 12);
-      this.prism(shop[0], shop[1], shop[2], shop[3], 0, 4.5, FS.shop, '#ffffff', { roof: T_ROOF_CONC });
+      this.prism(shop[0], shop[1], shop[2], shop[3], 0, 4.5, FS.shop, '#ffffff', { roof: T_ROOF_CONC, shopCell: SHOP_CELL_FORCE.minimarket });
       this.collider(shop[0], shop[1], shop[2], shop[3], 4.5);
       // tall price sign
       const [tx, tz] = this._frontPoint(cr, f, 5);
@@ -2711,11 +3457,11 @@ export class World {
       const cx = b.cx, cz = b.cz;
       this.tpl(this.T.fountain, cx, 0, cz, 0, 1.4); this.collider(cx - 6, cz - 6, cx + 6, cz + 6, 1);
       for (let k = 0; k < 12; k++) { const a = k / 12 * TAU; this.addPalm(cx + Math.cos(a) * 20, cz + Math.sin(a) * 20, rng); this.collider(cx + Math.cos(a) * 20 - 0.4, cz + Math.sin(a) * 20 - 0.4, cx + Math.cos(a) * 20 + 0.4, cz + Math.sin(a) * 20 + 0.4, 4); }
-      for (let k = 0; k < 8; k++) { const a = (k + 0.5) / 8 * TAU; this.tpl(this.T.bench, cx + Math.cos(a) * 12, 0, cz + Math.sin(a) * 12, Math.atan2(Math.cos(a), Math.sin(a))); }
+      for (let k = 0; k < 8; k++) { const a = (k + 0.5) / 8 * TAU; this.brkTpl('bench', this.T.bench, cx + Math.cos(a) * 12, 0, cz + Math.sin(a) * 12, Math.atan2(Math.cos(a), Math.sin(a))); }
       this.tpl(this.T.statue, b.ix0 + 6, 0, b.iz1 - 6); this.collider(b.ix0 + 4.9, b.iz1 - 7.1, b.ix0 + 7.1, b.iz1 - 4.9, 5);
       for (const c of [[b.ix0 + 3, b.iz0 + 3], [b.ix1 - 3, b.iz0 + 3], [b.ix0 + 3, b.iz1 - 3], [b.ix1 - 3, b.iz1 - 3]]) this.addLamp(c[0], c[1], 0, 'park');
       // kiosk
-      this.prism(b.ix1 - 10, b.iz0 + 6, b.ix1 - 5, b.iz0 + 10, 0, 3, FS.shop, '#ffffff', { roof: T_ROOF_CONC, th: 3 });
+      this.prism(b.ix1 - 10, b.iz0 + 6, b.ix1 - 5, b.iz0 + 10, 0, 3, FS.shop, '#ffffff', { roof: T_ROOF_CONC, th: 3, shopCell: SHOP_CELL_FORCE.kiosk });
       this.collider(b.ix1 - 10, b.iz0 + 6, b.ix1 - 5, b.iz0 + 10, 3);
       this.awning(b.ix1 - 7.5, 3, b.iz0 + 5.98, Math.PI, 5, 1.2, 1);
       this.places.downtown = { x: cx, z: b.z1 - 2.2, name: 'Plaza de la Libertad · Centro', heading: 0 };
@@ -2732,13 +3478,13 @@ export class World {
     this.gq(G_CURB, PROM_X0, Z0, PROM_X0 + 0.32, 570, CURB_H, 4);
     this.gface(G_CURB, PROM_X0, Z0, PROM_X0, 570, 0, CURB_H, 'nx');
     this.gface(G_CURB, PROM_X1, Z0, PROM_X1, Z1, -0.2, CURB_H, 'px');
-    // north lookout plaza
+    // south lookout plaza (end of the promenade, z = 570)
     this.gq(G_PROM, 376, 570, PROM_X0 + 0.32, Z1, CURB_H, 4);
     this.gface(G_CURB, 376, 570, PROM_X0, 570, 0, CURB_H, 'nz');
     this._fill(376, 570, PROM_X1, 600, 2);
     for (let z = Z0 + 8; z < 566; z += 32) this.addLamp(PROM_X0 + 0.8, z, -Math.PI / 2);
     for (let z = Z0 + 16; z < Z1 - 4; z += 14) { if (Math.abs(z - 96) < 8) continue; this.addPalm(PROM_X1 - 1.6, z, rng, 1.1); this.collider(PROM_X1 - 2, z - 0.4, PROM_X1 - 1.2, z + 0.4, 4); }
-    for (let z = Z0 + 23; z < Z1 - 4; z += 28) this.tpl(this.T.bench, PROM_X1 - 3.2, CURB_H, z, -Math.PI / 2);
+    for (let z = Z0 + 23; z < Z1 - 4; z += 28) this.brkTpl('bench', this.T.bench, PROM_X1 - 3.2, CURB_H, z, -Math.PI / 2);
     // beach props
     const umbrellas = this.T.umbrellas;
     for (let z = Z0 + 10; z < 590; z += 6 + rng() * 9) {
@@ -2795,7 +3541,7 @@ export class World {
     this.pbox(pr.x1 - 0.12, 0.05, pr.z0, pr.x1, 1.1, pr.z1, '#f4f1ea');
     this.collider(pr.x0 + 10, pr.z0 - 0.3, pr.x1, pr.z0 + 0.12, 1.1); this.collider(pr.x0 + 10, pr.z1 - 0.12, pr.x1, pr.z1 + 0.3, 1.1); this.collider(pr.x1 - 0.12, pr.z0, pr.x1 + 0.3, pr.z1, 1.1);
     for (let x = pr.x0 + 14; x < pr.x1; x += 20) { this.addLamp(x, pr.z0 + 0.5, 0, 'park'); }
-    this.prism(pr.x1 - 14, pr.z0 + 2, pr.x1 - 6, pr.z1 - 2, 0.05, 3.2, FS.shop, '#ffffff', { roof: false, th: 3.2 });
+    this.prism(pr.x1 - 14, pr.z0 + 2, pr.x1 - 6, pr.z1 - 2, 0.05, 3.2, FS.shop, '#ffffff', { roof: false, th: 3.2, shopCell: SHOP_CELL_FORCE.icecream });
     this.pbox(pr.x1 - 14.6, 3.2, pr.z0 + 1.4, pr.x1 - 5.4, 3.6, pr.z1 - 1.4, '#2de2e6');
     this.sign('n_helados', pr.x1 - 14.06, 2.6, (pr.z0 + pr.z1) / 2, -Math.PI / 2, 4, 1.2);
     this.collider(pr.x1 - 14, pr.z0 + 2, pr.x1 - 6, pr.z1 - 2, 3.6);
@@ -2812,7 +3558,7 @@ export class World {
     this.gface(G_CURB, SHORE_X, -600, SHORE_X, Z0, -6, 0, 'px', 4);
     this.gface(G_CURB, PROM_X0, Z0, SHORE_X, Z0, -1.5, 0, 'pz', 4);
     this._fill(PROM_X0, -600, SHORE_X, Z0, 0);
-    for (let z = -596; z < Z0; z += 12) this.tpl(this.T.bollard, SHORE_X - 0.8, 0, z);
+    for (let z = -596; z < Z0; z += 12) this.brkTpl('bollard', this.T.bollard, SHORE_X - 0.8, 0, z);
     // gantry cranes
     for (const cz of [-540, -478, -416]) this._crane(452, cz);
     // cargo ship
@@ -2886,7 +3632,7 @@ export class World {
         }
         b.tri(idx[0], idx[1], idx[2]); b.tri(idx[0], idx[2], idx[3]);
       }
-      // quay continues south outside the city
+      // quay continues north (-z) outside the city
       b.t = G_PORT; b.color('#ffffff'); b.hquad(PROM_X0, -2600, SHORE_X, -600, 0.0, 16);
       b.t = G_CURB; b.quad(SHORE_X, -8, -600, SHORE_X, -8, -2600, SHORE_X, 0, -2600, SHORE_X, 0, -600, 0, 0, 500, 2);
       b.quad(SHORE_X, -8, QUAY_Z + 18, SHORE_X, -8, -600, SHORE_X, 0, -600, SHORE_X, 0, QUAY_Z + 18, 0, 0, 60, 2);
@@ -2948,6 +3694,7 @@ export class World {
     for (const [, b] of this._buckets) {
       if (b.cell >= 0) { let c = cells.get(b.cell); if (!c) cells.set(b.cell, c = [null, null, null]); c[b.tier] = b; continue; }
       const g = b.build(); if (!g) continue;
+      if (b._brk) b._geo = [[g, 0]];
       const mesh = new THREE.Mesh(g, this.mats[b.mat]);
       mesh.matrixAutoUpdate = false; mesh.updateMatrix();
       mesh.receiveShadow = b.mat === M_GROUND || b.mat === M_BUILD;
@@ -2996,6 +3743,15 @@ export class World {
       mesh.matrixAutoUpdate = false; mesh.updateMatrix();
       mesh.receiveShadow = mat === M_GROUND; mesh.castShadow = cast; mesh.name = 'w_far';
       this.group.add(mesh); calls++;
+    }
+    // breakable props: bucket vertex ranges -> ranges of the final geometries' position attributes
+    for (const rec of this.props) {
+      const segs = [];
+      for (const sg of rec.segs) {
+        const n = sg.v1 - sg.v0; if (!(n > 0)) continue;
+        for (const [g, vo] of sg.b._geo || []) if (g) segs.push({ a: g.attributes.position, s: vo + sg.v0, n, save: null });
+      }
+      rec.segs = segs;
     }
     this._buckets.clear(); this._extra = null;
     // pond
@@ -3346,6 +4102,7 @@ export class World {
     this.lamps.forEach((l, i) => { pos[i * 3] = l.x; pos[i * 3 + 1] = l.y; pos[i * 3 + 2] = l.z; sz[i] = l.big ? 3.0 : l.small ? 0.9 : 1.6; });
     const pg = new THREE.BufferGeometry();
     pg.setAttribute('position', new THREE.BufferAttribute(pos, 3)); pg.setAttribute('aSize', new THREE.BufferAttribute(sz, 1));
+    this._flareGeo = pg; // breakProp hides the halo of a knocked-down lamp
     this.flareMat = new THREE.ShaderMaterial({
       uniforms: { map: { value: this.tex.glow }, uColor: { value: new THREE.Color('#ffc27a').multiplyScalar(1.4) }, uOpacity: { value: 0 },
         uScale: { value: 400 }, uMaxPx: { value: 48 }, uFogNear: { value: 200 }, uFogFar: { value: 1400 } },
@@ -3431,14 +4188,19 @@ export class World {
     });
     this._stamp = new Uint32Array(this.colliders.length); this._stampN = 1;
   }
-  _cellsAround(x, z, r, fn) {
+  // veh = also visit colliders only vehicles collide with (small street furniture); knocked-down props are skipped
+  _cellsAround(x, z, r, fn, veh = false) {
     const g = this._g; if (!g) return;
     const a = clamp(Math.floor((x - r - g.X0) / g.CS), 0, g.NX - 1), b = clamp(Math.floor((x + r - g.X0) / g.CS), 0, g.NX - 1);
     const d = clamp(Math.floor((z - r - g.Z0) / g.CS), 0, g.NZ - 1), e = clamp(Math.floor((z + r - g.Z0) / g.CS), 0, g.NZ - 1);
     const st = ++this._stampN;
     for (let cz = d; cz <= e; cz++) for (let cx = a; cx <= b; cx++) {
       const list = g.cells[cz * g.NX + cx]; if (!list) continue;
-      for (let i = 0; i < list.length; i++) { const id = list[i]; if (this._stamp[id] === st) continue; this._stamp[id] = st; fn(this.colliders[id]); }
+      for (let i = 0; i < list.length; i++) {
+        const id = list[i]; if (this._stamp[id] === st) continue; this._stamp[id] = st;
+        const c = this.colliders[id]; if (c.off || (c.veh && !veh)) continue;
+        fn(c);
+      }
     }
   }
   // circle vs boxes (2D). returns corrected position + push normal
@@ -3502,6 +4264,7 @@ export class World {
           if (list) for (let i = 0; i < list.length; i++) {
             const id = list[i]; if (this._stamp[id] === st) continue; this._stamp[id] = st;
             const c = this.colliders[id];
+            if (c.off || c.veh) continue;
             // slab test
             let t0 = 0, t1 = best, n0 = null;
             const slab = (o, d, mn, mx, axis) => {
@@ -3523,6 +4286,177 @@ export class World {
     }
     if (!bn) return null;
     return { dist: best, point: new THREE.Vector3(ox + dx * best, oy + dy * best, oz + dz * best), normal: new THREE.Vector3(bn[0], bn[1], bn[2]).normalize() };
+  }
+
+  // ------------------------------------------------------------------------- breakable props (runtime)
+  isBreakable(c) { return !!(c && c.brk && !c.off); }
+  // { kind, minSpeed, speedLoss, damage, ... } of a breakable collider, or null
+  propSpec(c) { return c && c.brk && !c.off ? c.brk.k : null; }
+  // knock a prop over: collider off, static copy hidden inside its merged cell, a short-lived falling copy thrown along
+  // impulse ({x, z} velocity of the hitter, m/s). by = { vehicle?, byPlayer? }. Returns false if not breakable.
+  breakProp(c, impulse = null, by = null) {
+    const rec = c && c.brk;
+    if (!rec || c.off) return false;
+    const G = this.G, K = rec.k;
+    c.off = true; rec.broken = true; rec.bt = this._propT; this.brokenCount++;
+    (this._broken || (this._broken = [])).push(rec);
+    this._propShow(rec, false);
+    let dx = impulse?.x || 0, dz = impulse?.z || 0;
+    const sp = Math.hypot(dx, dz);
+    if (sp > 1e-3) { dx /= sp; dz /= sp; } else { const a = Math.random() * TAU; dx = Math.cos(a); dz = Math.sin(a); }
+    try { this._spawnPiece(rec, dx, dz, Math.max(sp, 4)); } catch (e) { console.warn('[world] prop piece', e); }
+    const pos = new THREE.Vector3(rec.x, 0.6, rec.z);
+    const pitch = K.kind === 'lamp' || K.kind === 'lampPark' || K.kind === 'bollard' || K.kind === 'hydrant' ? 1.4 : K.tall ? 0.7 : 1.15;
+    G.audio?.play?.('crash', { position: pos, volume: K.tall ? 0.5 : 0.3, pitch });
+    G.events?.emit?.('prop:broken', { kind: K.kind, x: rec.x, z: rec.z, position: pos, speed: sp, byPlayer: !!by?.byPlayer, vehicle: by?.vehicle || null });
+    return true;
+  }
+  _propShow(rec, on) {
+    for (const sg of rec.segs) {
+      const a = sg.a, arr = a.array, o = sg.s * 3, n3 = sg.n * 3;
+      if (on) { if (!sg.save) continue; arr.set(sg.save, o); }
+      else {
+        if (!sg.save) sg.save = arr.slice(o, o + n3);
+        const x = arr[o], y = arr[o + 1], z = arr[o + 2];
+        for (let k = o; k < o + n3; k += 3) { arr[k] = x; arr[k + 1] = y; arr[k + 2] = z; } // degenerate: draws nothing
+      }
+      a.addUpdateRange(o, n3); a.needsUpdate = true;
+    }
+    if (rec.lamp >= 0 && this._flareGeo) {
+      const fa = this._flareGeo.attributes.position;
+      fa.setY(rec.lamp, on ? this.lamps[rec.lamp].y : -5000);
+      fa.addUpdateRange(rec.lamp * 3, 3); fa.needsUpdate = true;
+    }
+  }
+  _pieceGeometry(T, center) {
+    const key = (T._n || '?') + (center ? ':c' : ':b');
+    let e = this._pieceGeo.get(key);
+    if (e) return e;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(T.p, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(T.n, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(T.c, 3));
+    g.setIndex(T.i);
+    g.computeBoundingBox();
+    const bb = g.boundingBox, cy = center ? (bb.min.y + bb.max.y) / 2 : 0;
+    if (cy) { g.translate(0, -cy, 0); g.computeBoundingBox(); }
+    g.computeBoundingSphere();
+    e = { g, cy, h: bb.max.y - bb.min.y };
+    this._pieceGeo.set(key, e);
+    return e;
+  }
+  _spawnPiece(rec, dx, dz, sp) {
+    if (!rec.T) return;
+    const K = rec.k, tall = !!K.tall;
+    while (this._pieces.length >= PROP_PIECES_MAX) this._dropPiece(this._pieces[0]);
+    const pg = this._pieceGeometry(rec.T, !tall);
+    if (!this._pieceMat) this._pieceMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, transparent: true, opacity: 1 });
+    const mesh = new THREE.Mesh(pg.g, this._pieceMat.clone());
+    mesh.scale.setScalar(rec.sc); mesh.castShadow = true; mesh.receiveShadow = false; mesh.name = 'w_prop_' + K.kind;
+    const P = { mesh, rec, tall, t: 0, rest: false, x: rec.x, y: rec.y, z: rec.z, dx, dz, sp, th: 0, w: 0, vx: 0, vy: 0, vz: 0, L: pg.h * rec.sc, ax: new THREE.Vector3(dz, 0, -dx), q: new THREE.Quaternion() };
+    P.q.setFromAxisAngle(_pUp, rec.rot);
+    if (tall) {
+      // tips over around its base, the base skids a little along the hit
+      P.w = clamp(sp * 0.45 / Math.max(1, P.L * 0.5), 0.6, 3.2);
+      P.thMax = K.kind === 'tree' ? 1.32 : K.kind === 'palm' ? 1.45 : 1.54;
+      P.vx = dx * sp * 0.25; P.vz = dz * sp * 0.25;
+    } else {
+      // thrown ahead of the car, tumbling
+      const side = (Math.random() - 0.5) * 0.5;
+      P.y = rec.y + pg.cy * rec.sc;
+      P.vx = (dx - dz * side) * sp * 0.8; P.vz = (dz + dx * side) * sp * 0.8; P.vy = 1.6 + sp * 0.16;
+      P.ax.set(dz + (Math.random() - 0.5) * 0.6, (Math.random() - 0.5) * 0.4, -dx + (Math.random() - 0.5) * 0.6).normalize();
+      P.w = sp * (0.7 + Math.random() * 0.5);
+      P.restH = K.rest ?? 0.25;
+    }
+    rec.piece = P;
+    this._pieces.push(P);
+    this.group.add(mesh);
+    this._placePiece(P);
+  }
+  _placePiece(P) {
+    const m = P.mesh;
+    m.position.set(P.x, P.y, P.z);
+    if (P.tall) { _pq2.setFromAxisAngle(P.ax, P.th); m.quaternion.multiplyQuaternions(_pq2, P.q); }
+    else m.quaternion.copy(P.q);
+  }
+  _dropPiece(P) {
+    const i = this._pieces.indexOf(P); if (i >= 0) this._pieces.splice(i, 1);
+    this.group.remove(P.mesh); P.mesh.material.dispose();
+    if (P.rec.piece === P) P.rec.piece = null;
+  }
+  _updateProps(dt) {
+    this._propT += dt;
+    const G = this.G;
+    for (let i = this._pieces.length - 1; i >= 0; i--) {
+      const P = this._pieces[i];
+      P.t += dt;
+      if (!P.rest) {
+        const gy = this.groundHeight(P.x, P.z);
+        if (P.tall) {
+          P.w += (14.7 / Math.max(1, P.L)) * Math.sin(Math.max(P.th, 0.04)) * dt;
+          P.th += P.w * dt;
+          const k = Math.exp(-3.5 * dt); P.vx *= k; P.vz *= k;
+          P.x += P.vx * dt; P.z += P.vz * dt;
+          if (P.th >= P.thMax) {
+            P.th = P.thMax;
+            if (P.w > 1.2) {
+              P.w = -P.w * 0.2;
+              if (!P.thud) { P.thud = true; G.audio?.play?.('crash', { position: P.mesh.position, volume: 0.35, pitch: 0.6 }); }
+            } else { P.w = 0; P.rest = true; }
+          }
+          if (gy < -0.1) P.y = Math.max(P.y - dt * 0.4, gy - 1.5); // into the sea: sinks
+        } else {
+          P.vy -= 9.81 * dt;
+          P.x += P.vx * dt; P.y += P.vy * dt; P.z += P.vz * dt;
+          _pq2.setFromAxisAngle(P.ax, P.w * dt); P.q.premultiply(_pq2);
+          const floor = gy + P.restH;
+          if (P.y <= floor) {
+            P.y = floor;
+            if (P.vy < -1.5) { P.vy = -P.vy * 0.3; P.vx *= 0.7; P.vz *= 0.7; P.w *= 0.6; }
+            else {
+              P.vy = 0;
+              const k = Math.exp(-4 * dt); P.vx *= k; P.vz *= k; P.w *= Math.exp(-5 * dt);
+              if (Math.hypot(P.vx, P.vz) < 0.25 && P.w < 0.3) P.rest = true;
+            }
+          }
+        }
+        this._placePiece(P);
+      }
+      if (P.t > PROP_LIFE) {
+        const o = 1 - (P.t - PROP_LIFE) / PROP_FADE;
+        if (o <= 0) { this._dropPiece(P); continue; }
+        P.mesh.material.opacity = o;
+        if (P.mesh.castShadow && o < 0.6) P.mesh.castShadow = false;
+      }
+    }
+    // respawn knocked props once nobody is around to see it (player > 150 m and the spot out of view)
+    this._propTimer -= dt;
+    if (this._propTimer > 0 || !this._broken || !this._broken.length) return;
+    this._propTimer = 1;
+    const cam = G.camera, pp = G.player?.position || cam.position;
+    _pMat.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); _pFrustum.setFromProjectionMatrix(_pMat);
+    for (let i = this._broken.length - 1; i >= 0; i--) {
+      const rec = this._broken[i];
+      if (rec.piece || this._propT - rec.bt < PROP_RESPAWN_AFTER) continue;
+      if (Math.hypot(pp.x - rec.x, pp.z - rec.z) < PROP_RESPAWN_DIST || Math.hypot(cam.position.x - rec.x, cam.position.z - rec.z) < PROP_RESPAWN_DIST) continue;
+      _pSphere.center.set(rec.x, 3, rec.z); _pSphere.radius = 8;
+      // in view: wait, unless it is so far that a street prop is a pixel or two (fog / distance)
+      if (_pFrustum.intersectsSphere(_pSphere) && Math.hypot(cam.position.x - rec.x, cam.position.z - rec.z) < 320) continue;
+      const vl = G.vehicles?.list;
+      if (vl && vl.some((v) => v.position && Math.abs(v.position.x - rec.x) < 3.5 && Math.abs(v.position.z - rec.z) < 3.5)) continue;
+      this.respawnProp(rec.c);
+    }
+  }
+  // put a knocked prop back (normally automatic, see _updateProps)
+  respawnProp(c) {
+    const rec = c && c.brk;
+    if (!rec || !c.off) return false;
+    if (rec.piece) this._dropPiece(rec.piece);
+    this._propShow(rec, true);
+    c.off = false; rec.broken = false; this.brokenCount = Math.max(0, this.brokenCount - 1);
+    const i = this._broken ? this._broken.indexOf(rec) : -1; if (i >= 0) this._broken.splice(i, 1);
+    return true;
   }
 
   // ------------------------------------------------------------------------- queries
@@ -3640,6 +4574,7 @@ export class World {
     const hour = G.time.hour;
     const low = G.settings.quality === 'low';
     this.U.uTime.value += dt;
+    if (dt > 0 && (this._pieces.length || this._broken?.length)) this._updateProps(dt);
     // sun path: rises east (+x, over the ocean) at 6:30, sets west (behind the hills) at 19:30
     const a = (hour - 6.5) / 13 * Math.PI;
     this.sunDir.set(Math.cos(a), Math.sin(a), -0.32).normalize();
@@ -3696,6 +4631,8 @@ export class World {
     this.U.uNight.value = night * 0.97;
     this.U.uLitFrac.value = this._litFraction(hour) * clamp(night * 1.6 - 0.1, 0, 1);
     this.U.uLitEpoch.value = Math.floor(hour * 6); // a few windows toggle every 10 game minutes
+    this.U.uHour.value = hour;
+    this.U.uDayOpen.value = hour >= 8 && hour < 21 ? 1 : 0;
     this.U.uLampOn.value = smoothstep(0.25, 0.75, night);
     this.U.uSkyZenith.value.copy(P.zen); this.U.uSkyHorizon.value.copy(P.hor);
     this.U.uSunDirW.value.copy(this.sunDir); this.U.uSunCol.value.copy(P.sun).multiplyScalar(e > -0.05 ? 1 : 0);
