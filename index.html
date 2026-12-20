@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Sol Rojo: Puerto Palmera</title>
+<meta name="claude:search" content="Sol Rojo: Puerto Palmera is an original 3D open-world crime and driving game that runs in the browser. You play Nico Varela, walking, stealing and driving cars, running from the police and taking story missions across a sunny coastal city with beaches, neon nights and a day-night cycle. It plays like a third-person sandbox action game with a radar, wanted stars, radio stations and a full map.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--pink:#ff3d8b;--cyan:#2de2e6;--sun:#ffb347;--ink:#fff;--shadow:0 2px 0 #000a,0 0 8px #0008}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:#12081f;color:var(--ink);font:16px/1.4 Barlow,system-ui,sans-serif;user-select:none;-webkit-user-select:none;touch-action:none}
+#game{position:fixed;inset:0}
+#game canvas{display:block;width:100%;height:100%}
+#hud{position:fixed;inset:0;pointer-events:none;z-index:5}
+#hud .ui{pointer-events:auto}
+/* loading */
+#loading{position:fixed;inset:0;z-index:50;display:grid;place-items:center;background:linear-gradient(180deg,#2a0b3d 0%,#ff5f6d 62%,#ffc371 100%);transition:opacity .8s}
+#loading.done{opacity:0;pointer-events:none}
+#loading .box{width:min(520px,86vw);text-align:center}
+#loading h1{font:400 clamp(64px,14vw,150px)/.9 Anton,Impact,sans-serif;margin:0;color:#fff;letter-spacing:.02em;text-shadow:0 6px 0 #7a1240,0 0 40px #ff3d8b88}
+#loading p{font:600 22px Barlow Condensed,sans-serif;margin:.4em 0 1.4em;color:#2a0b3d}
+#load-track{height:8px;background:#0003;border-radius:8px;overflow:hidden}
+#load-bar{height:100%;width:0;background:#fff;transition:width .2s}
+#load-text{margin-top:10px;font:600 16px Barlow Condensed,sans-serif;color:#2a0b3d}
+/* touch */
+#touch{position:fixed;inset:0;z-index:6;pointer-events:none}
+#touch .stick{position:absolute;left:28px;bottom:28px;width:130px;height:130px;border-radius:50%;background:#fff2;border:2px solid #fff5;pointer-events:auto}
+#touch .knob{position:absolute;left:40px;top:40px;width:50px;height:50px;border-radius:50%;background:#fffa}
+#touch .btns{position:absolute;right:20px;bottom:24px;display:grid;grid-template-columns:repeat(3,64px);gap:10px;pointer-events:auto}
+#touch button{width:64px;height:64px;border-radius:50%;border:2px solid #fff6;background:#0006;color:#fff;font:700 14px Barlow Condensed,sans-serif}
+body:not([data-phase=playing]) #touch{display:none}
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body data-phase="title">
+<div id="loading"><div class="box">
+  <h1>SOL ROJO</h1><p>Puerto Palmera</p>
+  <div id="load-track"><div id="load-bar"></div></div>
+  <div id="load-text">Cargando motor…</div>
+</div></div>
+<div id="game"></div>
+<div id="hud"></div>
+<div id="touch" hidden>
+  <div class="stick"><div class="knob"></div></div>
+  <div class="btns">
+    <button data-act="enter">COCHE</button><button data-act="jump">SALTO</button><button data-act="fire">DISP.</button>
+    <button data-act="sprint">CORRER</button><button data-act="aim">APUNT.</button><button data-act="weaponNext">ARMA</button>
+  </div>
+</div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

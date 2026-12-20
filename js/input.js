@@ -1,0 +1,276 @@
+// Input (core): keyboard, mouse with pointer lock, gamepad, touch.
+// See DESIGN.md "input" for the API.
+
+const ACTIONS = {
+  enter: { keys: ['KeyF'], pad: [3] },          // Y
+  jump: { keys: ['Space'], pad: [0] },          // A
+  sprint: { keys: ['ShiftLeft', 'ShiftRight'], pad: [10] },
+  fire: { keys: [], mouse: 'left', pad: [7] },  // RT
+  aim: { keys: [], mouse: 'right', pad: [6] },  // LT
+  handbrake: { keys: ['Space'], pad: [0] },
+  horn: { keys: ['KeyH'], pad: [11] },
+  radio: { keys: ['KeyR'], pad: [12] },
+  map: { keys: ['KeyM'], pad: [8] },
+  pause: { keys: ['Escape', 'KeyP'], pad: [9] },
+  camera: { keys: ['KeyC'], pad: [13] },
+  weaponNext: { keys: ['KeyE', 'BracketRight'], pad: [5] },
+  weaponPrev: { keys: ['KeyQ', 'BracketLeft'], pad: [4] },
+  reload: { keys: ['KeyT'], pad: [2] },
+  interact: { keys: ['KeyG'], pad: [1] },
+  lookBack: { keys: ['KeyV'], pad: [15] },
+  accelerate: { keys: ['KeyW', 'ArrowUp'], pad: [] },
+  brake: { keys: ['KeyS', 'ArrowDown'], pad: [] },
+  mission: { keys: ['Enter', 'NumpadEnter'], pad: [14] }, // D-pad left (A also skips cutscenes)
+};
+
+export class Input {
+  constructor(G) {
+    this.G = G;
+    this.keys = new Set();
+    this.justDown = new Set();
+    this.justUp = new Set();
+    this.mouse = { dx: 0, dy: 0, wheel: 0, left: false, right: false, leftPressed: false, rightPressed: false, locked: false };
+    this._acc = { dx: 0, dy: 0, wheel: 0, lp: false, rp: false };
+    this.pad = null; this.padPrev = [];
+    this.padPressed = new Set();
+    this.touch = { active: false, stick: { x: 0, y: 0 }, look: { x: 0, y: 0 }, buttons: new Set(), pressed: new Set() };
+    this._touchAccPressed = new Set();
+    this._digit = 0; this._digitAcc = 0;
+    this.enabled = true;
+    this._muted = false; this._stash = null;
+    this.lockUnavailable = false;   // pointer lock refused by the browser/sandbox -> unlocked mouse-look fallback
+    this._lockFails = 0; this._gestureReq = false; this._swallow = false;
+  }
+
+  async init() {
+    const canvas = this.G.renderer.domElement;
+    addEventListener('keydown', (e) => {
+      if (e.target && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+      if (!this.keys.has(e.code)) this.justDown.add(e.code);
+      this.keys.add(e.code);
+      const m = /^Digit([1-6])$/.exec(e.code);
+      if (m) this._digitAcc = +m[1];
+      if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code)) e.preventDefault();
+    });
+    addEventListener('keyup', (e) => { this.keys.delete(e.code); this.justUp.add(e.code); });
+    addEventListener('blur', () => { this.keys.clear(); this.mouse.left = this.mouse.right = false; this._swallow = false; });
+    canvas.addEventListener('mousedown', (e) => {
+      const G = this.G;
+      // a click that only (re)captures the mouse must not also shoot / punch
+      if (G.state.phase === 'playing' && !this.mouse.locked && !this.touch.active && !G.state.uiOpen) {
+        this._gestureReq = true;
+        this.lock();
+        if (!this.lockUnavailable) { this._swallow = true; return; }
+      }
+      if (e.button === 0) { this.mouse.left = true; this._acc.lp = true; }
+      if (e.button === 2) { this.mouse.right = true; this._acc.rp = true; }
+    });
+    addEventListener('mouseup', (e) => {
+      if (e.button === 0) this.mouse.left = false;
+      if (e.button === 2) this.mouse.right = false;
+      if (!e.buttons) this._swallow = false;
+    });
+    addEventListener('contextmenu', (e) => e.preventDefault());
+    addEventListener('mousemove', (e) => {
+      const free = this.lockUnavailable && this.G.state.phase === 'playing';
+      if (this.mouse.locked || free) { this._acc.dx += e.movementX || 0; this._acc.dy += e.movementY || 0; }
+    });
+    addEventListener('wheel', (e) => { this._acc.wheel += Math.sign(e.deltaY); }, { passive: true });
+    document.addEventListener('pointerlockchange', () => {
+      const was = this.mouse.locked;
+      this.mouse.locked = document.pointerLockElement === canvas;
+      if (this.mouse.locked) { this.lockUnavailable = false; this._lockFails = 0; }
+      this._gestureReq = false;
+      if (was !== this.mouse.locked) this.G.events?.emit?.('input:lock', { locked: this.mouse.locked });
+    });
+    document.addEventListener('pointerlockerror', () => this._lockError());
+    this._setupTouch();
+  }
+
+  lock() {
+    const c = this.G.renderer.domElement;
+    if (!c.requestPointerLock) { this.lockUnavailable = true; return; }
+    if (this.mouse.locked) return;
+    try {
+      const p = c.requestPointerLock();
+      if (p && p.catch) p.catch(() => this._lockError());
+    } catch (e) { this._lockError(); /* sandbox may refuse */ }
+  }
+  // only refusals of a click-initiated request count: requests made from the game loop are often refused
+  // simply because they are outside a user gesture. Two in a row -> fall back to unlocked mouse-look.
+  _lockError() {
+    if (!this._gestureReq) return;
+    this._gestureReq = false;
+    this._swallow = false;
+    if (++this._lockFails >= 2) this.lockUnavailable = true;
+  }
+  unlock() { try { document.exitPointerLock?.(); } catch (e) {} }
+
+  // called first each frame
+  update() {
+    if (this._muted) this.mute(false);
+    const m = this.mouse;
+    m.dx = this._acc.dx; m.dy = this._acc.dy; m.wheel = this._acc.wheel;
+    m.leftPressed = this._acc.lp; m.rightPressed = this._acc.rp;
+    this._acc.dx = this._acc.dy = this._acc.wheel = 0; this._acc.lp = this._acc.rp = false;
+    this._digit = this._digitAcc; this._digitAcc = 0;
+    this._pressedNow = this.justDown; this.justDown = new Set();
+    this._releasedNow = this.justUp; this.justUp = new Set();
+    this.touch.pressed = this._touchAccPressed; this._touchAccPressed = new Set();
+
+    // gamepad
+    this.padPressed.clear();
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    this.pad = null;
+    for (const p of pads) if (p && p.connected) { this.pad = p; break; }
+    if (this.pad) {
+      const b = this.pad.buttons.map((x) => x.pressed || x.value > 0.5);
+      b.forEach((v, i) => { if (v && !this.padPrev[i]) this.padPressed.add(i); });
+      this.padPrev = b;
+    }
+  }
+
+  // Must be called at end of frame by main (no-op kept for API symmetry)
+  endFrame() {}
+
+  // While muted, edge-triggered input (pressed/released/action, wheel, mouse deltas, digit) reads as empty.
+  // main.js mutes it for the extra sim sub-steps of a frame so a press is seen exactly once by the sim, and
+  // unmutes it before camera/hud/audio run so those still see this frame's presses and mouse-look.
+  mute(on) {
+    on = !!on;
+    if (on === this._muted) return;
+    const m = this.mouse;
+    if (on) {
+      this._stash = { dx: m.dx, dy: m.dy, wheel: m.wheel, lp: m.leftPressed, rp: m.rightPressed, digit: this._digit, tp: this.touch.pressed, pp: new Set(this.padPressed) };
+      m.dx = m.dy = m.wheel = 0; m.leftPressed = m.rightPressed = false; this._digit = 0;
+      this.touch.pressed = new Set(); this.padPressed.clear();
+    } else if (this._stash) {
+      const S = this._stash;
+      m.dx = S.dx; m.dy = S.dy; m.wheel = S.wheel; m.leftPressed = S.lp; m.rightPressed = S.rp; this._digit = S.digit;
+      this.touch.pressed = S.tp; this.padPressed.clear(); for (const i of S.pp) this.padPressed.add(i);
+      this._stash = null;
+    }
+    this._muted = on;
+  }
+
+  down(code) { return this.keys.has(code); }
+  pressed(code) { return !this._muted && !!this._pressedNow?.has(code); }
+  released(code) { return !this._muted && !!this._releasedNow?.has(code); }
+
+  _padAxis(i) { const v = this.pad?.axes?.[i] || 0; return Math.abs(v) < 0.15 ? 0 : v; }
+  _padBtn(i) { return !!this.pad?.buttons?.[i]?.pressed || (this.pad?.buttons?.[i]?.value || 0) > 0.5; }
+
+  axis() {
+    let x = 0, y = 0;
+    if (this.down('KeyW') || this.down('ArrowUp')) y += 1;
+    if (this.down('KeyS') || this.down('ArrowDown')) y -= 1;
+    if (this.down('KeyD') || this.down('ArrowRight')) x += 1;
+    if (this.down('KeyA') || this.down('ArrowLeft')) x -= 1;
+    if (this.pad) { x += this._padAxis(0); y -= this._padAxis(1); }
+    if (this.touch.active) { x += this.touch.stick.x; y += this.touch.stick.y; }
+    const len = Math.hypot(x, y);
+    if (len > 1) { x /= len; y /= len; }
+    return { x, y };
+  }
+
+  look() {
+    const s = this.G.settings.mouseSens || 1;
+    let x = this.mouse.dx * 0.0025 * s, y = this.mouse.dy * 0.0025 * s;
+    if (this.pad) { x += this._padAxis(2) * 0.05 * s; y += this._padAxis(3) * 0.05 * s; }
+    if (this.touch.active) { x += this.touch.look.x; y += this.touch.look.y; this.touch.look.x = this.touch.look.y = 0; }
+    if (this.G.settings.invertY) y = -y;
+    return { x, y };
+  }
+
+  action(name) {
+    const a = ACTIONS[name];
+    if (!a) return false;
+    if (a.keys.some((k) => this.pressed(k))) return true;
+    if (a.mouse === 'left' && this.mouse.leftPressed) return true;
+    if (a.mouse === 'right' && this.mouse.rightPressed) return true;
+    if (a.pad?.some((i) => this.padPressed.has(i))) return true;
+    // contextual: A also skips a cutscene on a controller
+    if (name === 'mission' && this.G.state.phase === 'cutscene' && this.padPressed.has(0)) return true;
+    if (name === 'weaponNext' && this.mouse.wheel > 0) return true;
+    if (name === 'weaponPrev' && this.mouse.wheel < 0) return true;
+    if (this.touch.pressed.has(name)) return true;
+    return false;
+  }
+
+  held(name) {
+    const a = ACTIONS[name];
+    if (!a) return false;
+    if (this._swallow && a.mouse) return false;
+    if (a.keys.some((k) => this.down(k))) return true;
+    if (a.mouse === 'left' && this.mouse.left) return true;
+    if (a.mouse === 'right' && this.mouse.right) return true;
+    if (a.pad?.some((i) => this._padBtn(i))) return true;
+    if (name === 'accelerate' && this.pad && (this.pad.buttons[7]?.value || 0) > 0.2) return true;
+    if (name === 'brake' && this.pad && (this.pad.buttons[6]?.value || 0) > 0.2) return true;
+    if (name === 'accelerate' && this.touch.active && this.touch.stick.y > 0.3) return true;
+    if (name === 'brake' && this.touch.active && this.touch.stick.y < -0.3) return true;
+    if (this.touch.buttons.has(name)) return true;
+    return false;
+  }
+
+  // analog throttle/steer for vehicles: {throttle:-1..1, steer:-1..1}
+  drive() {
+    let throttle = 0, steer = 0;
+    if (this.held('accelerate')) throttle += 1;
+    if (this.held('brake')) throttle -= 1;
+    if (this.down('KeyA') || this.down('ArrowLeft')) steer -= 1;
+    if (this.down('KeyD') || this.down('ArrowRight')) steer += 1;
+    if (this.pad) {
+      const rt = this.pad.buttons[7]?.value || 0, lt = this.pad.buttons[6]?.value || 0;
+      if (rt || lt) throttle = rt - lt;
+      steer += this._padAxis(0);
+    }
+    if (this.touch.active) steer += this.touch.stick.x;
+    return { throttle: Math.max(-1, Math.min(1, throttle)), steer: Math.max(-1, Math.min(1, steer)) };
+  }
+
+  weaponSlot() { return this._digit; }
+
+  _setupTouch() {
+    const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+    if (!isTouch) return;
+    const root = document.getElementById('touch');
+    if (!root) return;
+    root.hidden = false;
+    this.touch.active = true;
+    const stick = root.querySelector('.stick'), knob = root.querySelector('.knob');
+    let stickId = null, lookId = null, lx = 0, ly = 0;
+    const center = () => { const r = stick.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, r: r.width / 2 }; };
+    stick.addEventListener('touchstart', (e) => { stickId = e.changedTouches[0].identifier; e.preventDefault(); }, { passive: false });
+    addEventListener('touchmove', (e) => {
+      for (const t of e.changedTouches) {
+        if (t.identifier === stickId) {
+          const c = center();
+          let dx = (t.clientX - c.x) / c.r, dy = (t.clientY - c.y) / c.r;
+          const l = Math.hypot(dx, dy); if (l > 1) { dx /= l; dy /= l; }
+          this.touch.stick.x = dx; this.touch.stick.y = -dy;
+          knob.style.transform = `translate(${dx * 40}px, ${dy * 40}px)`;
+        } else if (t.identifier === lookId) {
+          this.touch.look.x += (t.clientX - lx) * 0.006; this.touch.look.y += (t.clientY - ly) * 0.006;
+          lx = t.clientX; ly = t.clientY;
+        }
+      }
+    }, { passive: true });
+    const end = (e) => {
+      for (const t of e.changedTouches) {
+        if (t.identifier === stickId) { stickId = null; this.touch.stick.x = this.touch.stick.y = 0; knob.style.transform = ''; }
+        if (t.identifier === lookId) lookId = null;
+      }
+    };
+    addEventListener('touchend', end); addEventListener('touchcancel', end);
+    this.G.renderer.domElement.addEventListener('touchstart', (e) => {
+      const t = e.changedTouches[0];
+      if (lookId === null && t.clientX > innerWidth * 0.35) { lookId = t.identifier; lx = t.clientX; ly = t.clientY; }
+    }, { passive: true });
+    for (const b of root.querySelectorAll('[data-act]')) {
+      const act = b.dataset.act;
+      b.addEventListener('touchstart', (e) => { e.preventDefault(); this.touch.buttons.add(act); this._touchAccPressed.add(act); }, { passive: false });
+      b.addEventListener('touchend', (e) => { e.preventDefault(); this.touch.buttons.delete(act); }, { passive: false });
+    }
+  }
+}

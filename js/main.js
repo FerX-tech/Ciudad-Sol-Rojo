@@ -1,0 +1,412 @@
+// SOL ROJO — Puerto Palmera. Bootstrap + game loop (core).
+import * as THREE from 'three';
+import { Events, makeRng } from './util.js';
+import { Input } from './input.js';
+import { World } from './world.js';
+import { CameraRig } from './camera.js';
+import { Player } from './player.js';
+import { Vehicles } from './vehicles.js';
+import { NPCs } from './npcs.js';
+import { Police } from './police.js';
+import { Combat } from './combat.js';
+import { Missions } from './missions.js';
+import { HUD } from './hud.js';
+import { Audio } from './audio.js';
+
+const SAVE_KEY = 'solrojo.save.v1';
+const SETTINGS_KEY = 'solrojo.settings.v1';
+
+function loadJSON(key) { try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) { return null; } }
+function saveJSON(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) {} }
+
+const progress = (pct, text) => {
+  const bar = document.getElementById('load-bar');
+  const label = document.getElementById('load-text');
+  if (bar) bar.style.width = pct + '%';
+  if (label && text) label.textContent = text;
+};
+
+async function boot(hotData) {
+  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+  renderer.setSize(innerWidth, innerHeight);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.0;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  document.getElementById('game').appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.1, 2500);
+
+  const G = {
+    THREE, scene, camera, renderer,
+    settings: Object.assign({ quality: 'high', mouseSens: 1, volume: 0.8, invertY: false }, loadJSON(SETTINGS_KEY) || {}),
+    time: { t: 0, dt: 0, hour: 17.5, daySpeed: 1 / 30 },
+    state: { phase: 'title', money: 500, mode: 'foot' },
+    events: new Events(),
+    rng: makeRng(20261219),
+    post: null,
+  };
+  window.G = G; // handy for debugging / tests
+  G.simSteps = +(new URLSearchParams(location.search).get('steps') || 1);
+
+  if (G.settings.quality === 'low') { renderer.setPixelRatio(1); renderer.shadowMap.enabled = false; }
+  G.renderScale = renderer.getPixelRatio();
+
+  const order = [
+    ['input', Input, 'Leyendo controles'],
+    ['world', World, 'Construyendo Puerto Palmera'],
+    ['cameraRig', CameraRig, 'Ajustando cámara'],
+    ['player', Player, 'Despertando a Nico'],
+    ['vehicles', Vehicles, 'Llenando las calles de coches'],
+    ['npcs', NPCs, 'Sacando a la gente a pasear'],
+    ['police', Police, 'Avisando a la policía'],
+    ['combat', Combat, 'Cargando armas'],
+    ['missions', Missions, 'Escribiendo la historia'],
+    ['hud', HUD, 'Pintando la interfaz'],
+    ['audio', Audio, 'Afinando la radio'],
+  ];
+  const systems = [];
+  for (const [key, Cls] of order) {
+    try { G[key] = new Cls(G); systems.push(key); }
+    catch (e) { console.error(`[construct ${key}]`, e); G[key] = null; }
+  }
+  for (let i = 0; i < systems.length; i++) {
+    const key = systems[i];
+    progress(Math.round((i / systems.length) * 100), order.find((o) => o[0] === key)[2] + '…');
+    await new Promise((r) => setTimeout(r, 0));
+    try { await G[key].init?.(); }
+    catch (e) { console.error(`[init ${key}]`, e); }
+  }
+  progress(100, 'Listo');
+
+  // ---- save / load ----
+  G.save = () => {
+    const data = { v: 1, money: G.state.money, hour: G.time.hour };
+    for (const key of systems) {
+      try { const s = G[key]?.serialize?.(); if (s !== undefined) data[key] = s; } catch (e) { console.error(`[serialize ${key}]`, e); }
+    }
+    saveJSON(SAVE_KEY, data);
+    return data;
+  };
+  G.load = (data) => {
+    if (!data) return false;
+    if (typeof data.money === 'number') G.state.money = data.money;
+    if (typeof data.hour === 'number') G.time.hour = data.hour;
+    for (const key of systems) {
+      if (data[key] !== undefined) { try { G[key]?.deserialize?.(data[key]); } catch (e) { console.error(`[deserialize ${key}]`, e); } }
+    }
+    return true;
+  };
+  G.saveSettings = () => saveJSON(SETTINGS_KEY, G.settings);
+  G.hasSave = () => !!loadJSON(SAVE_KEY);
+  G.loadSaved = () => G.load(loadJSON(SAVE_KEY));
+  G.newGame = () => { try { localStorage.removeItem(SAVE_KEY); } catch (e) {} };
+  // full reset to a fresh story (the world keeps running behind the title screen, so a previous session's
+  // money, weapons, wanted level, story progress and position must be wiped explicitly). hud's "Nueva partida"
+  // calls G.newGame() then G.resetGame().
+  G.resetGame = () => {
+    const step = (name, fn) => { try { fn(); } catch (e) { console.error(`[resetGame ${name}]`, e); } };
+    endFlow(true);
+    G.state.money = 500;
+    G.state.mode = 'foot';
+    G.time.hour = 17.5;
+    G.time.scale = 1;
+    step('police', () => G.police?.clear?.(true));
+    step('missions', () => {
+      const M = G.missions; if (!M?.deserialize) return;
+      const stats = {}; for (const k of Object.keys(M.data || {})) stats[k] = 0;
+      M.deserialize({ storyIndex: 0, shells: [], jumps: [], raceBest: null, deliveryBest: 0, stats });
+    });
+    step('combat', () => G.combat?.deserialize?.({ weapons: { pistol: { clip: 12, ammo: 12 } }, current: 'fist', takenPickups: [] }));
+    step('player', () => {
+      const sp = G.world?.spawn || { x: 0, z: 0, heading: 0 }, P = G.player;
+      if (!P) return;
+      P.respawn?.(sp.x, sp.z);
+      P.deserialize?.({ x: sp.x, z: sp.z, heading: Number.isFinite(sp.heading) ? sp.heading : 0, health: 100, armor: 0 });
+      P.invuln = 0;
+    });
+    step('audio', () => G.audio?.deserialize?.({ station: 0 }));
+    step('camera', () => G.cameraRig?.snapBehind?.());
+    G.events.emit('game:new', {});
+  };
+
+  // live reload of the artifact keeps progress
+  window.claude?.hot?.snapshot?.(() => { try { return G.save(); } catch (e) { return {}; } });
+  if (hotData && hotData.v) G.load(hotData);
+
+  // ---- phase machine ----
+  // Pausing from a cutscene remembers it, so 'Reanudar' (which asks for 'playing') returns to the cutscene.
+  let resumeTo = null;
+  G.setPhase = (p) => {
+    const prev = G.state.phase;
+    if ((p === 'paused' || p === 'map') && (prev === 'cutscene' || prev === 'playing')) resumeTo = prev;
+    else if (p === 'playing' && (prev === 'paused' || prev === 'map') && resumeTo === 'cutscene') {
+      const M = G.missions;
+      if (M?.cut || M?._seq) p = 'cutscene';
+    }
+    if (p !== 'paused' && p !== 'map') resumeTo = null;
+    if (prev === p) return;
+    G.state.phase = p;
+    document.body.dataset.phase = p;
+    G.events.emit('phase', { phase: p, prev });
+    if (p === 'playing' || (p === 'cutscene' && (prev === 'paused' || prev === 'map'))) G.input.lock?.();
+    else if (p === 'paused' || p === 'map' || p === 'title') G.input.unlock?.();
+    if (p === 'title') endFlow(true);
+  };
+  document.body.dataset.phase = G.state.phase;
+
+  // ---- auto-pause: lost pointer lock (Esc in Chrome is swallowed by the lock), window blur, hidden tab ----
+  // (disabled under automation so headless playtests are not paused by focus changes; tests may set G.autoPause)
+  G.autoPause = !navigator.webdriver;
+  let autoPausedAt = -1;
+  const autoPause = (why) => {
+    const ph = G.state.phase;
+    if (ph !== 'playing' && ph !== 'cutscene') return;
+    if (G.state.uiOpen) return;
+    G.setPhase('paused');
+    autoPausedAt = performance.now();
+    G.events.emit('autopause', { why });
+  };
+  G.events.on('input:lock', (e) => { if (!e.locked && G.autoPause) autoPause('lock'); });
+  addEventListener('blur', () => { if (G.autoPause) autoPause('blur'); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden && G.autoPause) autoPause('hidden'); });
+
+  // ---- full-screen fade (own DOM layer under the HUD so the big message stays readable over black) ----
+  const fadeEl = document.createElement('div');
+  fadeEl.id = 'sr-fade';
+  fadeEl.style.cssText = 'position:fixed;inset:0;z-index:4;pointer-events:none;opacity:0;display:none;background:#000;' +
+    'flex-direction:column;align-items:center;justify-content:center;text-align:center;color:#fff';
+  fadeEl.innerHTML = '<div class="w" style="display:flex;flex-direction:column;align-items:center;transition:opacity .45s ease">' +
+    '<div class="k" style="font:600 clamp(13px,1.3vw,17px)/1 \'Barlow Condensed\',\'Arial Narrow\',sans-serif;letter-spacing:.42em;color:#ffb38a;opacity:.85;margin-bottom:1.2vh"></div>' +
+    '<div class="t" style="font:400 clamp(34px,5.2vw,72px)/1 Anton,Impact,sans-serif;letter-spacing:.06em;text-shadow:0 0 30px rgba(255,61,139,.45)"></div>' +
+    '<div class="r" style="width:min(320px,30vw);height:3px;margin:1.6vh 0;background:linear-gradient(90deg,transparent,#ff3d8b,#ff8a3d,transparent)"></div>' +
+    '<div class="s" style="font:600 clamp(15px,1.6vw,22px)/1.3 Barlow,\'Barlow Condensed\',sans-serif;color:#ffe6c7;opacity:.9"></div></div>';
+  document.body.appendChild(fadeEl);
+  const fade = { v: 0, to: 0, speed: 1, card: 0 };
+  const setCard = (kicker, title, sub) => {
+    fadeEl.querySelector('.k').textContent = kicker || '';
+    fadeEl.querySelector('.t').textContent = title || '';
+    fadeEl.querySelector('.s').textContent = sub || '';
+    fadeEl.querySelector('.r').style.display = title ? '' : 'none';
+    fadeEl.querySelector('.w').style.opacity = '1';
+  };
+  // G.fade(to 0..1, seconds)
+  G.fade = (to, sec = 0.5) => { fade.to = Math.max(0, Math.min(1, to)); fade.speed = sec > 0 ? 1 / sec : 1e9; };
+  const updateFade = (dt) => {
+    if (fade.v === fade.to && !fade.dirty) return;
+    fade.dirty = false;
+    const d = fade.to - fade.v, st = fade.speed * dt;
+    fade.v = Math.abs(d) <= st ? fade.to : fade.v + Math.sign(d) * st;
+    fadeEl.style.display = fade.v > 0.001 ? 'flex' : 'none';
+    fadeEl.style.opacity = fade.v.toFixed(3);
+  };
+
+  // ---- death / arrest flow: slow-motion beat + desaturated death cam, fade to black, respawn, location card,
+  // fade back in. Timed in simulated time (respects ?steps and never runs while paused). ----
+  const respawnAt = (place, fallback) => (G.world?.places?.[place]) || fallback || G.world?.spawn || { x: 0, z: 0 };
+  const flow = { kind: null, t: 0, stage: 0, slow: 1, inT: 0 };
+  const FLOW = { slowIn: 0.35, slowHold: 1.9, slowOut: 2.7, fadeOut: 3.5, black: 4.15, release: 5.2 };
+  function endFlow(hard) {
+    flow.kind = null; flow.stage = 0; flow.slow = 1; flow.t = 0;
+    if (hard) { fade.v = 0; fade.to = 0; fade.dirty = true; flow.inT = 0; setCard(); updateFade(0); }
+  }
+  const startFlow = (kind) => {
+    const M = G.missions;
+    // a death during a cutscene / scripted sequence must end it (missions also does this on the event)
+    if (M?.cut) { M.cut = null; G.hud?.clearSubtitles?.(); }
+    G.cameraRig?.clearCinematic?.();
+    flow.kind = kind; flow.t = 0; flow.stage = 0; flow.slow = 1; flow.inT = 0;
+    G.setPhase(kind === 'busted' ? 'busted' : 'dead');
+    if (kind === 'busted') G.hud?.bigMessage?.('ARRESTADO', 'El inspector Ramos te suelta tras una "donación" · −$250', 4200);
+    else G.hud?.bigMessage?.('HAS CAÍDO', 'Te despiertas en el Hospital San Rafael · −$100', 4200);
+    G.audio?.play?.('fail');
+  };
+  const canStartFlow = () => !flow.kind && !['title', 'dead', 'busted'].includes(G.state.phase);
+  G.events.on('player:died', () => { if (canStartFlow()) startFlow('died'); });
+  G.events.on('player:busted', () => { if (canStartFlow()) startFlow('busted'); });
+  const flowStep = (dt) => {
+    if (!flow.kind) return;
+    const f = flow, T = FLOW;
+    f.t += dt;
+    // time-scale curve: quick drop into slow motion, hold, ease back before the fade
+    if (f.t < T.slowIn) f.slow = 1 - 0.72 * (f.t / T.slowIn);
+    else if (f.t < T.slowHold) f.slow = 0.28;
+    else if (f.t < T.slowOut) f.slow = 0.28 + 0.72 * ((f.t - T.slowHold) / (T.slowOut - T.slowHold));
+    else f.slow = 1;
+    if (f.stage === 0 && f.t >= T.fadeOut) { f.stage = 1; G.fade(1, T.black - T.fadeOut - 0.05); }
+    if (f.stage === 1 && f.t >= T.black) {
+      f.stage = 2;
+      fade.v = 1; fade.to = 1; fade.dirty = true;
+      const busted = f.kind === 'busted';
+      const fine = busted ? 250 : 100;
+      G.state.money = Math.max(0, G.state.money - fine);
+      G.police?.clear?.();
+      const p = respawnAt(busted ? 'policeStation' : 'hospital');
+      G.player?.respawn?.(p.x, p.z);
+      if (G.player && Number.isFinite(p.heading)) G.player.heading = p.heading;
+      const h = Math.floor(G.time.hour), m = Math.floor((G.time.hour % 1) * 60);
+      setCard(String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0') + ' · PUERTO PALMERA',
+        p.name || (busted ? 'Comisaría Central' : 'Hospital San Rafael'),
+        busted ? `Fianza y "donaciones" · −$${fine}` : `Factura del hospital · −$${fine}`);
+    }
+    if (f.stage === 2 && f.t >= T.release) {
+      const kind = f.kind;
+      endFlow(false);
+      flow.inT = 1.5;               // card stays a moment, then the picture fades back in
+      G.setPhase('playing');
+      G.cameraRig?.snapBehind?.();
+      // after the phase switch, so follow-up messages (e.g. "ENCARGO FALLIDO") are not cleared by it
+      G.events.emit('player:respawned', { reason: kind === 'busted' ? 'busted' : 'died' });
+    }
+  };
+  // fade-in after a respawn (runs in any phase, real frame time)
+  const fadeInStep = (dt) => {
+    if (flow.inT <= 0) return;
+    flow.inT -= dt;
+    if (flow.inT <= 1.25) fadeEl.querySelector('.w').style.opacity = '0';   // card goes first (follow-up big messages)
+    if (flow.inT <= 1.1 && fade.to !== 0) G.fade(0, 1.1);
+    if (flow.inT <= 0) { flow.inT = 0; setTimeout(() => { if (!flow.kind && fade.v === 0) setCard(); }, 50); }
+  };
+  // failsafe: a dead player in a live phase with no death flow running (e.g. an event was missed)
+  let deadIdle = 0;
+  const failsafe = (dt) => {
+    const ph = G.state.phase, P = G.player;
+    if (!flow.kind && P && P.alive === false && (ph === 'playing' || ph === 'cutscene')) {
+      deadIdle += dt;
+      if (deadIdle > 0.75) { deadIdle = 0; G.events.emit('player:died', { source: 'failsafe' }); if (!flow.kind) startFlow('died'); }
+    } else deadIdle = 0;
+  };
+  G.deathFlow = flow;
+
+  // ---- resolution: base pixel ratio per quality + adaptive scaling (G.renderScale) ----
+  const dpr = devicePixelRatio || 1;
+  const prMax = G.settings.quality === 'low' ? 1 : Math.min(dpr, 1.5);
+  const prMin = Math.min(prMax, 0.75);
+  G.renderScale = prMax;
+  renderer.setPixelRatio(G.renderScale);
+  // automation renders at ~1-3 fps by design: never downscale screenshots there
+  G.dynamicResolution = G.settings.dynRes !== false && !navigator.webdriver && G.simSteps <= 1;
+  const applyScale = (pr) => {
+    pr = Math.round(Math.max(prMin, Math.min(prMax, pr)) * 100) / 100;
+    if (pr === G.renderScale) return;
+    G.renderScale = pr;
+    renderer.setPixelRatio(pr);
+    renderer.setSize(innerWidth, innerHeight);
+    G.post?.setSize?.(innerWidth, innerHeight);
+    G.events.emit('renderscale', { scale: pr });
+  };
+  G.setRenderScale = applyScale;
+  const dyn = { acc: 0, n: 0, cool: 3 };
+  const dynStep = (raw) => {
+    if (!G.dynamicResolution) return;
+    const ph = G.state.phase;
+    if (ph === 'paused' || ph === 'map' || ph === 'title' || document.hidden) { dyn.acc = 0; dyn.n = 0; return; }
+    if (raw > 0.25) return;                      // a hitch (tab switch, GC) is not a trend
+    dyn.acc += raw; dyn.n++;
+    if (dyn.acc < 2) return;
+    const fps = dyn.n / dyn.acc;
+    dyn.acc = 0; dyn.n = 0;
+    if (dyn.cool > 0) { dyn.cool--; return; }   // let shaders warm up after load / a change
+    if (fps < 50 && G.renderScale > prMin) { applyScale(G.renderScale - (fps < 35 ? 0.15 : 0.1)); dyn.cool = 1; }
+    else if (fps > 58 && G.renderScale < prMax) applyScale(G.renderScale + 0.05);
+  };
+
+  // ---- resize ----
+  const onResize = () => {
+    renderer.setSize(innerWidth, innerHeight);
+    camera.aspect = innerWidth / innerHeight;
+    camera.updateProjectionMatrix();
+    G.post?.setSize?.(innerWidth, innerHeight);
+  };
+  addEventListener('resize', onResize);
+
+  // ---- loop ----
+  const clock = new THREE.Clock();
+  const simOrder = ['world', 'player', 'vehicles', 'npcs', 'police', 'combat', 'missions'];
+  const alwaysOrder = ['cameraRig', 'hud', 'audio'];
+  let fpsAcc = 0, fpsN = 0;
+  G.fps = 60;
+  G.time.scale = 1;          // gameplay time scale (other modules may set it, e.g. the weapon wheel)
+  G.time.realDt = 0;
+  const frame = () => {
+    requestAnimationFrame(frame);
+    const raw = clock.getDelta();
+    const dt = Math.min(raw, 0.05);
+    fpsAcc += raw; fpsN++;
+    if (fpsAcc > 0.5) { G.fps = Math.round(fpsN / fpsAcc); fpsAcc = 0; fpsN = 0; }
+    dynStep(raw);
+    G.time.realDt = dt;
+    G.time.dt = dt;
+    try { G.input?.update(); } catch (e) { console.error('[update input]', e); }
+    // global keys (an Esc that both released the pointer lock and reached the page must not un-pause again)
+    const ph0 = G.state.phase;
+    if (G.input?.action('pause') && performance.now() - autoPausedAt > 350) {
+      if (ph0 === 'playing' || ph0 === 'cutscene') G.setPhase('paused');
+      else if (ph0 === 'paused' || ph0 === 'map') G.setPhase('playing');
+    }
+    if (G.input?.action('map') && !G.state.uiOpen) {
+      if (ph0 === 'playing') G.setPhase('map');
+      else if (ph0 === 'map') G.setPhase('playing');
+    }
+    const phase = G.state.phase;
+    const sim = phase === 'playing' || phase === 'cutscene' || phase === 'dead' || phase === 'busted';
+    if (sim) {
+      // G.simSteps > 1 (URL ?steps=N) runs several fixed sim steps per rendered frame (test/fast-forward).
+      // Input is sampled once per rendered frame: the first sub-step sees this frame's presses, later ones
+      // see none (no double-fires), and camera/hud/audio below still get the frame's presses and mouse-look.
+      const steps = Math.max(1, G.simSteps | 0);
+      for (let i = 0; i < steps; i++) {
+        if (i === 1) G.input?.mute?.(true);
+        const ext = Number.isFinite(G.time.scale) ? Math.max(0, Math.min(2, G.time.scale)) : 1;
+        const sdt = dt * ext * flow.slow;
+        G.time.dt = sdt;
+        G.time.t += sdt;
+        G.time.hour = (G.time.hour + sdt * G.time.daySpeed) % 24;
+        for (const key of simOrder) {
+          const s = G[key];
+          if (!s) continue;
+          try { s.update?.(sdt); } catch (e) { reportOnce(key, e); }
+        }
+        try { flowStep(dt); failsafe(dt); } catch (e) { reportOnce('flow', e); }
+        if (!['playing', 'cutscene', 'dead', 'busted'].includes(G.state.phase)) break;
+      }
+      G.input?.mute?.(false);
+      G.time.dt = dt * flow.slow;
+    } else if (phase === 'title') {
+      // keep the world alive behind the title screen (sky, water)
+      try { G.world?.update?.(dt * 0.5); } catch (e) { reportOnce('world', e); }
+    }
+    const fsteps = sim ? Math.max(1, G.simSteps | 0) : 1;
+    try { fadeInStep(dt * fsteps); updateFade(dt * fsteps); } catch (e) { reportOnce('fade', e); }
+    for (const key of alwaysOrder) {
+      const s = G[key];
+      if (!s) continue;
+      try { s.update?.(dt); } catch (e) { reportOnce(key, e); }
+    }
+    try {
+      if (G.post?.render) G.post.render();
+      else renderer.render(scene, camera);
+    } catch (e) { reportOnce('render', e); }
+  };
+  const reported = new Map();
+  function reportOnce(key, e) {
+    const k = key + ':' + (e && e.message);
+    const n = (reported.get(k) || 0) + 1;
+    reported.set(k, n);
+    if (n === 1 || n === 100) console.error(`[update ${key}]`, e);
+  }
+  document.getElementById('loading')?.classList.add('done');
+  G.events.emit('ready', {});
+  frame();
+}
+
+const start = (d) => boot(d || {}).catch((e) => {
+  console.error('[boot]', e);
+  const t = document.getElementById('load-text');
+  if (t) t.textContent = 'Error al cargar: ' + e.message;
+});
+if (window.claude?.hot?.ready) window.claude.hot.ready(start);
+else start(window.claude?.hot?.data ?? {});
