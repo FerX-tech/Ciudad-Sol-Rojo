@@ -403,6 +403,43 @@ async function boot(hotData) {
   frame();
 }
 
+// ---- instalación como app (PWA) ----
+// Registra el service worker (solo en https o localhost; en entornos que lo
+// bloquean simplemente se ignora) y muestra un botón "Instalar" en la pantalla
+// de título cuando el navegador lo permite.
+function setupInstall() {
+  const secure = location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+  if (secure && 'serviceWorker' in navigator) {
+    addEventListener('load', () => {
+      try { navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (e) {}
+    });
+  }
+  const standalone = matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches || navigator.standalone;
+  if (standalone) return;
+  let deferred = null;
+  const btn = document.createElement('button');
+  btn.id = 'install-app';
+  btn.type = 'button';
+  btn.textContent = 'Instalar juego';
+  btn.hidden = true;
+  btn.style.cssText = 'position:fixed;right:16px;top:16px;z-index:60;min-height:44px;padding:10px 18px;border:0;border-radius:999px;' +
+    'background:linear-gradient(90deg,#ff7a3d,#ff3d8b);color:#fff;font:700 16px "Barlow Condensed",system-ui,sans-serif;' +
+    'letter-spacing:.04em;box-shadow:0 4px 18px #0007;cursor:pointer';
+  const sync = () => { btn.hidden = !deferred || document.body.dataset.phase !== 'title'; };
+  new MutationObserver(sync).observe(document.body, { attributes: true, attributeFilter: ['data-phase'] });
+  addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferred = e; sync(); });
+  addEventListener('appinstalled', () => { deferred = null; sync(); });
+  btn.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    if (!deferred) return;
+    deferred.prompt();
+    try { await deferred.userChoice; } catch (err) {}
+    deferred = null; sync();
+  });
+  document.body.appendChild(btn);
+}
+try { setupInstall(); } catch (e) { console.warn('[install]', e); }
+
 const start = (d) => boot(d || {}).catch((e) => {
   console.error('[boot]', e);
   const t = document.getElementById('load-text');

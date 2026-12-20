@@ -22,6 +22,14 @@ npx serve .
 
 Three.js 0.160 se carga desde jsDelivr mediante un import map.
 
+## Instalar como app
+El juego es una aplicación web instalable (PWA). Ábrelo desde un servidor https, por ejemplo GitHub Pages:
+- **Ordenador (Chrome o Edge):** pulsa el botón **Instalar juego** de la pantalla de título, o el icono de instalar de la barra de direcciones.
+- **Android (Chrome):** menú ⋮ → **Instalar aplicación** (o **Añadir a pantalla de inicio**).
+- **iPhone / iPad (Safari):** botón Compartir → **Añadir a pantalla de inicio**.
+
+Tras la primera carga, el juego también funciona sin conexión, porque el service worker (`sw.js`) guarda en caché sus archivos y three.js. Si cambias la lista de archivos, sube `CACHE_VERSION` en `sw.js`.
+
 ### Controles
 | Acción | Teclado / ratón |
 |---|---|
@@ -40,6 +48,7 @@ También funciona con mando y con controles táctiles.
 
 ## Estructura
 - `index.html` — página, import map y pantalla de carga
+- `manifest.webmanifest`, `sw.js`, `icons/` — instalación como app y modo sin conexión
 - `js/main.js` — arranque, bucle de juego y guardado
 - `js/world.js`, `camera.js`, `player.js`, `vehicles.js`, `npcs.js`, `police.js`, `combat.js`, `missions.js`, `hud.js`, `audio.js` — sistemas del juego
 - `DESIGN.md` — contrato de diseño entre módulos
