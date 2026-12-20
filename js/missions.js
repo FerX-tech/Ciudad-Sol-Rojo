@@ -209,6 +209,7 @@ class MarkerFX {
       const k = smooth01(u.r + 1, u.r + 16, dc);
       u.beamMat.opacity = u.beamBase * (0.04 + 0.96 * k);
       u.discMat.opacity = u.discBase * (0.3 + 0.7 * smooth01(0.5, u.r + 4, dc));
+      if (u.icon) u.icon.visible = dc > u.r + 2.5; // never let the badge fill the screen
     }
     u.beam.visible = !noBeam;
     const k = (t * 0.8 + u.phase) % 1;

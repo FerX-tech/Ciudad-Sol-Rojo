@@ -52,7 +52,7 @@ const STAR_PATH = 'M12 1.8l3.1 6.6 7.1.9-5.2 5 1.3 7.1L12 18l-6.3 3.4L7 14.3l-5.
 
 const CONTROLS_KB = [
   ['W A S D', 'Moverse / conducir'], ['Ratón', 'Mirar / apuntar'], ['Mayús', 'Correr'], ['Espacio', 'Saltar / freno de mano'],
-  ['F', 'Entrar / salir del vehículo'], ['Clic izq.', 'Disparar / golpear'], ['Clic der.', 'Apuntar'], ['1 – 5 · Rueda · Q/E', 'Cambiar de arma'],
+  ['F', 'Entrar / salir del vehículo'], ['Clic izq.', 'Disparar / golpear'], ['Clic der.', 'Apuntar'], ['1–5 · Rueda · Q/E', 'Cambiar de arma'],
   ['T', 'Recargar'], ['H', 'Claxon'], ['R', 'Cambiar de emisora'], ['C', 'Cámara del coche'], ['V', 'Mirar atrás'],
   ['Intro', 'Saltar escena · Dormir en el piso franco'], ['M', 'Mapa (Tab: coleccionables)'], ['Esc / P', 'Pausa'],
 ];
@@ -288,7 +288,10 @@ body[data-phase=paused] #game{filter:saturate(.55) brightness(.55)}
 body.sr-shopon #sr-sub,body.sr-shopon #sr-obj,body.sr-shopon #sr-help,body.sr-shopon #sr-skip,body.sr-shopon #sr-loc{opacity:0!important;visibility:hidden}
 @media (max-width:1280px){#hud.subon #sr-loc:not(.car){opacity:0}}
 /* ---------- radar ---------- */
-#sr-radar{position:absolute;left:var(--pad);bottom:var(--pad);width:var(--rs);transition:opacity .3s}
+#sr-radar{position:absolute;left:var(--pad);bottom:var(--pad);width:var(--rs);transform-origin:left bottom;transition:opacity .3s,transform .3s cubic-bezier(.2,.8,.2,1)}
+/* over-the-shoulder aim: the radar shrinks into the corner and fades so it never covers Nico */
+#hud.aiming #sr-radar{transform:scale(.7);opacity:.5}
+#hud.aiming #sr-radar .zone{opacity:0}
 #sr-radar .ring{position:relative;width:var(--rs);height:var(--rs);border-radius:50%;padding:4px;background:conic-gradient(from 210deg,#ff7a3d,#ff3d8b,#7b3dff,#2de2e6,#ff7a3d);box-shadow:0 8px 26px #000a,0 0 0 1px #0008}
 #sr-radar canvas{display:block;width:100%;height:100%;border-radius:50%;background:#1a1426}
 #sr-radar .north{position:absolute;left:50%;top:50%;width:20px;height:20px;margin:-10px 0 0 -10px;border-radius:50%;background:#1a0c22;border:2px solid #fff;font:700 11px/16px "Barlow Condensed","Arial Narrow",Arial,sans-serif;text-align:center;color:#fff}
@@ -476,7 +479,7 @@ body[data-phase=cutscene] #sr-cine .lb{transform:none}
 .sr-ctrl h4{grid-column:span 1;margin:0 0 4px;font:400 22px Anton,Impact,"Arial Black",sans-serif;letter-spacing:.04em;color:#ff7a3d}
 .sr-ctrl .col{display:flex;flex-direction:column;gap:5px}
 .sr-ctrl .row{display:flex;justify-content:space-between;gap:16px;font:500 17px "Barlow Condensed","Arial Narrow",Arial,sans-serif;border-bottom:1px solid #ffffff12;padding-bottom:4px}
-.sr-ctrl .row span:first-child{font-weight:700;color:#fff}
+.sr-ctrl .row span:first-child{font-weight:700;color:#fff;flex:none;white-space:nowrap}
 .sr-ctrl .row span:last-child{opacity:.8;text-align:right}
 /* title */
 #sr-title{position:absolute;inset:0;pointer-events:auto;transition:opacity .7s,visibility .7s;overflow:hidden}
@@ -497,51 +500,80 @@ body[data-phase=cutscene] #sr-cine .lb{transform:none}
 #sr-title .confirm h3{margin:0 0 6px;font:400 28px/1 Anton,Impact,sans-serif;letter-spacing:.04em;color:#ff7a3d}
 #sr-title .confirm p{margin:0 0 10px;font:500 16px/1.35 Barlow,sans-serif;opacity:.85}
 #sr-title .panel.on{display:block;animation:srFadeUp .3s both}
-#sr-title .panel h3,#sr-pause h3{margin:0 0 10px;font:400 30px/1 Anton,Impact,"Arial Black",sans-serif;letter-spacing:.04em}
+#sr-title .panel h3{margin:0 0 10px;font:400 30px/1 Anton,Impact,"Arial Black",sans-serif;letter-spacing:.04em}
 #sr-title .foot{position:absolute;left:0;right:0;bottom:18px;display:flex;justify-content:space-between;padding:0 max(5vw,24px);font:600 14px "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.14em;text-transform:uppercase;opacity:.65}
 #sr-title .press{position:absolute;left:50%;bottom:4.2vh;transform:translateX(-50%);font:600 16px "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.35em;text-transform:uppercase;animation:srBreath 2s infinite;white-space:nowrap}
 .sr-sun{animation:srSunBob 6s ease-in-out infinite}
 .sr-sun-glow{animation:srGlowP 4s ease-in-out infinite}
 .sr-palm.a{animation:srSway 5.5s ease-in-out infinite}.sr-palm.b{animation:srSway 4.6s ease-in-out infinite reverse}.sr-palm.c{animation:srSway 6.2s ease-in-out infinite}
-/* pause */
-#sr-pause{position:absolute;inset:0;pointer-events:auto;transition:opacity .25s,visibility .25s;background:linear-gradient(90deg,rgba(12,2,20,.92) 0%,rgba(12,2,20,.6) 40%,rgba(12,2,20,.15) 100%)}
-#sr-pause .hdr{position:absolute;left:max(5vw,24px);top:8vh}
-#sr-pause .hdr h1{margin:0;font:400 clamp(56px,8vw,96px)/1 Anton,Impact,"Arial Black",sans-serif;letter-spacing:.03em;background:linear-gradient(180deg,#fff 0%,#ffd27a 50%,#ff7a3d 51%,#ff3d8b 100%);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 4px 0 #000a)}
-#sr-pause .hdr p{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:2px 0 0;font:600 16px "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.3em;text-transform:uppercase;color:#2de2e6}
+/* pause: two columns (header + menu | stats panel); one column on phones. Every column scrolls on its own. */
+#sr-pause{position:absolute;inset:0;pointer-events:auto;transition:opacity .25s,visibility .25s;background:linear-gradient(90deg,rgba(12,2,20,.94) 0%,rgba(12,2,20,.7) 45%,rgba(12,2,20,.4) 100%);
+ display:grid;grid-template-columns:minmax(250px,1fr) minmax(0,min(540px,48vw));grid-template-rows:auto minmax(0,1fr) auto;column-gap:clamp(20px,4vw,64px);row-gap:clamp(10px,3vh,28px);
+ padding:clamp(16px,7vh,72px) max(5vw,24px) clamp(14px,5vh,48px)}
+#sr-pause .hdr{grid-area:1/1;min-width:0}
+#sr-pause .hdr h1{margin:0;font:400 clamp(52px,8vw,96px)/1 Anton,Impact,"Arial Black",sans-serif;letter-spacing:.03em;background:linear-gradient(180deg,#fff 0%,#ffd27a 50%,#ff7a3d 51%,#ff3d8b 100%);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 4px 0 #000a)}
+#sr-pause .hdr p{margin:2px 0 0;font:600 16px "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.3em;text-transform:uppercase;color:#2de2e6;white-space:nowrap}
+#sr-pause .hdr .sr-prog{margin-top:8px;letter-spacing:.16em;font-size:13px}#sr-pause .hdr .sr-prog .tr{width:min(160px,22vw)}
 .sr-prog{display:flex;align-items:center;gap:10px;font:600 14px "Barlow Condensed","Arial Narrow",sans-serif;letter-spacing:.2em;text-transform:uppercase;color:#ffd0a8}
-.sr-prog:empty{display:none}#sr-pause .hdr .sr-prog{letter-spacing:.16em;font-size:13px}#sr-pause .hdr .sr-prog .tr{width:90px}
+.sr-prog:empty{display:none}
 .sr-prog .tr{width:150px;height:6px;border-radius:3px;background:#ffffff22;overflow:hidden}
 .sr-prog .tr i{display:block;height:100%;background:var(--grad);border-radius:3px}
-#sr-pause .stats .sec{grid-column:1 / -1;margin-top:8px;font:400 16px Anton,Impact,sans-serif;letter-spacing:.08em;color:#ff7a3d}
-#sr-pause .menuwrap{position:absolute;left:max(5vw,24px);top:calc(8vh + 140px)}
-#sr-pause .side{position:absolute;right:max(5vw,24px);top:8vh;width:min(520px,46vw);max-height:84vh;overflow:auto;padding:18px 20px;scrollbar-width:thin}
-#sr-pause .stats{display:grid;grid-template-columns:1fr auto;gap:6px 20px;font:500 18px "Barlow Condensed","Arial Narrow",Arial,sans-serif}
-#sr-pause .stats b{font-weight:700;text-align:right}
-#sr-pause .foot{position:absolute;left:max(5vw,24px);bottom:5vh;font:600 14px "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.14em;text-transform:uppercase;opacity:.65}
+#sr-pause .menuwrap{grid-area:2/1;min-height:0;max-height:100%;align-self:start;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;scrollbar-color:#ff7a3d55 transparent;padding:2px 6px 2px 0}
+#sr-pause .menuwrap .sr-note-s:empty{display:none}
+#sr-pause .sr-menu.main{max-width:440px}
+#sr-pause .menuwrap .hint{padding:12px 22px 0}
+#sr-pause .side{grid-area:1/2/4/3;min-height:0;max-height:100%;align-self:start;overflow-y:auto;overflow-x:hidden;padding:18px 22px 20px;scrollbar-width:thin;scrollbar-color:#ff7a3d66 transparent;container-type:inline-size;background:rgba(14,7,26,.78);border-top:2px solid #ff7a3d}
+#sr-pause .side:empty{display:none}
+#sr-pause .side::before,#sr-pause .side::after{content:"";position:sticky;z-index:1;display:block;pointer-events:none;opacity:0;transition:opacity .2s}
+#sr-pause .side::before{top:-18px;height:30px;margin:-18px -22px -12px;background:linear-gradient(180deg,rgba(14,7,26,.98),rgba(14,7,26,0))}
+#sr-pause .side::after{bottom:-20px;height:46px;margin:-46px -22px -20px;background:linear-gradient(180deg,rgba(14,7,26,0),rgba(14,7,26,.97) 75%)}
+#sr-pause .side.ovf-t::before,#sr-pause .side.ovf-b::after{opacity:1}
+#sr-pause .side h3{margin:0 0 10px;font:400 28px/1 Anton,Impact,"Arial Black",sans-serif;letter-spacing:.05em}
+#sr-pause .side h4.sec{margin:16px 0 6px;font:400 15px Anton,Impact,sans-serif;letter-spacing:.1em;color:#ff7a3d}
+#sr-pause .side .objc{margin:0 0 16px;padding:10px 12px 11px 14px;background:linear-gradient(90deg,rgba(255,122,61,.16),rgba(255,61,139,.04));border-left:3px solid #ff7a3d}
+#sr-pause .side .objc h4.sec{margin:0 0 3px;font-size:13px}
+#sr-pause .side .objc .ob{font:600 18px/1.3 "Barlow Condensed","Arial Narrow",Arial,sans-serif}
+#sr-pause .side .nosave{margin:-2px 0 10px;font:500 15px/1.3 Barlow,sans-serif;color:#ffb38a}
+#sr-pause .stats{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px 18px;font:500 17px/1.2 "Barlow Condensed","Arial Narrow",Arial,sans-serif}
+#sr-pause .stats span{color:#ffffffd6;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#sr-pause .stats b{font-weight:700;text-align:right;white-space:nowrap}
+#sr-pause .stats b.done{color:#7dffa8}
+@container (min-width:400px){#sr-pause .stats.shells{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto}}
+@container (max-width:540px){#sr-pause .sr-ctrl{grid-template-columns:1fr;gap:14px}}
+#sr-pause .foot{grid-area:3/1;align-self:end;display:flex;flex-wrap:wrap;gap:4px 16px;font:600 14px "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.12em;text-transform:uppercase;color:#ffffffb0}
+#sr-pause .foot kbd{font-size:12px!important}
+#sr-pause .foot .pg{display:none}#sr-pause.scrollable .foot .pg{display:inline}
+#sr-pause[data-page=settings] .menuwrap{grid-column:1 / -1;max-width:680px}
 /* map */
-#sr-map{position:absolute;inset:0;background:#0d0a18;pointer-events:auto;transition:opacity .25s,visibility .25s;cursor:grab}
+#sr-map{position:absolute;inset:0;background:#0d0a18;pointer-events:auto;transition:opacity .25s,visibility .25s;cursor:grab;--mt:64px;--mb:44px}
 #sr-map.drag{cursor:grabbing}
 #sr-map canvas{position:absolute;inset:0;width:100%;height:100%}
-#sr-map .top{position:absolute;left:24px;top:18px;pointer-events:none}
-#sr-map .top h2{margin:0;font:400 44px/1 Anton,Impact,"Arial Black",sans-serif;letter-spacing:.03em;text-shadow:0 3px 0 #000a}
-#sr-map .top p{margin:2px 0 0;font:600 15px "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.25em;text-transform:uppercase;color:#2de2e6}
-#sr-map .legend{position:absolute;right:20px;top:18px;padding:14px 16px;min-width:200px;pointer-events:auto}
-#sr-map .legend h4{margin:0 0 8px;font:400 20px Anton,Impact,"Arial Black",sans-serif;letter-spacing:.06em;color:#ff7a3d}
-#sr-map .legend div{display:flex;align-items:center;gap:10px;font:600 16px "Barlow Condensed","Arial Narrow",Arial,sans-serif;padding:2px 0}
-#sr-map .legend{max-height:calc(100vh - 90px);overflow:auto;scrollbar-width:thin}
-#sr-map .legend .sep{height:1px;padding:0;margin:6px 0;background:var(--line)}
-#sr-map .legend .tg{margin-top:6px;font-size:14px;opacity:.8}
-#sr-map .top .prog{margin-top:6px}
-#hud #sr-map .help{max-width:calc(100vw - 200px);white-space:normal;text-align:center;line-height:1.75}
-#hud #sr-map .cursor{bottom:auto;top:128px}
-#hud #sr-map .legend{max-height:calc(100vh - 130px)}
-@media (max-height:760px){#hud #sr-map .legend{display:grid;grid-template-columns:auto auto;column-gap:16px;padding:10px 14px;right:12px;top:12px}
- #hud #sr-map .legend h4,#hud #sr-map .legend .sep,#hud #sr-map .legend .tg{grid-column:1 / -1}
- #hud #sr-map .legend h4{font-size:17px;margin:0 0 4px}#hud #sr-map .legend div{font-size:14px;gap:7px;padding:1px 0}#hud #sr-map .legend img{width:18px;height:18px}}
+#sr-map .top{position:absolute;left:0;right:0;top:0;display:flex;align-items:center;justify-content:space-between;gap:18px;padding:10px 24px 11px;background:linear-gradient(180deg,rgba(13,9,24,.98),rgba(16,9,30,.94));box-shadow:0 6px 18px #0007;pointer-events:none}
+#sr-map .top::after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;background:linear-gradient(90deg,#ff7a3d,#ff3d8b 40%,#7b3dff 75%,transparent)}
+#sr-map .top .ttl{display:flex;align-items:baseline;gap:6px 16px;flex-wrap:wrap}
+#sr-map .top h2{margin:0;font:400 36px/1 Anton,Impact,"Arial Black",sans-serif;letter-spacing:.04em;text-shadow:0 3px 0 #000a;white-space:nowrap}
+#sr-map .top p{margin:0;font:600 14px "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.28em;text-transform:uppercase;color:#2de2e6;white-space:nowrap}
+#sr-map .top .meta{display:flex;flex-direction:column;align-items:flex-end;gap:5px;min-width:0}
+#sr-map .top .cursor{font:600 14px "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.1em;text-transform:uppercase;color:#ffffffc0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:46vw;min-height:1.2em}
+#sr-map .help{position:absolute;left:0;right:0;bottom:0;display:flex;flex-wrap:wrap;justify-content:center;gap:2px 18px;padding:8px 16px 9px;background:linear-gradient(0deg,rgba(13,9,24,.98),rgba(16,9,30,.94));border-top:1px solid var(--line);font:600 14px/1.7 "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.05em;color:#ffffffd0;pointer-events:none}
+#sr-map .help span{white-space:nowrap}
+@media (max-width:1100px){#sr-map .help{font-size:13px;gap:2px 11px;letter-spacing:.03em}}
+#sr-map .help kbd{margin-right:4px!important}
+#sr-map .legend{position:absolute;right:0;top:var(--mt);bottom:var(--mb);width:224px;padding:12px 14px 12px 16px;border-width:0 0 0 1px;background:rgba(14,7,26,.9);box-shadow:-8px 0 24px #0006;pointer-events:auto;overflow:auto;scrollbar-width:thin;scrollbar-color:#ff7a3d55 transparent;transition:width .2s}
+#sr-map .legend h4{margin:0 0 6px;font:400 18px Anton,Impact,"Arial Black",sans-serif;letter-spacing:.07em;color:#ff7a3d}
+#sr-map .legend h4.hd{display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer}
+#sr-map .legend h4.hd kbd{font-size:13px}
+#sr-map .legend .r{display:flex;align-items:center;gap:9px;font:600 15px/1.15 "Barlow Condensed","Arial Narrow",Arial,sans-serif;padding:2px 0}
+#sr-map .legend img{width:20px;height:20px;flex:none}
+#sr-map .legend .sep{height:1px;margin:8px 0;background:var(--line)}
+#sr-map .legend .tg{margin-top:8px;font:600 14px/1.3 "Barlow Condensed","Arial Narrow",Arial,sans-serif;opacity:.8}
+#sr-map.leg-closed .legend{bottom:auto;top:calc(var(--mt) + 10px);right:10px;width:auto;padding:7px 12px;border-width:1px;border-radius:4px}
+#sr-map.leg-closed .legend h4.hd{margin:0;font-size:16px}
+#sr-map.leg-closed .legend .rows{display:none}
+#sr-map.leg-overlay .legend{width:min(250px,78vw)}
+@media (max-height:620px){#sr-map .legend .r{font-size:14px;padding:1px 0}#sr-map .legend img{width:18px;height:18px}#sr-map .legend{padding:9px 12px}#sr-map .legend h4{font-size:16px;margin-bottom:4px}
+ #sr-map .top{padding:7px 20px 8px}#sr-map .top h2{font-size:30px}#sr-map .help{padding:5px 12px 6px;font-size:13px}}
 #sr-title .panel .sr-item,#sr-pause .sr-menu.settings .sr-item{font-size:21px}
-#sr-map .legend img{width:22px;height:22px}
-#sr-map .help{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);padding:8px 18px;font:600 15px "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.06em;white-space:nowrap;pointer-events:none}
-#sr-map .cursor{position:absolute;left:24px;bottom:18px;font:600 16px "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.12em;text-transform:uppercase;opacity:.85;pointer-events:none}
 /* animations */
 @keyframes srBlink{50%{opacity:.35}}
 @keyframes srSkipIn{0%{opacity:0}100%{opacity:1}}
@@ -577,26 +609,38 @@ body[data-phase=cutscene] #sr-cine .lb{transform:none}
  #sr-chat{font-size:13px;max-width:46vw}#sr-skip{font-size:13px}
  .sr-note{font-size:14px}#sr-radio .st{font-size:28px}#sr-loc .d{font-size:24px}#sr-radar .zone{display:none}
  .sr-item{font-size:19px;padding:7px 14px 7px 16px}.sr-item .val{font-size:16px}.sr-menu{min-width:220px}
- #sr-map .legend{display:none}#sr-title .logo{width:min(520px,80vw);top:2vh}#sr-title .menuwrap{bottom:9vh}
- #sr-map .top{left:12px;top:10px}#sr-map .top h2{font-size:26px}#sr-map .top p{font-size:12px;letter-spacing:.16em}
- #sr-map .help{white-space:normal;width:calc(100vw - 24px);text-align:center;font-size:13px;line-height:1.7;bottom:10px;padding:6px 10px}
- #sr-map .cursor{bottom:auto;top:62px;left:12px;font-size:13px}
+ #sr-title .logo{width:min(520px,80vw);top:2vh}#sr-title .menuwrap{bottom:9vh}
  #sr-slots div{width:40px;height:28px}#sr-slots svg{width:34px;height:14px}}
 @media (max-width:760px){
+ #sr-map .top{padding:8px 12px 9px;flex-direction:column;align-items:flex-start;gap:4px}#sr-map .top h2{font-size:26px}#sr-map .top p{font-size:12px;letter-spacing:.18em}
+ #sr-map .top .meta{align-items:flex-start}#sr-map .top .cursor{max-width:calc(100vw - 24px);font-size:13px}
+ #sr-map .help{font-size:12.5px;gap:0 12px;padding:6px 10px 7px}
  #sr-title .panel{width:auto;left:4vw;right:4vw;top:3vh;bottom:auto;max-height:calc(100vh - 3vh - 9vh - 250px);min-height:140px}
  #sr-title.panel-open .logo{opacity:0;pointer-events:none}
- #sr-pause .side{width:auto;left:4vw;right:4vw;top:auto;bottom:calc(5vh + 28px);max-height:min(40vh,calc(100vh - 8vh - 140px - 230px));min-height:120px;padding:12px 14px}
- #sr-pause .stats{font-size:15px;gap:3px 14px}#sr-pause h3{font-size:22px!important}
- .sr-ctrl{grid-template-columns:1fr;max-height:none}}
+ #sr-pause{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr) auto;padding:max(4vh,16px) 5vw max(3vh,12px);row-gap:12px}
+ #sr-pause .hdr h1{font-size:52px}#sr-pause .hdr p{font-size:14px}
+ #sr-pause .menuwrap{grid-area:2/1;max-height:none}#sr-pause[data-page=settings] .menuwrap{grid-row:2 / 4;max-height:100%}
+ #sr-pause .side{grid-area:3/1;padding:12px 14px 14px}#sr-pause .side::after{margin:-46px -14px -14px;bottom:-14px}#sr-pause .side::before{top:-12px;margin:-12px -14px -18px}
+ #sr-pause .stats{font-size:15px;gap:3px 14px}#sr-pause .side h3{font-size:22px}#sr-pause .side .objc .ob{font-size:16px}
+ #sr-pause .foot{grid-area:4/1;font-size:12px;gap:2px 12px}
+ .sr-ctrl{grid-template-columns:1fr;max-height:none}
+ #sr-obj{left:calc(var(--pad) + var(--rs) + 12px);right:var(--pad);bottom:var(--pad);transform:none;max-width:none;width:auto}#sr-obj.off{transform:translateY(8px)}
+ #sr-sub{width:calc(100vw - 2 * var(--pad));bottom:calc(var(--pad) + var(--rs) + 30px)}
+ #sr-help,#sr-notes{max-width:calc(54vw - var(--pad))}#sr-chat{max-width:42vw}
+ #sr-obj{flex-wrap:wrap;row-gap:0}#sr-obj .txt{-webkit-line-clamp:3;flex:1 1 0}#sr-obj .dist{flex-basis:100%;margin-left:20px;font-size:13px}
+ .sr-item{letter-spacing:.04em;gap:12px}.sr-slider{width:clamp(70px,22vw,150px)}#sr-map.leg-overlay .legend{background:rgba(14,7,26,.97)}#sr-pause .foot .pg,#sr-pause.scrollable .foot .pg{display:none}
+ #hud.objon #sr-loc:not(.car){bottom:calc(var(--pad) + var(--objH,40px) + 12px)}
+ #hud.touch #sr-obj{left:var(--pad);bottom:calc(var(--pad) + 176px)}#hud.touch #sr-sub{bottom:calc(var(--pad) + 176px + var(--objH,40px) + 10px)}
+ #hud.touch #sr-help,#hud.touch #sr-notes{max-width:calc(100vw - var(--rs) - 3 * var(--pad) - 14px)}}
 @media (max-height:520px) and (min-width:761px){
  #sr-title .panel{width:min(480px,50vw);right:3vw;top:3vh;bottom:auto;max-height:94vh}
  #sr-title.panel-open .logo{width:min(260px,30vw)}
- #sr-pause .side{width:min(460px,48vw);right:3vw;left:auto;top:4vh;bottom:auto;max-height:90vh;padding:12px 16px}
  #sr-pause .stats{font-size:15px;gap:2px 14px}.sr-ctrl .row{font-size:14px}}
 @media (max-width:760px),(max-height:560px){#sr-title .foot{display:none}#sr-title .press{bottom:2.5vh;font-size:13px}}
 @media (max-height:560px){#sr-title .logo{width:min(420px,58vw);top:1vh}#sr-title .tag{display:none}#sr-title .menuwrap{bottom:8vh}#sr-title .press{display:none}
- #sr-pause .hdr{top:4vh}#sr-pause .hdr h1{font-size:48px}#sr-pause .menuwrap{top:calc(4vh + 80px)}#sr-pause .side{top:4vh}}
-#hud.touch #sr-radar{bottom:auto;top:var(--pad)}
+ #sr-pause{padding-top:max(3vh,10px);padding-bottom:max(3vh,10px);row-gap:8px}#sr-pause .hdr h1{font-size:46px}#sr-pause .side{padding:12px 16px 14px}#sr-pause .side h3{font-size:24px}}
+#hud.touch #sr-radar{bottom:auto;top:var(--pad);transform-origin:left top}
+#sr-pause .sr-ctrl{max-height:none;overflow:visible}
 #hud.touch #sr-help,#hud.touch #sr-notes{left:calc(var(--pad) + var(--rs) + 14px)}
 #hud.touch #sr-speedo{bottom:auto;top:calc(var(--pad) + 190px);transform:scale(.6);transform-origin:top right}
 `;
@@ -675,7 +719,15 @@ class MenuList {
   select(i, quiet) {
     if (i === this.sel) return;
     this.sel = i; this.refresh();
+    this._reveal();
     this.hud._uiSound('tick');
+  }
+  _reveal() {
+    const row = this.rows?.[this.sel], sc = this.el.closest('.menuwrap, .panel');
+    if (!row || !sc || sc.scrollHeight <= sc.clientHeight + 2) return;
+    const rr = row.getBoundingClientRect(), cr = sc.getBoundingClientRect();
+    if (rr.top < cr.top + 6) sc.scrollTop -= cr.top + 6 - rr.top;
+    else if (rr.bottom > cr.bottom - 6) sc.scrollTop += rr.bottom - (cr.bottom - 6);
   }
   move(d) {
     const n = this.items.length;
@@ -801,10 +853,9 @@ export class HUD {
 <div id="sr-shop" class="ui"><div class="hd"><h2></h2><p></p></div><div class="body"><ul></ul><div class="info"></div><div class="more up">▲</div><div class="more dn">▼</div></div>
   <div class="ft"><span><kbd>↑</kbd><kbd>↓</kbd> Elegir · <kbd>Intro</kbd> Comprar · <kbd>Esc</kbd> Salir</span><span class="m"></span></div></div>
 <div id="sr-map" class="ui"><canvas></canvas>
-  <div class="top"><h2>PUERTO PALMERA</h2><p>Mapa de la ciudad</p><div class="sr-prog prog"></div></div>
+  <div class="top"><div class="ttl"><h2>PUERTO PALMERA</h2><p>Mapa de la ciudad</p></div><div class="meta"><div class="sr-prog prog"></div><div class="cursor"></div></div></div>
   <div class="legend sr-panel"></div>
-  <div class="cursor sr-ts"></div>
-  <div class="help sr-panel"><kbd>Arrastrar</kbd>/<kbd>WASD</kbd> mover · <kbd>Rueda</kbd> zoom · <kbd>Clic der.</kbd> marcar destino · <kbd>Espacio</kbd> centrar · <kbd>Tab</kbd> coleccionables · <kbd>M</kbd>/<kbd>Esc</kbd> cerrar</div>
+  <div class="help"><span><kbd>Arrastrar</kbd>/<kbd>WASD</kbd> mover</span><span><kbd>Rueda</kbd> zoom</span><span><kbd>Clic der.</kbd> marcar destino</span><span><kbd>Espacio</kbd> centrar en ti</span><span><kbd>Tab</kbd> coleccionables</span><span><kbd>L</kbd> leyenda</span><span><kbd>M</kbd>/<kbd>Esc</kbd> cerrar</span></div>
 </div>
 <div id="sr-pause" class="ui"></div>
 <div id="sr-title" class="ui"></div>`;
@@ -820,7 +871,7 @@ export class HUD {
       chat: $('#sr-chat'), chatT: $('#sr-chat .t'), skip: $('#sr-skip'), mapProg: $('#sr-map .top .prog'),
       speedo: $('#sr-speedo'), obj: $('#sr-obj'), objTxt: $('#sr-obj .txt'), objDist: $('#sr-obj .dist'), sub: $('#sr-sub'),
       flash: $('#sr-flash'), lowhp: $('#sr-lowhp'), big: $('#sr-big'), bigTitle: $('#sr-big .title'), bigSub: $('#sr-big .sub'),
-      shop: $('#sr-shop'), map: $('#sr-map'), mapCanvas: $('#sr-map canvas'), mapLegend: $('#sr-map .legend'), mapCursor: $('#sr-map .cursor'),
+      shop: $('#sr-shop'), map: $('#sr-map'), mapCanvas: $('#sr-map canvas'), mapLegend: $('#sr-map .legend'), mapCursor: $('#sr-map .cursor'), mapTop: $('#sr-map .top'), mapHelp: $('#sr-map .help'),
       pause: $('#sr-pause'), title: $('#sr-title'), fps: $('#sr-fps'),
     };
     // stars
@@ -887,7 +938,9 @@ export class HUD {
     const mc = this.el.mapCanvas;
     const mw = Math.round(innerWidth * Math.min(dpr, 1.5)), mh = Math.round(innerHeight * Math.min(dpr, 1.5));
     if (mc.width !== mw || mc.height !== mh) { mc.width = mw; mc.height = mh; }
-    this._map.dirty = true;
+    const M = this._map;
+    if (this.G.state?.phase === 'map') { this._applyLegendState(); if (M.fitZoom && Math.abs(M.zoom - M.fitZoom) < 1e-3) this._mapFit(); else this._mapLayout(); }
+    M.dirty = true;
     if (this._objText) this._measureObj();
   }
 
@@ -1107,10 +1160,12 @@ export class HUD {
   _setupPause() {
     const P = this.el.pause;
     P.innerHTML = `
-<div class="hdr"><h1>PAUSA</h1><p><span>Puerto Palmera</span><span class="sr-prog"></span></p></div>
-<div class="menuwrap"><div class="sr-menu main"></div><div class="sr-menu settings" style="display:none"></div><div class="sr-note-s q"></div></div>
+<div class="hdr"><h1>PAUSA</h1><p>Puerto Palmera</p><div class="sr-prog"></div></div>
+<div class="menuwrap"><div class="sr-menu main"></div><div class="sr-menu settings" style="display:none"></div><div class="sr-note-s hint"></div><div class="sr-note-s q"></div></div>
 <div class="side sr-panel"></div>
-<div class="foot">↑ ↓ Navegar · Intro Elegir · Esc Volver</div>`;
+<div class="foot"><span><kbd>↑</kbd><kbd>↓</kbd> Navegar</span><span><kbd>Intro</kbd> Elegir</span><span><kbd>Esc</kbd> Volver</span><span class="pg"><kbd>Re Pág</kbd><kbd>Av Pág</kbd> Desplazar</span></div>`;
+    const side = P.querySelector('.side');
+    side.addEventListener('scroll', () => this._pauseOverflow(), { passive: true });
     this.pauseMain = new MenuList(P.querySelector('.sr-menu.main'), this);
     this.pauseSettings = new MenuList(P.querySelector('.sr-menu.settings'), this);
     this._pausePage = 'main';
@@ -1147,10 +1202,22 @@ export class HUD {
     c = clamp(Math.round(c), 0, 100);
     return `<span>Progreso ${c}%</span><span class="tr"><i style="width:${c}%"></i></span>`;
   }
+  // scroll cues for the side panel (fade at the edge that has more content)
+  _pauseOverflow() {
+    const sd = this.el.pause.querySelector('.side');
+    if (!sd) return;
+    const more = sd.scrollHeight - sd.clientHeight > 4;
+    sd.classList.toggle('ovf-b', more && sd.scrollTop + sd.clientHeight < sd.scrollHeight - 4);
+    sd.classList.toggle('ovf-t', more && sd.scrollTop > 4);
+    this.el.pause.classList.toggle('scrollable', more);
+  }
   _pauseShow(page) {
     const G = this.G;
     this._pausePage = page;
     const P = this.el.pause;
+    P.dataset.page = page;
+    const hint = P.querySelector('.menuwrap .hint');
+    if (hint) hint.innerHTML = page === 'settings' ? 'Usa <kbd>←</kbd> <kbd>→</kbd> para cambiar valores. La sensibilidad, el volumen y el eje Y se aplican al instante.' : '';
     const main = P.querySelector('.sr-menu.main'), set = P.querySelector('.sr-menu.settings');
     main.style.display = page === 'main' || page === 'controls' || page === 'confirm' ? '' : 'none';
     set.style.display = page === 'settings' ? '' : 'none';
@@ -1165,6 +1232,7 @@ export class HUD {
         } },
       ]);
       P.querySelector('.side').innerHTML = '<h3>¿SALIR AL TÍTULO?</h3><div class="sr-note-s" style="padding:0">Se perderá el progreso que no hayas guardado. Puedes guardar en el piso franco o desde este menú (fuera de misiones y sin la policía detrás).</div>';
+      this._pauseOverflow();
       return;
     }
     if (page === 'settings') { this.pauseSettings.sel = 0; this.pauseSettings.refresh(); }
@@ -1173,11 +1241,9 @@ export class HUD {
   }
   _pauseSide() {
     const G = this.G, side = this.el.pause.querySelector('.side');
-    if (this._pausePage === 'controls') { side.innerHTML = this._controlsHTML(); return; }
-    if (this._pausePage === 'settings') {
-      side.innerHTML = '<h3>AJUSTES</h3><div class="sr-note-s" style="padding:0">Usa <kbd>←</kbd> <kbd>→</kbd> para cambiar valores. La sensibilidad, el volumen y el eje Y se aplican al instante.</div>';
-      return;
-    }
+    side.scrollTop = 0;
+    if (this._pausePage === 'controls') { side.innerHTML = this._controlsHTML(); this._pauseOverflow(); return; }
+    if (this._pausePage === 'settings') { side.innerHTML = ''; this._pauseOverflow(); return; }
     const p = G.player?.position;
     const rows = [
       ['Dinero', formatMoney(G.state.money)],
@@ -1195,19 +1261,21 @@ export class HUD {
     } catch (e) { /* ignore */ }
     // golden shells per district (count only: the shells themselves stay secret until found)
     const shells = G.missions?.shells, W = G.world;
+    let shellHTML = '';
     if (Array.isArray(shells) && shells.length && W?.districtName) {
       const by = new Map();
       for (const sh of shells) {
         const d = W.districtName(sh.x, sh.z) || 'Puerto Palmera';
         const e = by.get(d) || [0, 0]; e[1]++; if (sh.found) e[0]++; by.set(d, e);
       }
-      rows.push(['§', 'CONCHAS POR BARRIO']);
-      for (const [d, [f, t]] of [...by.entries()].sort((a, b) => a[0].localeCompare(b[0]))) rows.push([d, `${f}/${t}${f === t ? ' ✓' : ''}`]);
+      shellHTML = '<h4 class="sec">CONCHAS POR BARRIO</h4><div class="stats shells">' + [...by.entries()].sort((a, b) => a[0].localeCompare(b[0]))
+        .map(([d, [f, t]]) => `<span>${esc(d)}</span><b class="${f === t ? 'done' : ''}">${f}/${t}${f === t ? ' ✓' : ''}</b>`).join('') + '</div>';
     }
     const obj = this._objText || G.missions?.objective;
-    const noSave = this._canSave() ? '' : `<div class="sr-note-s" style="padding:0 0 10px;color:#ffb38a">No puedes guardar durante una misión ni con la policía detrás.</div>`;
-    side.innerHTML = `<h3>ESTADÍSTICAS</h3>${noSave}<div class="stats">${rows.map(([k, v]) => k === '§' ? `<span class="sec">${esc(v)}</span>` : `<span>${esc(k)}</span><b>${esc(v)}</b>`).join('')}</div>` +
-      (obj ? `<h3 style="margin-top:18px">OBJETIVO ACTUAL</h3><div class="sr-note-s" style="padding:0;opacity:.9;font-size:17px">${fmt(obj)}</div>` : '');
+    const noSave = this._canSave() ? '' : `<div class="nosave">No puedes guardar durante una misión ni con la policía detrás.</div>`;
+    side.innerHTML = (obj ? `<div class="objc"><h4 class="sec">OBJETIVO ACTUAL</h4><div class="ob">${fmt(obj)}</div></div>` : '') +
+      `<h3>ESTADÍSTICAS</h3>${noSave}<div class="stats">${rows.map(([k, v]) => `<span>${esc(k)}</span><b>${esc(v)}</b>`).join('')}</div>${shellHTML}`;
+    this._pauseOverflow();
   }
 
   // ---------------------------------------------------------------- keyboard capture for UI
@@ -1242,6 +1310,12 @@ export class HUD {
         return; // let main.js resume
       }
       const list = this._pausePage === 'settings' ? this.pauseSettings : this.pauseMain;
+      if (code === 'PageDown' || code === 'PageUp') {
+        consume();
+        const sd = this.el.pause.querySelector('.side');
+        if (sd) sd.scrollBy({ top: (code === 'PageDown' ? 1 : -1) * sd.clientHeight * 0.8, behavior: 'smooth' });
+        return;
+      }
       if (this._pausePage === 'controls' && (code === 'Enter' || code === 'Space')) { consume(); this._pauseShow('main'); return; }
       if (list.key(code)) consume();
       return;
@@ -1249,6 +1323,7 @@ export class HUD {
     if (ph === 'map') {
       if (code === 'Tab') { consume(); this._toggleCollectibles(); }
       if (code === 'Space') { consume(); this._mapCenter(); }
+      if (code === 'KeyL') { consume(); this._toggleLegend(); }
       if (code === 'Delete' || code === 'Backspace') { consume(); this.setWaypoint(null); }
     }
   }
@@ -1269,7 +1344,7 @@ export class HUD {
       this._pauseMainItems(); this._pauseShow('main');
       this._closeShop(true);
     }
-    if (p === 'map') { this._mapCenter(); this._resize(); this._map.dirty = true; this.el.mapProg.innerHTML = this._progressHTML(); this._renderLegend(); }
+    if (p === 'map') { this.el.mapProg.innerHTML = this._progressHTML(); this._renderLegend(); this._resize(); this._mapFit(); }
     if (p === 'playing' && (prev === 'dead' || prev === 'busted')) this._hideBig();
     if (p === 'dead' || p === 'busted') { this.help(null); this._closeShop(true); this.el.cross.classList.remove('on'); }
   }
@@ -1545,6 +1620,8 @@ export class HUD {
     if (ph === 'paused') { return; }
 
     this._updateStatus(rdt, dt);
+    const aiming = G.cameraRig?.mode === 'aim' && ph === 'playing';
+    if (aiming !== this._cache.aiming) { this._cache.aiming = aiming; this.root.classList.toggle('aiming', aiming); }
     this._updateRadar(rdt);
     this._updateTexts(rdt);
     this._updateVehicle(rdt);
@@ -2092,6 +2169,7 @@ export class HUD {
   _setupMapInput() {
     const el = this.el.map, M = this._map;
     let drag = null;
+    this.el.mapLegend.addEventListener('click', (e) => { if (e.target.closest('.hd')) this._toggleLegend(); });
     el.addEventListener('pointerdown', (e) => {
       if (e.target.closest('.legend')) return;
       if (e.button === 2) {
@@ -2133,31 +2211,91 @@ export class HUD {
   }
   _renderLegend() {
     const M = this._map, MI = this.G.missions;
-    const row = (k, l) => `<div><img alt="" src="${(this._legendIcons || (this._legendIcons = {}))[k] || (this._legendIcons[k] = iconDataURL(k, 22))}"><span>${esc(l)}</span></div>`;
+    const row = (k, l) => `<div class="r"><img alt="" src="${(this._legendIcons || (this._legendIcons = {}))[k] || (this._legendIcons[k] = iconDataURL(k, 22))}"><span>${esc(l)}</span></div>`;
     const leg = [['player', 'Tú'], ['target', 'Objetivo'], ['mission', 'Misión de la historia'], ['waypoint', 'Destino marcado'], ['safehouse', 'Piso franco'],
       ['gun', 'Armería Plomo'], ['spray', 'Pintura Exprés'], ['race', 'Carrera del Malecón'], ['delivery', 'Repartos Pollo Loco Loco'],
       ['hospital', 'Hospital'], ['police', 'Comisaría'], ['garage', 'Taller'], ['policeUnit', 'Policía'], ['route', 'Ruta GPS']];
-    let html = '<h4>LEYENDA</h4>' + leg.map(([k, l]) => row(k, l)).join('');
+    let html = `<h4 class="hd"><span>LEYENDA</span><kbd>L</kbd></h4><div class="rows">` + leg.map(([k, l]) => row(k, l)).join('');
     if (M.coll && MI) {
       const sh = MI.shells || [], nf = sh.filter((x) => x?.found).length;
       const jd = MI.jumpsDone?.size ?? 0, jt = MI.jumps?.length ?? 0;
       html += '<div class="sep"></div><h4>COLECCIONABLES</h4>' + row('jump', `Salto único (${jd}/${jt})`) + row('jumpDone', 'Salto completado') +
         row('shellOpen', `Concha encontrada (${nf}/${sh.length})`) + (nf >= 10 ? row('shell', 'Concha por encontrar') : `<div class="tg">Encuentra 10 conchas para revelar el resto</div>`);
     }
-    html += `<div class="tg"><kbd>Tab</kbd> ${M.coll ? 'Ocultar' : 'Mostrar'} coleccionables</div>`;
+    html += `<div class="tg"><kbd>Tab</kbd> ${M.coll ? 'Ocultar' : 'Mostrar'} coleccionables</div></div>`;
     this.el.mapLegend.innerHTML = html;
+    this._applyLegendState();
   }
-  _mapMinZoom() { return Math.min(innerWidth, innerHeight) / 1300; }
+  // legend: a sidebar on the right on wide screens (the map is fitted to the area left of it), collapsed to a small tab
+  // on phones or when the player hides it (L / click on its header)
+  _legendOpen() { const M = this._map; return M.legendOpen ?? innerWidth >= 760; }
+  _applyLegendState() {
+    const open = this._legendOpen();
+    this.el.map.classList.toggle('leg-closed', !open);
+    this.el.map.classList.toggle('leg-overlay', open && innerWidth < 760);
+  }
+  _toggleLegend() {
+    const M = this._map, wasFit = M.fitZoom && Math.abs(M.zoom - M.fitZoom) < 1e-3;
+    M.legendOpen = !this._legendOpen();
+    this._applyLegendState();
+    if (wasFit) this._mapFit(); else M.dirty = true;
+    this._uiSound('tick');
+  }
+  // safe area of the map in CSS px: below the title band, above the help band, left of an open legend sidebar
+  _mapLayout() {
+    const E = this.el, M = this._map, W = innerWidth, H = innerHeight;
+    const t = Math.round(E.mapTop.getBoundingClientRect().bottom) || 0;
+    const hb = E.mapHelp.getBoundingClientRect();
+    const b = hb.height ? Math.round(hb.top) : H;
+    const mt = t + 'px', mb = (H - b) + 'px';
+    if (this._cache.mapMt !== mt || this._cache.mapMb !== mb) { this._cache.mapMt = mt; this._cache.mapMb = mb; E.map.style.setProperty('--mt', mt); E.map.style.setProperty('--mb', mb); }
+    let r = W;
+    if (this._legendOpen() && W >= 760) { const lr = E.mapLegend.getBoundingClientRect(); if (lr.width) r = Math.round(lr.left); }
+    const L = { l: 0, t, r, b: Math.max(t + 40, b) };
+    L.cx = (L.l + L.r) / 2; L.cy = (L.t + L.b) / 2;
+    M.L = L;
+    return L;
+  }
+  // fit the whole city (x -600..530 incl. the beach, z -600..600) into the safe area, centred
+  _mapFit() {
+    const M = this._map, L = this._mapLayout(), pad = 14;
+    M.zoom = Math.max(0.05, Math.min((L.r - L.l - 2 * pad) / 1130, (L.b - L.t - 2 * pad) / 1200));
+    M.fitZoom = M.zoom; M.cx = -35; M.cz = 0; M.dirty = true;
+  }
+  _mapMinZoom() { return Math.min(this._map.fitZoom || 1, Math.min(innerWidth, innerHeight) / 1300) * 0.9; }
   _mapToWorld(cx, cy) {
-    const M = this._map;
-    return { x: M.cx + (cx - innerWidth / 2) / M.zoom, z: M.cz + (cy - innerHeight / 2) / M.zoom };
+    const M = this._map, L = M.L || { cx: innerWidth / 2, cy: innerHeight / 2 };
+    return { x: M.cx + (cx - L.cx) / M.zoom, z: M.cz + (cy - L.cy) / M.zoom };
   }
   _clampMap() { const M = this._map; M.cx = clamp(M.cx, -600, 600); M.cz = clamp(M.cz, -600, 600); }
   _mapCenter() {
     const P = this.G.player?.position, M = this._map;
     if (P) { M.cx = P.x; M.cz = P.z; }
-    if (!M.zoomSet) { M.zoom = Math.max(this._mapMinZoom() * 1.6, 0.9); M.zoomSet = true; }
+    M.zoom = clamp(Math.max(M.zoom, 1.2), this._mapMinZoom(), 5);
     this._clampMap(); M.dirty = true;
+  }
+  // district name anchors (sampled once from world.districtName; the sample nearest each district's centroid, on land)
+  _districtLabels() {
+    if (this._distLbl) return this._distLbl;
+    const W = this.G.world;
+    if (!W?.districtName || !W.roads?.length) return [];
+    const R = W.raster, hasR = R && R.length === 1440000, acc = new Map();
+    for (let z = -590; z <= 590; z += 20) for (let x = -590; x <= 590; x += 20) {
+      if (hasR && R[(z + 600) * 1200 + (x + 600)] === 4) continue;
+      const n = W.districtName(x, z);
+      if (!n || n === 'Puerto Palmera') continue;
+      let a = acc.get(n); if (!a) acc.set(n, a = { x: 0, z: 0, n: 0, pts: [] });
+      a.x += x; a.z += z; a.n++; a.pts.push(x, z);
+    }
+    const out = [];
+    for (const [name, a] of acc) {
+      if (a.n < 6) continue;
+      const mx = a.x / a.n, mz = a.z / a.n;
+      let bx = mx, bz = mz, bd = Infinity;
+      for (let i = 0; i < a.pts.length; i += 2) { const d = (a.pts[i] - mx) ** 2 + (a.pts[i + 1] - mz) ** 2; if (d < bd) { bd = d; bx = a.pts[i]; bz = a.pts[i + 1]; } }
+      out.push({ name, x: bx, z: bz });
+    }
+    return (this._distLbl = out);
   }
   _updateMap(rdt) {
     const G = this.G, M = this._map, inp = G.input;
@@ -2185,10 +2323,13 @@ export class HUD {
     if (!this.base) this._buildRadarBase();
     const dpr = cv.width / innerWidth;
     const W = cv.width, H = cv.height;
+    const L = this._mapLayout();
+    // safe area (device px): labels are kept inside it, HUD bands/legend cover the rest
+    const SL = L.l * dpr, ST = L.t * dpr, SR = L.r * dpr, SB = L.b * dpr;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = '#0d0a18'; ctx.fillRect(0, 0, W, H);
     const z = M.zoom * dpr;
-    const ox = W / 2 - M.cx * z, oy = H / 2 - M.cz * z;
+    const ox = L.cx * dpr - M.cx * z, oy = L.cy * dpr - M.cz * z;
     const X = (x) => ox + x * z, Y = (zz) => oy + zz * z;
     // ocean beyond the map edge to the east
     ctx.fillStyle = '#123e5c'; ctx.fillRect(X(470), 0, W, H);
@@ -2204,22 +2345,10 @@ export class HUD {
     for (let g = -600; g <= 600; g += 100) { ctx.moveTo(X(g), Y(-600)); ctx.lineTo(X(g), Y(600)); ctx.moveTo(X(-600), Y(g)); ctx.lineTo(X(600), Y(g)); }
     ctx.stroke();
     const u = dpr;
-    // street names at high zoom
-    const roads = G.world?.roads || [];
-    if (M.zoom > 1.6) {
-      ctx.font = `600 ${Math.round(12 * u)}px "Barlow Condensed", Arial`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillStyle = 'rgba(255,255,255,.75)';
-      for (const r of roads) {
-        if (!r.name) continue;
-        const len = Math.hypot(r.bx - r.ax, r.bz - r.az) * z;
-        const tw = ctx.measureText(r.name).width;
-        if (len < tw + 30 * u) continue;
-        const mx = X((r.ax + r.bx) / 2), my = Y((r.az + r.bz) / 2);
-        if (mx < -100 || my < -100 || mx > W + 100 || my > H + 100) continue;
-        ctx.save(); ctx.translate(mx, my); if (Math.abs(r.bz - r.az) > Math.abs(r.bx - r.ax)) ctx.rotate(-Math.PI / 2);
-        ctx.fillText(r.name, 0, 0); ctx.restore();
-      }
-    }
+    // ---- label collision: icons are registered as obstacles, labels are placed by priority (first free candidate)
+    const obs = [], labels = [];
+    const icon = (x, y, r) => obs.push({ x0: x - r, y0: y - r, x1: x + r, y1: y + r });
+    const addLabel = (o) => labels.push(o);
     // police search area
     const PO = G.police;
     if ((PO?.wanted | 0) > 0) {
@@ -2241,16 +2370,22 @@ export class HUD {
       ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.lineWidth = 7 * u; ctx.stroke();
       ctx.strokeStyle = tcol; ctx.lineWidth = 4 * u; ctx.stroke();
     }
-    // place names (non-icon places)
+    // district names (zoomed out) and named places (no icon)
     const places = G.world?.places || {};
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const placeNames = [];
     for (const key in places) {
       const p = places[key];
       if (!p || PLACE_ICONS[key] || !p.name) continue;
-      const x = X(p.x), y = Y(p.z);
-      ctx.font = `400 ${Math.round(15 * u)}px Anton, Impact, sans-serif`;
-      ctx.lineWidth = 4 * u; ctx.strokeStyle = 'rgba(10,4,20,.85)'; ctx.strokeText(p.name.toUpperCase(), x, y);
-      ctx.fillStyle = '#ffe2c4'; ctx.fillText(p.name.toUpperCase(), x, y);
+      placeNames.push(p.name.toUpperCase());
+      addLabel({ text: p.name.toUpperCase(), x: X(p.x), y: Y(p.z), pri: 50, size: clamp(11 + M.zoom * 3.5, 12, 16), font: 'Anton, Impact, sans-serif', weight: 400, col: '#ffe2c4', centre: true });
+    }
+    if (M.zoom < 1.4) {
+      const a = clamp((1.4 - M.zoom) / 0.5, 0, 1);
+      for (const d of this._districtLabels()) {
+        const up = d.name.toUpperCase();
+        if (placeNames.some((n) => n.includes(up) || up.includes(n))) continue;
+        addLabel({ text: up, x: X(d.x), y: Y(d.z), pri: 40, size: clamp(10 + M.zoom * 5, 11, 15), font: '"Barlow Condensed", "Arial Narrow", Arial', weight: 700, col: `rgba(255,255,255,${(0.72 * a).toFixed(2)})`, centre: true, spacing: 2.5 });
+      }
     }
     // collectibles overlay (Tab)
     const MI = G.missions;
@@ -2262,6 +2397,7 @@ export class HUD {
         ctx.save(); if (done) ctx.globalAlpha = 0.45;
         drawBadge(ctx, 'ramp', X(r.x), Y(r.z), (done ? 16 : 20) * u, done ? '#7a6a90' : '#c46bff');
         ctx.restore();
+        icon(X(r.x), Y(r.z), (done ? 8 : 10) * u);
       }
       const sh = MI.shells || [];
       const nFound = sh.filter((x) => x?.found).length;
@@ -2271,33 +2407,32 @@ export class HUD {
         ctx.save(); if (!c.found) ctx.globalAlpha = 0.8;
         drawBadge(ctx, 'shell', X(c.x), Y(c.z), (c.found ? 15 : 18) * u, c.found ? '#6a5a2a' : '#ffd23f');
         ctx.restore();
+        icon(X(c.x), Y(c.z), 8 * u);
       }
     }
     // icon places + activity markers (activity markers for icon places use the place glyph, one icon per place)
-    const label = (lbl, x, y, col, sz = 13) => {
-      ctx.font = `700 ${Math.round(sz * u)}px "Barlow Condensed", "Arial Narrow", Arial`; ctx.textAlign = 'left';
-      ctx.lineWidth = 3.5 * u; ctx.strokeStyle = 'rgba(10,4,20,.85)'; ctx.strokeText(lbl, x + 16 * u, y);
-      ctx.fillStyle = col; ctx.fillText(lbl, x + 16 * u, y);
-      ctx.textAlign = 'center';
-    };
     const mks = MI?.markers || [];
     const markerKinds = new Set();
     for (const mk of mks) if (mk && MARKER_PLACE[mk.icon]) markerKinds.add(MARKER_PLACE[mk.icon]);
+    const showIconLabels = M.zoom > 0.75;
     for (const key in PLACE_ICONS) {
       const p = places[key], kind = PLACE_ICONS[key].kind;
       if (!p || (!p.x && !p.z) || markerKinds.has(kind)) continue;
-      const x = X(p.x), y = Y(p.z);
-      drawBadge(ctx, kind, x, y, 24 * u);
-      if (M.zoom > 0.9) label(PLACE_ICONS[key].label, x, y, '#fff');
+      const x = X(p.x), y = Y(p.z), sz = clamp(18 + M.zoom * 5, 20, 24) * u;
+      drawBadge(ctx, kind, x, y, sz);
+      icon(x, y, sz / 2);
+      if (showIconLabels) addLabel({ text: PLACE_ICONS[key].label, x, y, r: sz / 2, pri: 60, size: 13, col: '#fff' });
     }
     const sortedMk = [...mks].sort((a, b) => (a?.icon === 'M') - (b?.icon === 'M'));
     for (const mk of sortedMk) {
       if (!mk || !Number.isFinite(mk.x)) continue;
-      const x = X(mk.x), y = Y(mk.z), kind = MARKER_PLACE[mk.icon];
-      if (kind) drawBadge(ctx, kind, x, y, 24 * u, mk.color || ICON_COLORS[kind]);
-      else drawLetterBadge(ctx, mk.icon || 'M', x, y, (mk.icon === 'M' ? 30 : 26) * u, mk.color || C.gold);
+      const x = X(mk.x), y = Y(mk.z), kind = MARKER_PLACE[mk.icon], story = mk.icon === 'M';
+      const sz = (kind ? 24 : story ? 30 : 26) * u * (M.zoom < 0.6 ? 0.85 : 1);
+      if (kind) drawBadge(ctx, kind, x, y, sz, mk.color || ICON_COLORS[kind]);
+      else drawLetterBadge(ctx, mk.icon || 'M', x, y, sz, mk.color || C.gold);
+      icon(x, y, sz / 2);
       const lbl = mk.label || (kind && Object.values(PLACE_ICONS).find((pi) => pi.kind === kind)?.label);
-      if (lbl && (M.zoom > 0.9 || mk.icon === 'M')) label(lbl, x, y, kind ? '#fff' : (mk.color || C.gold), kind ? 13 : 14);
+      if (lbl && (showIconLabels || story)) addLabel({ text: lbl, x, y, r: sz / 2, pri: story ? 100 : 70, force: story, size: story ? 15 : kind ? 13 : 14, col: kind ? '#fff' : (mk.color || C.gold), plate: story });
     }
     // police
     const units = PO?.units || [];
@@ -2308,8 +2443,8 @@ export class HUD {
       ctx.beginPath(); ctx.arc(X(pos.x), Y(pos.z), 5 * u, 0, TAU); ctx.fillStyle = ((ph + i) & 1) ? '#ff2848' : '#2f6bff'; ctx.fill();
     });
     // target & waypoint
-    if (this.waypoint) drawBadge(ctx, 'flag', X(this.waypoint.x), Y(this.waypoint.z), 24 * u, ICON_COLORS.waypoint);
-    if (tgt && tgt !== this.waypoint) { ctx.save(); ctx.translate(X(tgt.x), Y(tgt.z)); targetBlip(ctx, 26 * u, tcol, this._t); ctx.restore(); }
+    if (this.waypoint) { drawBadge(ctx, 'flag', X(this.waypoint.x), Y(this.waypoint.z), 24 * u, ICON_COLORS.waypoint); icon(X(this.waypoint.x), Y(this.waypoint.z), 12 * u); }
+    if (tgt && tgt !== this.waypoint) { ctx.save(); ctx.translate(X(tgt.x), Y(tgt.z)); targetBlip(ctx, 26 * u, tcol, this._t); ctx.restore(); icon(X(tgt.x), Y(tgt.z), 14 * u); }
     // player
     const P = G.player;
     if (P) {
@@ -2321,16 +2456,87 @@ export class HUD {
       ctx.beginPath(); ctx.arc(0, 0, 18 * u * pulse, 0, TAU); ctx.fillStyle = 'rgba(255,122,61,.18)'; ctx.fill();
       playerArrow(ctx, 24 * u);
       ctx.restore();
+      icon(X(P.position.x), Y(P.position.z), 15 * u);
     }
-    // compass
-    ctx.save(); ctx.translate(W - 46 * u, H - 60 * u);
+    // street names at high zoom (lowest priority, rotated along vertical streets)
+    if (M.zoom > 1.6) {
+      const seen = new Map();
+      for (const r of G.world?.roads || []) {
+        if (!r.name) continue;
+        const mx = X((r.ax + r.bx) / 2), my = Y((r.az + r.bz) / 2);
+        if (mx < SL - 100 || my < ST - 100 || mx > SR + 100 || my > SB + 100) continue;
+        const prev = seen.get(r.name) || [];
+        if (prev.some(([px, py]) => Math.hypot(px - mx, py - my) < 260 * u)) continue;
+        prev.push([mx, my]); seen.set(r.name, prev);
+        addLabel({ text: r.name, x: mx, y: my, pri: 10, size: 12, weight: 600, col: 'rgba(255,255,255,.75)', centre: true, stroke: false, vertical: Math.abs(r.bz - r.az) > Math.abs(r.bx - r.ax), maxLen: Math.hypot(r.bx - r.ax, r.bz - r.az) * z });
+      }
+    }
+    this._placeLabels(ctx, labels, obs, u, SL, ST, SR, SB);
+    // compass + scale bar, bottom-right of the safe area
+    const cxp = SR - 40 * u, cyp = SB - 62 * u;
+    ctx.save(); ctx.translate(cxp, cyp);
     ctx.beginPath(); ctx.arc(0, 0, 20 * u, 0, TAU); ctx.fillStyle = 'rgba(14,7,26,.75)'; ctx.fill(); ctx.strokeStyle = '#ffffff44'; ctx.lineWidth = 1.5 * u; ctx.stroke();
     ctx.beginPath(); ctx.moveTo(0, -15 * u); ctx.lineTo(5 * u, 0); ctx.lineTo(-5 * u, 0); ctx.closePath(); ctx.fillStyle = C.pink; ctx.fill();
-    ctx.fillStyle = '#fff'; ctx.font = `700 ${Math.round(12 * u)}px "Barlow Condensed"`; ctx.textAlign = 'center'; ctx.fillText('N', 0, 9 * u);
+    ctx.fillStyle = '#fff'; ctx.font = `700 ${Math.round(12 * u)}px "Barlow Condensed"`; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.fillText('N', 0, 9 * u);
     ctx.restore();
-    // scale bar
-    const meters = M.zoom > 2 ? 50 : M.zoom > 0.8 ? 100 : 250;
-    ctx.fillStyle = '#fff'; ctx.fillRect(W - 46 * u - meters * z, H - 22 * u, meters * z, 3 * u);
-    ctx.font = `600 ${Math.round(12 * u)}px "Barlow Condensed"`; ctx.textAlign = 'right'; ctx.fillText(meters + ' m', W - 46 * u, H - 30 * u);
+    const meters = M.zoom > 2 ? 50 : M.zoom > 0.8 ? 100 : M.zoom > 0.35 ? 250 : 500;
+    const sx1 = SR - 20 * u, sy = SB - 16 * u;
+    ctx.fillStyle = 'rgba(14,7,26,.6)'; ctx.fillRect(sx1 - meters * z - 4 * u, sy - 17 * u, meters * z + 8 * u, 23 * u);
+    ctx.fillStyle = '#fff'; ctx.fillRect(sx1 - meters * z, sy, meters * z, 3 * u);
+    ctx.fillRect(sx1 - meters * z, sy - 4 * u, 2 * u, 7 * u); ctx.fillRect(sx1 - 2 * u, sy - 4 * u, 2 * u, 7 * u);
+    ctx.font = `600 ${Math.round(12 * u)}px "Barlow Condensed"`; ctx.textAlign = 'right'; ctx.fillText(meters + ' m', sx1, sy - 5 * u);
+  }
+  // greedy label placement: highest priority first, the first candidate position that is inside the safe area and
+  // overlaps no icon or earlier label wins; forced labels (the story mission) always get drawn
+  _placeLabels(ctx, labels, obs, u, SL, ST, SR, SB) {
+    labels.sort((a, b) => b.pri - a.pri);
+    const placed = obs.slice();
+    const hit = (r, skip) => { for (const q of placed) if (q !== skip && r.x0 < q.x1 && r.x1 > q.x0 && r.y0 < q.y1 && r.y1 > q.y0) return true; return false; };
+    const inside = (r) => r.x0 >= SL + 4 * u && r.x1 <= SR - 4 * u && r.y0 >= ST + 4 * u && r.y1 <= SB - 4 * u;
+    const hasLS = 'letterSpacing' in ctx;
+    const out = [];
+    for (const lb of labels) {
+      const fs = Math.round(lb.size * u);
+      const font = `${lb.weight ?? 700} ${fs}px ${lb.font || '"Barlow Condensed", "Arial Narrow", Arial'}`;
+      ctx.font = font;
+      if (hasLS) ctx.letterSpacing = lb.spacing ? `${lb.spacing * u}px` : '0px';
+      const tw = ctx.measureText(lb.text).width;
+      if (lb.maxLen && lb.maxLen < tw + 30 * u) continue;
+      const th = fs * 1.15, pad = 3 * u;
+      const w = (lb.vertical ? th : tw) + pad * 2, h = (lb.vertical ? tw : th) + pad * 2;
+      const own = lb.r ? obs.find((o) => Math.abs((o.x0 + o.x1) / 2 - lb.x) < 1 && Math.abs((o.y0 + o.y1) / 2 - lb.y) < 1) : null;
+      let cands;
+      if (lb.r) {
+        const g = lb.r + 5 * u;
+        cands = [[lb.x + g + w / 2, lb.y], [lb.x - g - w / 2, lb.y], [lb.x, lb.y - g - h / 2], [lb.x, lb.y + g + h / 2],
+          [lb.x + g + w / 2, lb.y - h * 0.8], [lb.x + g + w / 2, lb.y + h * 0.8], [lb.x - g - w / 2, lb.y - h * 0.8], [lb.x - g - w / 2, lb.y + h * 0.8]];
+      } else cands = [[lb.x, lb.y], [lb.x, lb.y - h * 0.9], [lb.x, lb.y + h * 0.9], [lb.x + w * 0.3, lb.y], [lb.x - w * 0.3, lb.y], [lb.x, lb.y - h * 1.9], [lb.x, lb.y + h * 1.9], [lb.x + w * 0.45, lb.y - h * 0.9], [lb.x - w * 0.45, lb.y + h * 0.9]];
+      let pick = null;
+      for (const [cx, cy] of cands) {
+        const r = { x0: cx - w / 2, y0: cy - h / 2, x1: cx + w / 2, y1: cy + h / 2, cx, cy };
+        if (inside(r) && !hit(r, own)) { pick = r; break; }
+      }
+      if (!pick && lb.force) {
+        for (const [cx, cy] of cands) { const r = { x0: cx - w / 2, y0: cy - h / 2, x1: cx + w / 2, y1: cy + h / 2, cx, cy }; if (inside(r)) { pick = r; break; } }
+      }
+      if (!pick) continue;
+      placed.push(pick);
+      out.push({ lb, r: pick, font, tw });
+    }
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (const { lb, r, font } of out) {
+      ctx.font = font;
+      if (hasLS) ctx.letterSpacing = lb.spacing ? `${lb.spacing * u}px` : '0px';
+      ctx.save(); ctx.translate(r.cx, r.cy); if (lb.vertical) ctx.rotate(-Math.PI / 2);
+      if (lb.plate) {
+        const w = r.x1 - r.x0, h = r.y1 - r.y0;
+        ctx.fillStyle = 'rgba(14,7,26,.82)'; ctx.fillRect(-w / 2, -h / 2, w, h);
+        ctx.fillStyle = lb.col; ctx.fillRect(-w / 2, -h / 2, 2 * u, h);
+      }
+      if (lb.stroke !== false && !lb.plate) { ctx.lineWidth = 3.5 * u; ctx.lineJoin = 'round'; ctx.strokeStyle = 'rgba(10,4,20,.88)'; ctx.strokeText(lb.text, 0, 0.5 * u); }
+      ctx.fillStyle = lb.col; ctx.fillText(lb.text, 0, 0.5 * u);
+      ctx.restore();
+    }
+    if (hasLS) ctx.letterSpacing = '0px';
   }
 }

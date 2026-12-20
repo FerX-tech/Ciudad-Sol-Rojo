@@ -7,11 +7,25 @@ import * as THREE from 'three';
 import { clamp, lerp, damp, dampAngle, wrapAngle, TAU } from './util.js';
 
 // ----------------------------------------------------------------------------- tuning
-const CAR_WANT = [0, 1, 2, 4, 5, 6];      // patrol cars wanted per star level
-const FOOT_WANT = [0, 4, 6, 8, 8, 8];     // max cops on foot per star level
-const MAX_CARS = 7;                       // chasing cars (roadblocks separate)
-const MAX_FOOT = 8;
-const SPAWN_MIN = 80, SPAWN_MAX = 165;
+// Per-star unit caps (a "fair" AAA chase: pressure ramps up, never a swarm):
+//   1★ 1 car · 2★ 2 cars · 3★ 3 cars + up to 4 officers on foot · 4★ 4 cars + roadblocks
+//   5★ 5 cars (incl. the Unidad Especial SUVs) + helicopter marksman
+const CAR_WANT = [0, 1, 2, 3, 4, 5];      // chasing cars per star level (parked/deployed cars included)
+const FOOT_WANT = [0, 2, 3, 4, 5, 6];     // max cops on foot per star level (roadblock officers included)
+const MAX_CARS = 5;                       // chasing cars (roadblocks separate)
+const MAX_FOOT = 6;
+const SPAWN_MIN = 70, SPAWN_MAX = 160;
+// dispatch delay before the first unit is sent (s) and between reinforcements
+const DISPATCH_DELAY = [0, 3.0, 2.4, 1.8, 1.4, 1.0];
+const REINFORCE_GAP = [0, 6, 4.5, 3.2, 2.6, 2.0];
+// Gunfire balance. Every police bullet aimed at the player goes through _fireAtPlayer(), which rolls
+// the hit chance (star base × distance × player speed × "settled aim" × light) and then a leaky
+// damage bucket caps the incoming damage per second, whatever the number of shooters:
+// a stationary player in the open survives ~15-20 s at 3★ and ~8 s at 5★.
+const HIT_BASE = [0, 0.36, 0.42, 0.50, 0.56, 0.62];
+const MAX_DPS = [0, 3.2, 4.6, 7.0, 9.5, 13.5];    // sustained police damage per second (health points)
+const DPS_BURST = 1.4;                            // bucket capacity in seconds of MAX_DPS
+const COP_DMG = [0, 5, 6, 8, 8, 9];             // pistol bullet damage per star (smg ×0.7)
 const ARREST_DIST = 2.2, ARREST_TIME = 2.0;
 
 // crime table: min = stars it puts you at when witnessed, heat = added heat,
@@ -84,9 +98,11 @@ export class Police {
     this.bust = null;                // arrest presentation in progress
     this._bustCam = false;
     this._unitPool = [];
+    this.settle = 0;                 // 0..1: police aim settles on a suspect standing still in the open
+    this.dmgBucket = 0;              // leaky bucket of recent police gunfire damage (DPS cap)
     this._frustum = new THREE.Frustum();
     this._pv = new THREE.Matrix4();
-    this.debug = { carsSpawned: 0, copsSpawned: 0, shots: 0, roadblocks: 0, evaded: 0, busted: 0, heli: 0 };
+    this.debug = { carsSpawned: 0, copsSpawned: 0, shots: 0, hits: 0, capped: 0, blocked: 0, dmg: 0, roadblocks: 0, evaded: 0, busted: 0, heli: 0 };
   }
 
   async init() {
@@ -130,6 +146,7 @@ export class Police {
     this.calls.length = 0;
     this.contact = false;
     this.bust = null;
+    this.settle = 0; this.dmgBucket = 0;
     for (const c of this.cars) this._releaseCar(c);
     this.cars.length = 0;
     for (const rb of this.roadblocks) this._releaseRoadblock(rb);
@@ -195,7 +212,7 @@ export class Police {
     const G = this.G;
     G.events?.emit?.('police:wanted', { wanted: n, prev: old });
     if (n > old) {
-      if (old === 0) { this.spawnT = this.t + 1.2; this.contact = false; }      // first responders shortly after
+      if (old === 0) { this.spawnT = this.t + DISPATCH_DELAY[n]; this.contact = false; }      // dispatch reaction time
       else this.spawnT = Math.min(this.spawnT, this.t + 0.6);
       if (this.t - this.radioT > 5 && n >= 1) {
         this.radioT = this.t;
@@ -436,6 +453,15 @@ export class Police {
     // housekeeping: dead / removed units
     this._cleanup();
 
+    // gunfire balance state: the damage bucket leaks at the star's sustained DPS; the officers'
+    // aim slowly settles on a suspect who stands still in plain view, and is thrown off at once
+    // when they move or break line of sight
+    this.dmgBucket = Math.max(0, this.dmgBucket - MAX_DPS[Math.max(1, this.wanted)] * dt);
+    if (this.wanted > 0) {
+      const still = this.contact && this._playerSpeed() < 1.5 && this.t - this.seenT < 0.6;
+      this.settle = still ? Math.min(1, this.settle + dt / 8) : Math.max(0, this.settle - dt * 0.9);
+    } else this.settle = 0;
+
     if (this.wanted > 0) {
       this._adoptAmbient(pp);
       // perception sweep
@@ -464,7 +490,7 @@ export class Police {
       const outside = hyp(pp.x - this.lastKnown.x, pp.z - this.lastKnown.z) > this.searchRadius;
       if (this.evading && playing && unseen > 3) this.clearT += dt * (outside ? 1 : 0.2);
       else if (!this.evading) this.clearT = 0;
-      if (this.clearT >= 10 + 5 * this.wanted) this._evaded();
+      if (this.clearT >= 8 + 4 * this.wanted) this._evaded();
     } else {
       this.evading = false;
       this.searchRadius = 0;
@@ -546,7 +572,8 @@ export class Police {
       }
     }
     const vl = G.vehicles?.list;
-    if (vl && this.cars.length < MAX_CARS) {
+    const carCap = Math.min(MAX_CARS, CAR_WANT[this.wanted]);
+    if (vl && this.cars.length < carCap) {
       for (let i = 0; i < vl.length; i++) {
         const v = vl[i];
         if (!v || !v.isPolice || v.wrecked || v.removed || v.driver !== 'ai' && v.driver !== 'police') continue;
@@ -555,7 +582,7 @@ export class Police {
         if (hyp(v.position.x - pp.x, v.position.z - pp.z) > 140) continue;
         v.driver = 'police';
         this._addCar(v);
-        if (this.cars.length >= MAX_CARS) break;
+        if (this.cars.length >= carCap) break;
       }
     }
   }
@@ -565,22 +592,20 @@ export class Police {
     if (this.t < this.spawnT) return;
     const G = this.G;
     const w = this.wanted;
-    let want = CAR_WANT[w];
-    if (w === 1 && this.heat >= 1.5) want = 2;
-    let drivingCars = 0;
-    for (let i = 0; i < this.cars.length; i++) if (this.cars[i].state !== 'parked') drivingCars++;
-    const carCap = Math.min(MAX_CARS, want + (this.cars.length - drivingCars > 0 ? 1 : 0));
+    // hard cap per star: deployed (parked) cars still count as units on the scene
+    const carCap = Math.min(MAX_CARS, CAR_WANT[w]);
     const hasVeh = typeof G.vehicles?.spawn === 'function';
     const knows = this._knows();
     const areaFar = !knows && hyp(this.lastKnown.x - pp.x, this.lastKnown.z - pp.z) > 330;
     if (hasVeh && this.cars.length < carCap && !areaFar) {
-      const special = w >= 5 && Math.random() < 0.5;
+      // 5★: the Unidad Especial always has at least one SUV on the scene
+      const special = w >= 5 && (!this.cars.some((k) => k.v.special) || Math.random() < 0.25);
       const c = this._spawnCar(pp, special);
-      this.spawnT = this.t + (c ? (w >= 3 ? 0.9 : 1.6) : 0.5);
+      this.spawnT = this.t + (c ? REINFORCE_GAP[w] * (0.85 + Math.random() * 0.3) : 0.5);
       return;
     }
     // no vehicles module (or no road found): foot patrols come from the sidewalks
-    const footWant = hasVeh ? 0 : Math.min(MAX_FOOT, w * 2);
+    const footWant = hasVeh ? 0 : Math.min(MAX_FOOT, FOOT_WANT[w]);
     if (this.cops.length < footWant) {
       const W = G.world;
       for (let tries = 0; tries < 8; tries++) {
@@ -643,6 +668,9 @@ export class Police {
       const rx = -Math.cos(h), rz = Math.sin(h);
       const x = p.x + rx * lo, z = p.z + rz * lo;
       if (this._vehicleNear(x, z, 9)) continue;
+      // prefer streets with a straight run to the suspect (the route graph can't always find a way
+      // through the blocks quickly); after a few tries take any road
+      if (knows && tries < 10 && d < 150 && !this._los(x, 1.0, z, pp.x, 1.0, pp.z)) continue;
       const type = special ? 'suv' : 'police';
       const opts = { driver: 'police', isPolice: true, aiMode: 'chase', speed: 12 };
       if (special) { opts.modelKey = 'suv_police'; opts.color = '#141619'; }
@@ -664,8 +692,11 @@ export class Police {
     if (!v.ai) v.ai = {};
     v.ai.mode = 'chase';
     v.ai.target = this.G.player;
+    // formation slot: spreads the units around / behind the suspect instead of stacking them
+    let slot = 0;
+    while (this.cars.some((k) => k.slot === slot)) slot++;
     const c = {
-      v, state: 'chase', crew: [], crewN: v.special ? 3 : 2, los: false, dist: 999,
+      v, slot, state: 'chase', crew: [], crewN: v.special ? 3 : 2, los: false, dist: 999,
       searchPt: null, searchT: 0, stuckT: 0, bornT: this.t, deployT: 0, boardT: 0,
       gunT: 1 + Math.random() * 2, burst: 0, burstT: 0,
       // dispatch: a newly assigned unit is told where the suspect is for a while, even unseen
@@ -758,15 +789,17 @@ export class Police {
         const ph = PV.heading || 0, pfx = Math.sin(ph), pfz = Math.cos(ph);
         // suspect sitting still in a car: pull up, crew gets out (arrest at 1-2★, gunfight at 3★+)
         if (dist < (w >= 3 ? 20 : 15) && pSpeed < 1.5) c.stopT += dt; else c.stopT = Math.max(0, c.stopT - dt * 2);
-        if (c.stopT > (w >= 3 ? 2.5 : 2) && this.footOK && this.cops.length + 1 <= Math.min(MAX_FOOT, FOOT_WANT[w]) + 1) {
+        if (c.stopT > (w >= 3 ? 2.5 : 2) && this.footOK && this.cops.length < Math.min(MAX_FOOT, FOOT_WANT[w])) {
           c.state = 'deploy'; c.deployT = 0.4; c.stopT = 0; v.stopRequested = true;
           return;
         }
         if (w < 3 && dist < 18) {
           if (pSpeed < 3) {
             // box in: cut in and stop across the front of the suspect's car
-            const side = (c.v.id & 1) ? 1 : -1;
-            tx = pp.x + pfx * 6.5 + pfz * side * 0.8; tz = pp.z + pfz * 6.5 - pfx * side * 0.8;
+            // first unit cuts across the front, the next ones close the sides / rear
+            const side = (c.slot & 1) ? 1 : -1;
+            const fo = c.slot === 0 ? 6.5 : c.slot === 1 ? -7 : 0, so = c.slot >= 2 ? side * 4.2 : side * 0.8;
+            tx = pp.x + pfx * fo + pfz * so; tz = pp.z + pfz * fo - pfx * so;
             const dt0 = hyp(tx - v.position.x, tz - v.position.z);
             if (dt0 < 2.5) { v.stopRequested = true; return; }
             maxSpeed = clamp(dt0 * 0.9, 3, 9);
@@ -777,17 +810,17 @@ export class Police {
             tx = pp.x - pv.x / pSpeed * back * 0.3; tz = pp.z - pv.z / pSpeed * back * 0.3;
           }
         } else if (w >= 3 && dist < 25) {
-          // ram / PIT: aim at the player's rear quarter
-          const side = (c.v.id & 1) ? 1 : -1;
-          tx = pp.x + Math.cos(ph) * side * 1.2 - pfx * 1.5 + (pv ? pv.x * 0.25 : 0);
-          tz = pp.z - Math.sin(ph) * side * 1.2 - pfz * 1.5 + (pv ? pv.z * 0.25 : 0);
+          // ram / PIT: aim at the player's rear quarter (left / right by slot; later units trail behind)
+          const side = (c.slot & 1) ? 1 : -1, trail = (c.slot >> 1) * 6;
+          tx = pp.x + Math.cos(ph) * side * 1.2 - pfx * (1.5 + trail) + (pv ? pv.x * 0.25 : 0);
+          tz = pp.z - Math.sin(ph) * side * 1.2 - pfz * (1.5 + trail) + (pv ? pv.z * 0.25 : 0);
           // close the gap firmly but nudge (PIT) rather than slam into the suspect at full speed
           maxSpeed = Math.max(8, pSpeed + (dist > 12 ? 9 : 4.5));
         }
       } else {
         c.stopT = 0;
         // on foot: pull up and send the crew out
-        if (dist < 26 && this.cops.length + c.crewN <= Math.min(MAX_FOOT, FOOT_WANT[w]) + 1 && this.footOK) {
+        if (dist < 26 && this.cops.length < Math.min(MAX_FOOT, FOOT_WANT[w]) && this.footOK) {
           c.state = 'deploy'; c.deployT = 0.6; v.stopRequested = true;
           return;
         }
@@ -816,6 +849,48 @@ export class Police {
       aggressive = w >= 2;
       maxSpeed = w >= 2 ? top * 0.8 : 18;
     }
+    // don't pile into the other units: queue / swing out around a police car stopped ahead
+    {
+      const h = v.heading || 0, fx = Math.sin(h), fz = Math.cos(h);
+      const sp = Math.abs(v.speed || 0);
+      const look = 4.2 + sp * 0.45;
+      let block = null, bf = Infinity;
+      const test = (o) => {
+        if (o === v || o.removed) return;
+        const ox = o.position.x - v.position.x, oz = o.position.z - v.position.z;
+        if (Math.abs(ox) > look + 3 || Math.abs(oz) > look + 3) return;
+        const f = ox * fx + oz * fz, l = ox * fz - oz * fx;
+        if (f > 0.5 && f < look && Math.abs(l) < 2.6 && f < bf) { bf = f; block = { f, l, o }; }
+      };
+      for (let i = 0; i < this.cars.length; i++) test(this.cars[i].v);
+      for (const rb of this.roadblocks) for (const o of rb.cars) test(o);
+      // wedged nose-to-tail with another unit: the later one backs off
+      if (sp < 2 && dist > 30 && c.stuckT > 1.5 && v.ai && !(v.ai.revT > 0)) {
+        for (let i = 0; i < this.cars.length; i++) {
+          const o = this.cars[i];
+          if (o === c || o.slot > c.slot || o.v.removed) continue;
+          if (hyp(o.v.position.x - v.position.x, o.v.position.z - v.position.z) < 3.6) { v.ai.revT = 1.1; break; }
+        }
+      }
+      if (block) {
+        const oSpd = Math.abs(block.o.speed || 0);
+        if (dist < 30 && (oSpd < 2 || !P?.vehicle)) {
+          // the unit ahead already stopped near the suspect: pull up behind / beside it (and send
+          // the crew out from there when the suspect is on foot)
+          if (bf < 6.5) {
+            v.stopRequested = true; c.stopT += dt * 0.5;
+            if (!P?.vehicle && dist < 45 && this.footOK && this.cops.length < Math.min(MAX_FOOT, FOOT_WANT[w])) { c.state = 'deploy'; c.deployT = 0.5; }
+            return;
+          }
+          maxSpeed = Math.min(maxSpeed || 99, Math.max(2, bf - 3));
+        } else if (oSpd < sp - 1 || oSpd < 2) {
+          // slower / stuck unit ahead: swing out and pass it on the free side instead of rear-ending it
+          const s2 = block.l > 0 ? -1 : 1, O = block.o.position;
+          tx = O.x + fz * s2 * 3.8 + fx * 5; tz = O.z - fx * s2 * 3.8 + fz * 5;
+          maxSpeed = Math.min(maxSpeed || 99, Math.max(4, oSpd + 3 + bf * 0.6));
+        }
+      }
+    }
     const opts = c.opts || (c.opts = { aggressive: true, maxSpeed: 0 });
     opts.aggressive = aggressive;
     opts.maxSpeed = maxSpeed || undefined;
@@ -831,11 +906,22 @@ export class Police {
       }
     }
 
-    // stuck / hopelessly far → recycle (only when unseen)
-    if (Math.abs(fwdSpeed) < 1.2 && dist > 30) c.stuckT += dt; else c.stuckT = Math.max(0, c.stuckT - dt);
-    const visible = this._inView(v.position.x, v.position.z, 4);
+    // stuck (wedged against a wall or another unit, shuffling back and forth) / hopelessly far →
+    // recycle, only where the player can't see it happen (frustum + occlusion)
+    if (Math.abs(fwdSpeed) < 3 && dist > 30) c.stuckT += dt; else c.stuckT = Math.max(0, c.stuckT - dt * 0.5);
+    // no progress toward a stationary / slow suspect for a long while (lost in the street graph)
+    if (knows && dist > 40 && pSpeed < 6) {
+      if (c.bestD === undefined || dist < c.bestD - 5) { c.bestD = dist; c.bestT = this.t; }
+      else if (this.t - c.bestT > 9) c.stuckT = Math.max(c.stuckT, 6.5);
+    } else { c.bestD = undefined; }
     const lost = knows ? dist > 260 : (dist > 380 || hyp(v.position.x - this.lastKnown.x, v.position.z - this.lastKnown.z) > this.searchRadius + 140);
-    if (!visible && ((c.stuckT > 7 && dist > 45) || lost)) {
+    // can't get any closer to a suspect on foot: park and continue on foot from here
+    if (c.stuckT > 3.5 && dist < 70 && !P?.vehicle && knows && this.footOK && this.cops.length < Math.min(MAX_FOOT, FOOT_WANT[w])) {
+      c.state = 'deploy'; c.deployT = 0.3; c.stuckT = 0; v.stopRequested = true;
+      return;
+    }
+    const visible = (lost || c.stuckT > 6) && this._visible(v.position.x, v.position.z, 3);
+    if (!visible && ((c.stuckT > 6 && dist > 45) || lost)) {
       const i = this.cars.indexOf(c);
       if (i >= 0) this.cars.splice(i, 1);
       this._removeVehicle(v);
@@ -856,15 +942,11 @@ export class Police {
         const h = v.heading, rx = Math.cos(h), rz = -Math.sin(h);
         const side = ((pp.x - v.position.x) * rx + (pp.z - v.position.z) * rz) >= 0 ? 1 : -1;
         _a.set(v.position.x + rx * side * 1.1, 1.35, v.position.z + rz * side * 1.1);
-        const ty = G.player?.vehicle ? 1.0 : 1.2;
-        _b.set(pp.x - _a.x, ty - _a.y, pp.z - _a.z).normalize();
-        const spd = this._playerSpeed();
-        const spread = 0.07 + Math.min(0.06, spd * 0.003);
-        try { G.combat?.hitscan?.(_a, _b, 90, 3 + this.wanted * 1.1, 'police', { spread, weapon: 'smg', sound: 'smg', ignore: v }); } catch (e) { /* stub */ }
-        this.debug.shots++;
+        // firing from a moving car: much less accurate than a planted officer
+        this._fireAtPlayer(_a, { weapon: 'smg', sound: 'smg', ignore: v, range: 90, mul: 0.55, first: c.burstN === c.burst + 1 });
       }
     } else if (c.gunT <= 0) {
-      c.burst = 4 + ((Math.random() * 3) | 0); c.burstT = 0; c.gunT = 2.2 + Math.random() * 1.6;
+      c.burst = c.burstN = 3 + ((Math.random() * 3) | 0); c.burstT = 0.35; c.gunT = 2.6 + Math.random() * 2;
     }
   }
 
@@ -880,7 +962,7 @@ export class Police {
     const v = c.v;
     c.state = 'parked'; c.boarded = 0; c.boardT = 0;
     const h = v.heading, rx = Math.cos(h), rz = -Math.sin(h), fx = Math.sin(h), fz = Math.cos(h);
-    const n = Math.min(c.crewN, Math.max(1, Math.min(MAX_FOOT, FOOT_WANT[this.wanted] + 1) - this.cops.length));
+    const n = Math.min(c.crewN, Math.max(0, Math.min(MAX_FOOT, FOOT_WANT[this.wanted]) - this.cops.length));
     for (let i = 0; i < n; i++) {
       const side = i % 2 === 0 ? 1 : -1;
       const back = i >= 2 ? -1.6 : 0.2;
@@ -958,7 +1040,7 @@ export class Police {
     if (!rb.cars.length) return;
     // a couple of officers behind the cars
     const bx = axis === 'x' ? travelSign * 4.5 : 0, bz = axis === 'z' ? travelSign * 4.5 : 0;
-    const nCops = Math.min(2, Math.max(0, MAX_FOOT - this.cops.length));
+    const nCops = Math.min(2, Math.max(0, Math.min(MAX_FOOT, FOOT_WANT[this.wanted]) - this.cops.length));
     for (let i = 0; i < nCops; i++) {
       const o = (i ? 0.3 : -0.3) * hw;
       const px = x + bx + (axis === 'z' ? o : 0), pz = z + bz + (axis === 'x' ? o : 0);
@@ -1185,7 +1267,7 @@ export class Police {
     if (!ped.weapon) ped.weapon = this.wanted >= 4 ? 'smg' : 'pistol';
     const r = {
       ped, car, own, state: 'pursue', los: false, dist: 999,
-      pref: 9 + Math.random() * 10, strafe: Math.random() < 0.5 ? 1 : -1, strafeT: 1 + Math.random() * 2,
+      pref: 12 + Math.random() * 10, strafe: Math.random() < 0.5 ? 1 : -1, strafeT: 1 + Math.random() * 2,
       fireT: 0, burst: 0, burstT: 0, react: 0, ctlFrame: this.frame, selfDrive: false, post: null,
       speed: 0, animT: Math.random() * 10, bornT: this.t, aimT: 0, pauseT: 0, sx: 0, sz: 0,
     };
@@ -1307,23 +1389,51 @@ export class Police {
         face = da < 4 || distP < 8 ? Math.atan2(dxP, dzP) : null;
         aiming = distP < 12;
       } else {
-        // combat: keep a preferred distance, strafe, shoot in bursts
+        // combat: use the patrol car as cover when there is one, otherwise keep a stand-off
+        // distance and strafe; alternate peeking (shooting) and ducking (not shooting)
         aiming = r.los && distP < 70;
+        r.inCover = false;
+        const cv = r.car?.v;
+        let cover = null;
+        if (cv && !cv.removed && !cv.wrecked && r.car.state === 'parked' && distP > 7 && distP < 60) {
+          const cdx = cv.position.x - pp.x, cdz = cv.position.z - pp.z, cd = hyp(cdx, cdz) || 1;
+          if (hyp(cv.position.x - pos.x, cv.position.z - pos.z) < 28 && cd > 5) {
+            const back = Math.max(cv.length || 4.4, cv.width || 1.9) * 0.5 + 0.9;
+            const own = Math.max(0, r.car.crew.indexOf(r));
+            const lat = (own % 2 ? 1 : -1) * (1.1 + (own >> 1) * 1.2);
+            cover = { x: cv.position.x + cdx / cd * back - cdz / cd * lat, z: cv.position.z + cdz / cd * back + cdx / cd * lat };
+          }
+        }
+        // no line of fire from that spot (car roof, a palm, a corner): leave it and close in for a while
+        r.noLosT = r.los ? 0 : (r.noLosT || 0) + dt;
+        if (cover && r.noLosT > 1.5) r.coverOffT = this.t + 5;
+        if (this.t < (r.coverOffT || 0)) cover = null;
         r.strafeT -= dt;
-        if (r.strafeT <= 0) { r.strafeT = 1.6 + Math.random() * 2.2; r.strafe = -r.strafe; if (Math.random() < 0.3) r.pauseT = 0.6 + Math.random(); r.pref = 8 + Math.random() * 12; }
-        if (!r.los || dg > r.pref + 4) {
-          mx = dgx / dg; mz = dgz / dg; speed = dg > 25 ? 6.4 : 4.8;
-          if (r.los && dg < r.pref + 12) speed = 3.2; // advance while aiming
-        } else if (dg < r.pref - 4 && dg < 8) {
-          mx = -dgx / dg; mz = -dgz / dg; speed = 2.6;
+        if (r.strafeT <= 0) { r.strafeT = 1.6 + Math.random() * 2.2; r.strafe = -r.strafe; if (Math.random() < 0.3) r.pauseT = 0.6 + Math.random(); r.pref = 12 + Math.random() * 12; }
+        if (cover) {
+          const dc = hyp(cover.x - pos.x, cover.z - pos.z);
+          if (dc > 0.6) { mx = (cover.x - pos.x) / dc; mz = (cover.z - pos.z) / dc; speed = dc > 4 ? 5.6 : Math.max(1.2, dc * 1.5); }
+          else r.inCover = true;
+        } else if (!r.los || dg > r.pref + 5) {
+          mx = dgx / dg; mz = dgz / dg; speed = dg > 25 ? 6.2 : 4.6;
+          if (r.los && dg < r.pref + 14) speed = 3.0; // advance while aiming
+        } else if (dg < r.pref - 5 && dg < 11) {
+          mx = -dgx / dg; mz = -dgz / dg; speed = 2.8;   // too close: back off to a safer distance
         } else if (r.pauseT > 0) {
           r.pauseT -= dt;
         } else {
           mx = -dgz / dg * r.strafe; mz = dgx / dg * r.strafe; speed = 1.9;
         }
+        // peek / duck cycle (ducked officers hold fire; out in the open they pause between bursts less)
+        r.coverT = (r.coverT ?? Math.random() * 2) - dt;
+        if (r.coverT <= 0) {
+          r.hidden = !r.hidden;
+          r.coverT = r.hidden ? (r.inCover ? 1.0 + Math.random() * 0.8 : 0.5 + Math.random() * 0.5) : 2.6 + Math.random() * 1.6;
+        }
+        if (r.hidden && r.inCover) aiming = false;
         face = Math.atan2(dxP, dzP);
         if (aiming && playing && r.token) this._copShoot(r, pp, distP, dt);
-        else { r.react = Math.max(0, r.react - dt * 2); r.burst = 0; }
+        else { r.react = Math.max(0, r.react - dt * (r.hidden && r.inCover ? 0.3 : 2)); r.burst = 0; }
       }
     }
 
@@ -1418,45 +1528,105 @@ export class Police {
   }
 
   _copShoot(r, pp, distP, dt) {
-    const G = this.G, ped = r.ped, w = this.wanted;
-    // reaction delay after acquiring line of sight
-    const reaction = Math.max(0.35, 1.0 - w * 0.1);
+    const ped = r.ped, w = this.wanted;
+    // reaction delay after acquiring line of sight (drawn per engagement: officers don't all open
+    // fire on the same frame)
+    if (r.react <= 0) r.reactNeed = 0.8 + Math.random() * 0.7 + (w <= 3 ? 0.35 : 0) - w * 0.05;
     r.react += dt;
-    if (r.react < reaction) return;
+    if (r.react < (r.reactNeed || 1)) return;
+    // ducked behind cover between peeks
+    if (r.hidden) return;
     // only fire roughly facing the target
     const want = Math.atan2(pp.x - ped.position.x, pp.z - ped.position.z);
     if (Math.abs(wrapAngle(want - (ped.heading || 0))) > 0.5) return;
     r.fireT -= dt;
+    const smg = ped.weapon === 'smg' || ped.weapon === 'rifle';
     if (r.burst > 0) {
       r.burstT -= dt;
       if (r.burstT > 0) return;
       r.burst--;
-      const smg = ped.weapon === 'smg' || ped.weapon === 'rifle';
-      r.burstT = smg ? 0.1 : 0.22 + Math.random() * 0.08;
+      r.burstT = smg ? 0.11 : 0.24 + Math.random() * 0.1;
       const h = ped.heading || 0, fx = Math.sin(h), fz = Math.cos(h), rx = Math.cos(h), rz = -Math.sin(h);
       _a.set(ped.position.x + fx * 0.5 - rx * 0.18, (ped.position.y || 0) + 1.42, ped.position.z + fz * 0.5 - rz * 0.18);
-      const P = G.player;
-      const ty = P?.vehicle ? 0.95 : 0.9 + Math.random() * 0.75;
-      _b.set(pp.x - _a.x, ty - _a.y, pp.z - _a.z).normalize();
-      const spd = this._playerSpeed();
-      let spread = 0.1 - w * 0.008 + Math.min(0.05, spd * 0.005) + Math.min(0.04, distP / 800);
-      if (P?.vehicle) spread += 0.02;
-      if (this._night() > 0.6) spread += 0.012;
-      const dmg = (2.5 + w * 0.9) * (smg ? 0.75 : 1);
-      try {
-        G.combat?.hitscan?.(_a, _b, 120, dmg, 'police', { spread, weapon: smg ? 'smg' : 'pistol', sound: smg ? 'smg' : 'pistol', ignore: r.car?.v || null });
-      } catch (e) { /* stub */ }
+      this._fireAtPlayer(_a, {
+        weapon: smg ? 'smg' : 'pistol', ignore: r.car?.v || null, first: r.burst === r.burstN - 1,
+        mul: r.inCover ? 0.85 : 1,
+      });
       if (ped.ai) ped.ai.recoil = 1;   // npcs pose kicks the arms back
       ped.lastShotT = this.t;
-      this.debug.shots++;
       if (r.own) r.recoil = 1;
     } else if (r.fireT <= 0) {
-      const smg = ped.weapon === 'smg' || ped.weapon === 'rifle';
-      r.burst = smg ? 4 + ((Math.random() * 3) | 0) : 2 + ((Math.random() * 2) | 0);
+      r.burst = r.burstN = smg ? 3 + ((Math.random() * 3) | 0) : 2 + ((Math.random() * 3) | 0);
       r.burstT = 0;
-      r.fireT = (smg ? 1.6 : 1.7) + Math.random() * 1.4 - w * 0.1;
+      r.fireT = (smg ? 1.5 : 1.2) + Math.random() * 1.0 - w * 0.06;
     }
   }
+
+  // ======================================================================= gunfire balance
+  // chance that one police bullet aimed at the player connects
+  _hitChance(dist, opts) {
+    const w = this.wanted, P = this.G.player;
+    const spd = this._playerSpeed();
+    let p = HIT_BASE[w] || HIT_BASE[1];
+    p *= clamp(1.2 - dist / 60, 0.18, 1.05);                   // ~1 up close, 0.7 at 30 m, 0.37 at 50 m
+    p /= 1 + spd * (P?.vehicle ? 0.05 : 0.13);                 // jogging ×0.6, sprinting ×0.5, car at 90 km/h ×0.45
+    p *= 0.72 + 0.58 * this.settle;                            // aim settles on a stationary suspect (×0.72 → ×1.3)
+    if (P?.vehicle) p *= 0.85;
+    if (this._night() > 0.6) p *= 0.85;
+    if (opts?.first) p *= 0.75;                                // the opening shot of a burst is a snap shot
+    if (opts?.mul) p *= opts.mul;
+    return clamp(p, 0.02, 0.85);
+  }
+
+  // Every police bullet aimed at the player comes through here: roll the hit, respect the DPS bucket,
+  // then fire a real hitscan either at the body or deliberately past it (tracers whiz by, impacts on
+  // the street / walls behind). Returns the hitscan result (or null).
+  _fireAtPlayer(origin, opts = {}) {
+    const G = this.G, P = G.player;
+    const pp = this._playerPos();
+    if (!pp || !P || P.alive === false || !G.combat?.hitscan) return null;
+    const w = Math.max(1, this.wanted);
+    const inCar = !!P.vehicle;
+    const dx = pp.x - origin.x, dz = pp.z - origin.z;
+    const dist = hyp(dx, dz) || 1;
+    const weapon = opts.weapon || 'pistol';
+    let dmg = opts.damage ?? COP_DMG[w] * (weapon === 'smg' ? 0.7 : 1);
+    const taken = inCar ? dmg * 0.3 : dmg;                    // what the player would actually lose
+    let hit = Math.random() < this._hitChance(dist, opts);
+    if (hit) {
+      const cap = Math.max(MAX_DPS[w] * DPS_BURST, taken * 1.05);
+      if (this.dmgBucket + taken > cap) { hit = false; this.debug.capped++; }
+      else { this.dmgBucket += taken; this.debug.hits++; this.debug.dmg += taken; }
+    }
+    const baseY = (inCar ? P.vehicle.position.y : P.position?.y) || 0;
+    let tx = pp.x, tz = pp.z, ty;
+    if (hit) {
+      ty = baseY + (inCar ? 0.8 + Math.random() * 0.4 : 0.85 + Math.random() * 0.5);
+    } else {
+      // pass to the side of / over the target: clear of the body (or the car) by a safe margin
+      const px = -dz / dist, pz = dx / dist;
+      const side = Math.random() < 0.5 ? -1 : 1;
+      const off = (inCar ? 3.0 : 1.05) + Math.random() * (inCar ? 2.5 : 1.8);
+      tx += px * side * off; tz += pz * side * off;
+      ty = baseY + (Math.random() < 0.35 ? 2.3 + Math.random() * 1.2 : 0.2 + Math.random() * 1.6);
+    }
+    _b.set(tx - origin.x, ty - origin.y, tz - origin.z).normalize();
+    this.debug.shots++;
+    let res = null;
+    try {
+      res = G.combat.hitscan(origin, _b, opts.range || 120, dmg, 'police', {
+        spread: hit ? 0.004 : 0.012, weapon, sound: opts.sound || weapon, ignore: opts.ignore || null,
+      });
+    } catch (e) { /* optional */ }
+    // a "hit" stopped by cover (a car, a palm, a corner) doesn't count against the damage budget
+    if (hit && !(res && (res.type === 'player' || (inCar && res.type === 'vehicle' && res.target === P.vehicle)))) {
+      this.dmgBucket = Math.max(0, this.dmgBucket - taken); this.debug.hits--; this.debug.dmg -= taken; this.debug.blocked++;
+    }
+    return res;
+  }
+
+  // public: lets the npcs module route its (unadopted) officers' shots through the same balance
+  fireAtPlayer(origin, opts) { return this._fireAtPlayer(origin, opts); }
 
   // ======================================================================= fallback cop mesh (when npcs has no spawnPed)
   _buildFallbackCopAssets() {
@@ -1733,9 +1903,7 @@ export class Police {
       if (H.gunT <= 0) {
         H.gunT = 2.4 + Math.random() * 1.8;
         _a.set(H.pos.x, H.pos.y - 1.2, H.pos.z);
-        _b.set(pp.x - _a.x, (G.player?.vehicle ? 1.0 : 1.3) - _a.y, pp.z - _a.z).normalize();
-        try { G.combat?.hitscan?.(_a, _b, 160, 9, 'police', { spread: 0.035 + Math.min(0.04, this._playerSpeed() * 0.003), weapon: 'rifle', sound: 'rifle' }); } catch (e) { /* stub */ }
-        this.debug.shots++;
+        this._fireAtPlayer(_a, { weapon: 'rifle', sound: 'rifle', range: 170, damage: 9, mul: 0.8 });
       }
     }
     // rotor wash shake when it flies low overhead

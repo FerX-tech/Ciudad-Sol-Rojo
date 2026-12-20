@@ -35,7 +35,7 @@ await new Promise((r) => server.listen(0, r));
 const port = server.address().port;
 
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
-const page = await browser.newPage({ viewport: { width: +(args.w || 960), height: +(args.h || 540) } });
+const page = await browser.newPage({ serviceWorkers: 'block', viewport: { width: +(args.w || 960), height: +(args.h || 540) } });
 const errors = [];
 const logs = [];
 page.on('console', (m) => {

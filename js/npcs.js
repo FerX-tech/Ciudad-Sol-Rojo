@@ -1564,6 +1564,11 @@ export class NPCs {
     if (!p.alive || !target) return null;
     const origin = this.handPosition(p, new THREE.Vector3());
     const P = G.player;
+    // officers shooting at the player go through the police gunfire balance (hit chance + DPS cap)
+    if (p.kind === 'cop' && P && (target === P.position || target === P.vehicle?.position) && typeof G.police?.fireAtPlayer === 'function') {
+      p.ai.recoil = 1; p.weaponOut = true;
+      try { return G.police.fireAtPlayer(origin, { weapon: p.weapon === 'smg' ? 'smg' : 'pistol', ignore: p, range: opts.range || 90 }); } catch (e) { this._err('copfire', e); return null; }
+    }
     const inV = opts.inVehicle ?? !!(P?.vehicle && target === P.vehicle.position);
     const ty = (target.y || 0) + (opts.height ?? (inV ? 0.9 : 1.25));
     const dir = new THREE.Vector3(target.x - origin.x, ty - origin.y, target.z - origin.z);

@@ -163,17 +163,19 @@ export class CameraRig {
       const ahead = Math.min(90, this._cast(piv, _dir, 90, false).d);
       _dir.set(-fx, 0.2, -fz).normalize();
       const back = Math.min(5, this._cast(piv, _dir, 5, false).d);
-      // thin props near the would-be camera spot, in its view
+      // thin props (palms, poles) near the would-be camera spot or just past Nico, in the middle of the view
       _desired.set(piv.x - fx * 4.5, piv.y + 0.6, piv.z - fz * 4.5);
       let thinPen = 0;
-      G.world._cellsAround?.(_desired.x, _desired.z, 3.5, (c) => {
+      G.world._cellsAround?.(piv.x, piv.z, 6, (c) => {
         if (!isThin(c) || c.h < 2) return;
         const px = (c.minX + c.maxX) / 2 - _desired.x, pz = (c.minZ + c.maxZ) / 2 - _desired.z;
         const t = px * fx + pz * fz, l = Math.abs(px * fz - pz * fx);
-        if (t < -0.5 || t > 4.6) return;
-        if (l < 0.5 + Math.max(0, t) * 0.6) thinPen += 12 * (1 - clamp(t / 4.6, 0, 1));
+        if (t < -0.5 || t > 9) return;
+        if (l < 0.5 + Math.min(Math.max(0, t), 4.6) * 0.45) thinPen += 12 * (1 - clamp(t / 9.5, 0, 1));
       });
-      const s = Math.min(ahead, 60) * 0.35 + Math.min(back, 4.5) * 3 - thinPen - Math.abs(off) * 2.5;
+      // facing straight along the street (perpendicular to the spawn facade) reads best
+      const along = Math.pow(Math.abs(Math.sin(off)), 6) * 3;
+      const s = Math.min(ahead, 60) * 0.35 + Math.min(back, 4.5) * 3 - thinPen - Math.abs(off) * 1.2 + along;
       if (s > bestS) { bestS = s; best = yaw; }
     }
     this._thinFrom = saveThin; this._skipV = saveSkip;
@@ -439,11 +441,11 @@ export class CameraRig {
     // 2b) thin props between the lens and Nico (or filling the frame right in front of the lens):
     // slide sideways around them, or pull in past them when there is no room to the side
     if (player && !car) {
-      this._thinTargets(pos, sx, sy, sz, d);
+      this._thinTargets(pos, sx, sy, sz, d, player);
       this._thinLat = damp(this._thinLat, this._tLat, 5, dt);
       this._thinPull = damp(this._thinPull, this._tPull, this._tPull > this._thinPull ? 7 : 3, dt);
       if (Math.abs(this._thinLat) > 0.002 || this._thinPull > 0.002) {
-        const pull = Math.min(this._thinPull, Math.max(0, d - 1.1));
+        const pull = Math.min(this._thinPull, Math.max(0, d - 1.4));
         d -= pull;
         pos.set(sx + _dir.x * d + _right.x * this._thinLat, sy + _dir.y * d, sz + _dir.z * d + _right.z * this._thinLat);
       }
@@ -475,7 +477,7 @@ export class CameraRig {
       const dh = Math.hypot(pos.x - pp.x, dy, pos.z - pp.z);
       // aiming keeps a ghost of him so the gun/shoulder still reads
       // (starts dithering well before the lens reaches him so his head never fills the screen)
-      this._setFade(Math.max(smoothstep(0.3, 0.95, dh), this.mode === 'aim' ? 0.35 * smoothstep(0.06, 0.18, dh) : 0));
+      this._setFade(Math.max(smoothstep(0.4, 1.3, dh), this.mode === 'aim' ? 0.35 * smoothstep(0.06, 0.18, dh) : 0));
     }
 
     // orientation straight from yaw/pitch so the screen centre matches the aim ray
@@ -485,7 +487,8 @@ export class CameraRig {
       _look.set(sx + _fwd.x * (4 + lookAhead * 2), sy + _fwd.y * 4 + 0.15 * lookAhead, sz + _fwd.z * (4 + lookAhead * 2));
       if (player && this._raise > 0.01) {
         // squeezed: tilt down over his shoulder so he stays in frame
-        const r = this._raise * 0.75;
+        // (only a slight tilt: looking straight down onto his head made it fill the frame)
+        const r = this._raise * 0.4;
         _look.x = lerp(_look.x, pivot.x + _fwd.x * 1.0, r);
         _look.y = lerp(_look.y, pivot.y - 0.45, r);
         _look.z = lerp(_look.z, pivot.z + _fwd.z * 1.0, r);
@@ -652,48 +655,69 @@ export class CameraRig {
   }
 
   // Targets for the thin-prop dodge (sets this._tLat / this._tPull). pos = camera spot after the
-  // building cast, (sx,sy,sz) = shoulder pivot, d = boom length.
-  _thinTargets(pos, sx, sy, sz, d) {
+  // building cast, (sx,sy,sz) = shoulder pivot, d = boom length, player = Nico.
+  // Two cases: a prop on the line of sight lens -> Nico (it would hide him), and a prop so close to the
+  // lens that it fills the middle of the frame. Each can be solved by sliding the lens sideways
+  // (lateral shift moves a prop at depth tN off the sight line by shift * (1 - tN / dist)) or by
+  // pulling the lens in past it; the cheaper option wins.
+  _thinTargets(pos, sx, sy, sz, d, player) {
     this._tLat = 0; this._tPull = 0;
     const W = this.G.world;
-    if (!W?._cellsAround) return;
+    if (!W?._cellsAround || !player) return;
     const fl = Math.hypot(_fwd.x, _fwd.z) || 1;
     const fx = _fwd.x / fl, fz = _fwd.z / fl;
     const rx = _right.x, rz = _right.z;
-    const segL = Math.hypot(sx - pos.x, sz - pos.z);
-    let latR = 0, latL = 0, pull = 0;
+    const nx = player.position.x - pos.x, nz = player.position.z - pos.z;
+    const nL = Math.hypot(nx, nz) || 1, ux = nx / nL, uz = nz / nL;
+    const maxPull = Math.max(0, d - 1.6);
+    let latR = 0, latL = 0, pull = 0, pullOk = true;
     try {
-      W._cellsAround((pos.x + sx) / 2, (pos.z + sz) / 2, segL / 2 + 2.2, (c) => {
+      W._cellsAround((pos.x + sx) / 2, (pos.z + sz) / 2, nL / 2 + 2.4, (c) => {
         if (!isThin(c) || c.h < pos.y - 0.7) return;
         const px = (c.minX + c.maxX) / 2 - pos.x, pz = (c.minZ + c.maxZ) / 2 - pos.z;
         const r = 0.5 * Math.hypot(c.maxX - c.minX, c.maxZ - c.minZ);
-        const t = px * fx + pz * fz;           // depth in front of the lens
-        const l = px * rx + pz * rz;           // lateral offset (+ = right of the lens)
-        if (t < -r || t > segL + 0.3) return;   // behind the lens or behind Nico
-        // between the lens and Nico: keep it clear of his silhouette; close to the lens: keep it out
-        // of the central part of the frame (a trunk 1 m away would cover a third of the screen)
-        const between = t > 0 && t < segL - 0.35;
-        const near = t < 1.6;
-        const band = r + (between ? 0.42 : 0) + (near ? Math.max(0, t) * 0.55 : 0);
-        if (!(between || near) || Math.abs(l) >= band) return;
-        const need = band - Math.abs(l);
-        if (l >= 0) latL = Math.max(latL, need); else latR = Math.max(latR, need);
-        pull = Math.max(pull, t + r + 0.25);
+        const t = px * fx + pz * fz;            // depth in front of the lens
+        const l = px * rx + pz * rz;            // offset from the view axis (+ = right)
+        if (t < -r) return;                     // behind the lens
+        const tN = px * ux + pz * uz;           // depth along the sight line to Nico
+        const lN = px * uz - pz * ux;           // offset from that line (sign irrelevant, see below)
+        let need = 0, dirSign = 0;
+        // (a) hides Nico
+        if (tN > 0 && tN < nL - 0.3) {
+          const clear = r + 0.38;
+          if (Math.abs(lN) < clear) {
+            const gain = Math.max(0.25, 1 - tN / nL);
+            need = (clear - Math.abs(lN)) / gain;
+            dirSign = l >= 0 ? -1 : 1;
+          }
+        }
+        // (b) fills the middle of the frame right in front of the lens
+        if (t < 2.4) {
+          const band = r + Math.max(0, t) * 0.4;
+          if (Math.abs(l) < band) { need = Math.max(need, band - Math.abs(l)); dirSign = dirSign || (l >= 0 ? -1 : 1); }
+        }
+        if (!need) return;
+        if (dirSign < 0) latL = Math.max(latL, need); else latR = Math.max(latR, need);
+        const pp = t + r + 0.3;
+        if (pp > maxPull) pullOk = false;
+        pull = Math.max(pull, pp);
       });
     } catch (e) { return; }
     if (!(latL > 0 || latR > 0)) return;
-    // a single direction that is short enough and free of walls: slide; otherwise pull in past it
     const conflict = latL > 0 && latR > 0;
     const side = latL > latR ? -1 : 1;
     const need = Math.max(latL, latR);
-    if (!conflict && need < 0.95) {
+    const pullCost = pullOk ? pull * 0.4 : Infinity;
+    if (!conflict && need < 1.3 && need <= pullCost) {
       const saveThin = this._thinFrom; this._thinFrom = 0;
       _rdir.set(rx * side, 0, rz * side);
       const room = this._cast(pos, _rdir, need + 0.4, false).d;
       this._thinFrom = saveThin;
       if (room > need + 0.3) { this._tLat = side * need; return; }
     }
-    this._tPull = Math.min(pull, Math.max(0, d - 1.1));
+    if (pullOk) { this._tPull = pull; return; }
+    // nothing clean: best effort sideways
+    if (!conflict) this._tLat = side * Math.min(need, 1.3);
   }
 
   // Height limit for the camera under foliage (trees/palms have thin h≈4 trunk colliders) and the

@@ -5,17 +5,30 @@
 import * as THREE from 'three';
 import { makeRng, clamp, lerp, smoothstep, canvasTexture, TAU } from './util.js';
 
+// post-processing modules are requested while the page boots (before the service worker takes control of the page)
+// and stay optional: if they fail the game runs without bloom
+const POST_MODULES = Promise.all([
+  import('three/addons/postprocessing/EffectComposer.js'), import('three/addons/postprocessing/RenderPass.js'),
+  import('three/addons/postprocessing/UnrealBloomPass.js'), import('three/addons/postprocessing/OutputPass.js'),
+]);
+POST_MODULES.catch(() => { /* reported by _makePost */ });
+
 // ---------------------------------------------------------------------------------------------
 // Constants & layout
 // ---------------------------------------------------------------------------------------------
 const HALF = 600;
 const SIDEWALK = 4;
 const CURB_H = 0.15;
-const CHUNK = 200, NCH = 6;
+// buildings / signs / big props merge into 400 m chunks (few, cheap draw calls: the whole city is ~35k building
+// triangles); ground is one mesh; small props + foliage share one material in 100 m cells with distance tiers
+const CHUNK = 400, NCH = 3;
 const M_GROUND = 0, M_BUILD = 1, M_PROP = 2, M_FOL = 3, M_SIGN = 4, M_PROPBIG = 5, NMAT = 6;
 // small props and foliage (most of the triangles) live in a finer grid so frustum / shadow culling and
 // distance LOD work per 100 m cell instead of per 200 m chunk
 const FCH = 100, NF = 12;
+// fine-cell tiers (concatenated per cell, selected per frame with drawRange): 0 = tiny props / roof clutter (near),
+// 1 = detail props + foliage (mid), 2 = low-poly far proxies of palms / trees (far)
+const LOD_HI = [140, 235, 560], LOD_LO = [55, 140, 320];
 const SHORE_X = 470;
 const BOULEVARD_X = 385;
 const PROM_X0 = 394, PROM_X1 = 402;
@@ -260,6 +273,35 @@ function appendTemplate(B, T, x, y, z, rot = 0, sc = 1, tint = null) {
     B.v(x + px * c + pz * s, y + py, z - px * s + pz * c, nx * c + nz * s, ny, -nx * s + nz * c);
   }
   for (let k = 0; k < T.i.length; k += 3) B.tri(base + T.i[k], base + T.i[k + 1], base + T.i[k + 2]);
+}
+
+// concatenate buckets with the fine-cell layout (position, normal, colour, sway) into a single geometry, e.g. the tiers
+// of one cell; userData.ranges = index end of each input bucket (tiers [0, 1, 2] -> setDrawRange)
+function concatBuckets(tiers) {
+  let nv = 0, ni = 0;
+  for (const b of tiers) if (b) { nv += b.nv; ni += b.ni; }
+  if (!ni) return null;
+  const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), col = new Uint8Array(nv * 3), sw = new Float32Array(nv);
+  const idx = new Uint32Array(ni), ranges = tiers.map(() => 0);
+  let ov = 0, oi = 0;
+  tiers.forEach((b, t) => {
+    if (b && b.ni) {
+      pos.set(b.pos.subarray(0, b.nv * 3), ov * 3); nor.set(b.nor.subarray(0, b.nv * 3), ov * 3); col.set(b.col.subarray(0, b.nv * 3), ov * 3);
+      sw.set(b.sway.subarray(0, b.nv), ov);
+      for (let k = 0; k < b.ni; k++) idx[oi + k] = b.idx[k] + ov;
+      ov += b.nv; oi += b.ni;
+    }
+    ranges[t] = oi;
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3, true));
+  g.setAttribute('aSway', new THREE.BufferAttribute(sw, 1));
+  g.setIndex(new THREE.BufferAttribute(idx, 1));
+  g.computeBoundingSphere(); g.computeBoundingBox();
+  g.userData.ranges = ranges;
+  return g;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1142,6 +1184,21 @@ function makeTemplates() {
     return t;
   };
   T.palms = [palm(8, 1.2, 1), palm(10.5, -0.8, 2), palm(12.5, 1.6, 3), palm(7, 0.3, 4)];
+  // far palm proxy (~18 tris instead of ~190): straight 3-sided trunk + 6 single-quad drooping fronds
+  const palmFar = (h, bend, seed) => {
+    const rng = makeRng(seed + 50); const t = new Template();
+    const tx = bend * h * 0.12, verts = [], tris = [], cols = [];
+    for (let k = 0; k < 3; k++) { const a = k / 3 * TAU; verts.push([Math.cos(a) * 0.3, 0, Math.sin(a) * 0.3], [tx + Math.cos(a) * 0.18, h, Math.sin(a) * 0.18]); cols.push('#6f533a', '#8a6a48'); }
+    for (let k = 0; k < 3; k++) { const a = k * 2, b = ((k + 1) % 3) * 2; tris.push([a, a + 1, b], [b, a + 1, b + 1]); }
+    t.raw(verts, tris, (k) => cols[k], (P) => (P[1] / h) * 0.9 * (h / 10));
+    for (let f = 0; f < 6; f++) {
+      const a = f / 6 * TAU + rng() * 0.4, L = 3.6 + rng() * 0.8, dx = Math.cos(a), dz = Math.sin(a), px = -dz, pz = dx;
+      const fv = [[tx, h + 0.1, 0], [tx + dx * L * 0.5 + px * 0.7, h + 0.25, dz * L * 0.5 + pz * 0.7], [tx + dx * L, h - 1.6, dz * L], [tx + dx * L * 0.5 - px * 0.7, h + 0.25, dz * L * 0.5 - pz * 0.7]];
+      t.raw(fv, [[0, 1, 2], [0, 2, 3]], (k) => (k === 2 ? '#7fb544' : k === 0 ? '#3a7a2a' : '#4f9a36'), (P) => 0.9 * (h / 10) + 0.6 * Math.hypot(P[0] - tx, P[2]) / L);
+    }
+    return t;
+  };
+  T.palmsFar = [palmFar(8, 1.2, 1), palmFar(10.5, -0.8, 2), palmFar(12.5, 1.6, 3), palmFar(7, 0.3, 4)];
   // broadleaf tree
   const tree = (seed, h) => {
     const rng = makeRng(seed); const t = new Template();
@@ -1154,6 +1211,9 @@ function makeTemplates() {
     return t;
   };
   T.trees = [tree(11, 3.2), tree(12, 4), tree(13, 2.8)];
+  const treeFar = (h) => new Template().add(new THREE.CylinderGeometry(0.16, 0.26, h, 3, 1, true), M4(0, h / 2, 0), '#6b4e35', 0)
+    .add(new THREE.IcosahedronGeometry(2.2, 0), M4(0, h + 1.3, 0, 0.3, 0.5, 0, 1.25, 0.95, 1.25), '#4a8a34', 0.35);
+  T.treesFar = [treeFar(3.2), treeFar(4), treeFar(2.8)];
   T.farTree = new Template().add(new THREE.ConeGeometry(2.2, 6, 5), M4(0, 5, 0), '#3f6e30', 0.1).add(new THREE.CylinderGeometry(0.2, 0.3, 2.2, 4, 1, true), M4(0, 1.1, 0), '#5a4330', 0);
   T.farPalm = new Template().add(new THREE.CylinderGeometry(0.2, 0.3, 9, 4, 1, true), M4(0, 4.5, 0), '#6f533a', 0.5).add(new THREE.ConeGeometry(3, 1.6, 6), M4(0, 9, 0), '#4f8f35', 1.0);
   T.bush = new Template().add(new THREE.IcosahedronGeometry(0.9, 0), M4(0, 0.6, 0, 0, 0, 0, 1.3, 0.8, 1), '#4a8a36', 0.15).add(new THREE.IcosahedronGeometry(0.6, 0), M4(0.7, 0.5, 0.2), '#5b9e3f', 0.15);
@@ -1255,7 +1315,7 @@ export class World {
     const G = this.G;
     this.rng = makeRng(0x50a1 ^ 20261219);
     LOWQ = G.settings.quality === 'low';
-    if (LOWQ) { G.camera.far = 1100; G.camera.updateProjectionMatrix(); }
+    if (LOWQ) { G.camera.far = 820; G.camera.updateProjectionMatrix(); } // fog is opaque by ~720 m in low quality
     this._layout();
     try { await Promise.race([document.fonts?.load?.('64px Anton'), new Promise((r) => setTimeout(r, 1200))]); } catch (e) { /* ignore */ }
     this.tex = { facade: makeFacadeAtlas(), ground: makeGroundAtlas(), sign: makeSignAtlas(), glow: makeGlowTexture() };
@@ -1401,28 +1461,34 @@ export class World {
     this.mats[M_BUILD] = patchAtlasMaterial(new THREE.MeshLambertMaterial({
       map: t.facade.map, emissiveMap: t.facade.emi, emissive: new THREE.Color(1, 1, 1), vertexColors: true,
     }), U, { rm: t.facade.rm, emi: true, reflect: true, key: 'build' });
-    this.mats[M_PROP] = patchProp(new THREE.MeshLambertMaterial({ vertexColors: true }), U);
-    this.mats[M_PROPBIG] = this.mats[M_PROP];
+    this.mats[M_PROPBIG] = patchProp(new THREE.MeshLambertMaterial({ vertexColors: true }), U);
     this.mats[M_FOL] = patchFoliage(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), U);
+    this.mats[M_PROP] = this.mats[M_FOL]; // small props live in the foliage cells (sway 0)
     this.mats[M_SIGN] = patchSign(new THREE.MeshLambertMaterial({ map: t.sign.map, emissiveMap: t.sign.emi, emissive: 0xffffff, emissiveIntensity: 1, vertexColors: true }));
     this.signRects = t.sign.rects;
   }
 
   // bucket for a material at world position
   B(mat, x, z) {
-    let k;
-    if (mat === M_PROP || mat === M_FOL) {
+    let k, cell = -1, tier = 0;
+    const fine = mat === M_PROP || mat === M_FOL;
+    if (fine) {
+      // small props and foliage share one (double-sided, swaying) material: one draw call per 100 m cell
       const fx = clamp(Math.floor((x + HALF) / FCH), 0, NF - 1), fz = clamp(Math.floor((z + HALF) / FCH), 0, NF - 1);
-      k = 100000 + (fz * NF + fx) * NMAT + mat;
+      cell = fz * NF + fx; tier = this._tierForce ?? this._tierHint ?? 1;
+      k = 100000 + cell * 4 + tier;
+    } else if (mat === M_GROUND) {
+      k = -1;
     } else {
       const cx = clamp(Math.floor((x + HALF) / CHUNK), 0, NCH - 1), cz = clamp(Math.floor((z + HALF) / CHUNK), 0, NCH - 1);
       k = (cz * NCH + cx) * NMAT + mat;
     }
     let b = this._buckets.get(k);
     if (!b) {
-      b = new Bucket({ uv: mat === M_GROUND || mat === M_BUILD || mat === M_SIGN, tile: mat === M_GROUND || mat === M_BUILD, sway: mat === M_FOL });
-      b.mat = mat; this._buckets.set(k, b);
+      b = new Bucket({ uv: mat === M_GROUND || mat === M_BUILD || mat === M_SIGN, tile: mat === M_GROUND || mat === M_BUILD, sway: fine });
+      b.mat = fine ? M_FOL : mat; b.cell = cell; b.tier = tier; this._buckets.set(k, b);
     }
+    if (mat === M_PROP) b.s = 0; // props never sway (the bucket's current sway may be left over from foliage)
     return b;
   }
   collider(x0, z0, x1, z1, h = 10) {
@@ -1505,15 +1571,21 @@ export class World {
   // flat coloured box in the prop material
   pbox(x0, y0, z0, x1, y1, z1, hex, mat = M_PROP) {
     // big structures stay visible far away (and in the far city shadow)
-    if (mat === M_PROP && Math.abs(y1 - y0) > 4 && Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0), Math.abs(z1 - z0)) > 6) mat = M_PROPBIG;
-    const B = this.B(mat, (x0 + x1) / 2, (z0 + z1) / 2); B.color(hex); B.box(x0, y0, z0, x1, y1, z1); const st = this._tplStats || (this._tplStats = {}); st.pbox = (st.pbox || 0) + 10; }
-  prbox(cx, y0, cz, hx, h, hz, rot, hex, mat = M_PROP) { const B = this.B(mat, cx, cz); B.color(hex); B.rbox(cx, y0, cz, hx, h, hz, rot); }
+    const ext = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0), Math.abs(z1 - z0));
+    if (mat === M_PROP && Math.abs(y1 - y0) > 4 && ext > 6) mat = M_PROPBIG;
+    this._tierHint = ext < 2.5 ? 0 : 1;
+    const B = this.B(mat, (x0 + x1) / 2, (z0 + z1) / 2); this._tierHint = null;
+    B.color(hex); B.box(x0, y0, z0, x1, y1, z1); const st = this._tplStats || (this._tplStats = {}); st.pbox = (st.pbox || 0) + 10; }
+  prbox(cx, y0, cz, hx, h, hz, rot, hex, mat = M_PROP) {
+    this._tierHint = Math.max(hx * 2, hz * 2, h) < 2.5 ? 0 : 1;
+    const B = this.B(mat, cx, cz); this._tierHint = null; B.color(hex); B.rbox(cx, y0, cz, hx, h, hz, rot);
+  }
   tpl(T, x, y, z, rot = 0, sc = 1, mat = M_PROP, tint = null) {
-    if (mat === M_PROP) {
-      if (T._r === undefined) { let r = 0; for (let k = 0; k < T.p.length; k += 3) r = Math.max(r, Math.hypot(T.p[k], T.p[k + 1], T.p[k + 2])); T._r = r; }
-      if (T._r * sc > 10) mat = M_PROPBIG;
-    }
-    appendTemplate(this.B(mat, x, z), T, x, y, z, rot, sc, tint);
+    if (T._r === undefined) { let r = 0; for (let k = 0; k < T.p.length; k += 3) r = Math.max(r, Math.hypot(T.p[k], T.p[k + 1], T.p[k + 2])); T._r = r; }
+    if (mat === M_PROP && T._r * sc > 10) mat = M_PROPBIG;
+    this._tierHint = T._r * sc < 2.2 ? 0 : 1; // benches, bins, hydrants, bushes, pumps... only drawn up close
+    const B = this.B(mat, x, z); this._tierHint = null;
+    appendTemplate(B, T, x, y, z, rot, sc, tint);
     const st = this._tplStats || (this._tplStats = {}); st[T._n || '?'] = (st[T._n || '?'] || 0) + T.i.length / 3;
   }
   // ground quad with atlas tile
@@ -1594,8 +1666,17 @@ export class World {
       this.collider(x - 0.5, z - 0.5, x + 0.5, z + 0.5, 22);
     }
   }
-  addPalm(x, z, rng, sc = 1) { this.tpl(this.T.palms[(rng() * 4) | 0], x, 0, z, rng() * TAU, sc * (0.85 + rng() * 0.3), M_FOL); }
-  addTree(x, z, rng, sc = 1) { this.tpl(this.T.trees[(rng() * 3) | 0], x, 0, z, rng() * TAU, sc * (0.8 + rng() * 0.4), M_FOL); }
+  // detailed version (tier 1) + low-poly proxy for the far tier (2), same transform
+  addPalm(x, z, rng, sc = 1) {
+    const i = (rng() * 4) | 0, r = rng() * TAU, s = sc * (0.85 + rng() * 0.3);
+    this.tpl(this.T.palms[i], x, 0, z, r, s, M_FOL);
+    this._tierForce = 2; this.tpl(this.T.palmsFar[i], x, 0, z, r, s, M_FOL); this._tierForce = null;
+  }
+  addTree(x, z, rng, sc = 1) {
+    const i = (rng() * 3) | 0, r = rng() * TAU, s = sc * (0.8 + rng() * 0.4);
+    this.tpl(this.T.trees[i], x, 0, z, r, s, M_FOL);
+    this._tierForce = 2; this.tpl(this.T.treesFar[i], x, 0, z, r, s, M_FOL); this._tierForce = null;
+  }
   addRamp(x, z, heading, length = 12, height = 2.6, width = 5) {
     // wedge: low end at -length/2 (along heading), high end at +length/2
     const c = Math.cos(heading), s = Math.sin(heading);
@@ -1912,6 +1993,7 @@ export class World {
   _roofClutter(x0, z0, x1, z1, y, rng, n = 3, tanks = false) {
     const w = x1 - x0, d = z1 - z0;
     if (w < 4 || d < 4) return;
+    // AC units, dishes and vents fall in the near tier by size; antennas / water tanks stay in the mid tier (skyline)
     for (let k = 0; k < n; k++) {
       const x = x0 + 1.5 + rng() * (w - 3), z = z0 + 1.5 + rng() * (d - 3), q = rng();
       if (tanks && q < 0.3) this.tpl(this.T.waterTank, x, y, z, rng() * TAU, 0.8);
@@ -2789,10 +2871,10 @@ export class World {
   _genOutskirts() {
     const extra = [];
     // base land plane (under everything)
-    { const b = new Bucket({ uv: true, tile: true }); b.t = G_GRASS; b.color('#8f9a70'); b.hquad(-2600, -2600, PROM_X1, 2600, -0.08, 40); extra.push([b, M_GROUND, false]); }
+    { const b = this.B(M_GROUND, 0, 0); b.t = G_GRASS; b.color('#8f9a70'); b.hquad(-2600, -2600, PROM_X1, 2600, -0.08, 40); }
     // sand beach + sea floor profile
     {
-      const b = new Bucket({ uv: true, tile: true }); b.t = G_SAND;
+      const b = this.B(M_GROUND, 0, 0); b.t = G_SAND;
       const xs = [PROM_X1, 455, 466, 476, 495, 540, 700, 1400, 3000], ys = [0, 0, -0.45, -0.85, -1.5, -2.8, -6, -12, -20];
       const cols = ['#ffffff', '#fbf6ea', '#d9c9a0', '#b9a983', '#a49674', '#8f8466', '#7b7258', '#6a634d', '#5a5442'];
       const zs = []; for (let z = QUAY_Z + 18; z <= 2600; z += 100) zs.push(Math.min(z, 2600));
@@ -2808,10 +2890,10 @@ export class World {
       b.t = G_PORT; b.color('#ffffff'); b.hquad(PROM_X0, -2600, SHORE_X, -600, 0.0, 16);
       b.t = G_CURB; b.quad(SHORE_X, -8, -600, SHORE_X, -8, -2600, SHORE_X, 0, -2600, SHORE_X, 0, -600, 0, 0, 500, 2);
       b.quad(SHORE_X, -8, QUAY_Z + 18, SHORE_X, -8, -600, SHORE_X, 0, -600, SHORE_X, 0, QUAY_Z + 18, 0, 0, 60, 2);
-      extra.push([b, M_GROUND, false]);
     }
     // hills ring (north, west, south)
     {
+      // hills: single-sided (the open ends of the ring must stay culled from the back)
       const b = new Bucket({}); const rng = makeRng(4242);
       const A0 = 0.42 * Math.PI, A1 = 1.58 * Math.PI, NA = 90, R = [760, 980, 1250, 1600, 2100];
       const H = (a, k) => {
@@ -2833,9 +2915,8 @@ export class World {
         // orientation: want normals up -> check
         b.quad(p[0][0], p[0][1], p[0][2], p[1][0], p[1][1], p[1][2], p[2][0], p[2][1], p[2][2], p[3][0], p[3][1], p[3][2]);
       }
-      // fix normals pointing down (flip y if needed)
-      extra.push([b, M_PROP, false]);
-      // scattered distant trees on the hills
+      extra.push([b, M_PROPBIG, false]);
+      // scattered distant trees on the hills (always outside the dynamic shadow box: no casting)
       const fb = new Bucket({ sway: true });
       for (let k = 0; k < 500; k++) {
         const a = A0 + (A1 - A0) * rng(), rr = 700 + rng() * 700;
@@ -2846,7 +2927,7 @@ export class World {
         const y = lerp(H(a, kk), H(a, kk + 1), t) - 1.5;
         appendTemplate(fb, rng() < 0.4 ? this.T.farPalm : this.T.farTree, x, Math.max(-0.5, y), z, rng() * TAU, 1.6 + rng());
       }
-      extra.push([fb, M_FOL, true]);
+      extra.push([fb, M_FOL, false]);
     }
     this._extra = extra;
   }
@@ -2858,7 +2939,14 @@ export class World {
     G.scene.add(this.group);
     let calls = 0;
     this.lod = [];
+    // pond island goes into the prop cells (no extra draw call / material)
+    if (this.pond) {
+      const P = this.pond;
+      this.tpl(new Template().add(new THREE.CylinderGeometry(4, 5, 0.6, 12), M4(0, 0, 0), '#5a8f3a'), P.x + 6, 0.1, P.z - 3, 0, 1, M_PROP);
+    }
+    const cells = new Map();
     for (const [, b] of this._buckets) {
+      if (b.cell >= 0) { let c = cells.get(b.cell); if (!c) cells.set(b.cell, c = [null, null, null]); c[b.tier] = b; continue; }
       const g = b.build(); if (!g) continue;
       const mesh = new THREE.Mesh(g, this.mats[b.mat]);
       mesh.matrixAutoUpdate = false; mesh.updateMatrix();
@@ -2866,16 +2954,47 @@ export class World {
       // buildings + big props are cheap casters (~35k tris for the whole city); small props / foliage are
       // the bulk of the triangles, so they only cast while their 100 m cell is near the shadow box (see update)
       mesh.castShadow = b.mat === M_BUILD || b.mat === M_PROPBIG;
-      const lodD = { [M_FOL]: 330, [M_PROP]: 250, [M_SIGN]: 650, [M_PROPBIG]: 1100 }[b.mat];
-      if (lodD) this.lod.push({ mesh, c: g.boundingSphere.center.clone(), r: g.boundingSphere.radius, d: lodD, fine: b.mat === M_PROP || b.mat === M_FOL });
+      const lodD = { [M_SIGN]: 650, [M_PROPBIG]: 1100 }[b.mat];
+      if (lodD) this.lod.push({ mesh, c: g.boundingSphere.center.clone(), r: g.boundingSphere.radius, d: lodD });
       if (b.mat === M_BUILD || b.mat === M_PROPBIG) mesh.layers.enable(1); // far city shadow casters
+      mesh.name = 'w_' + ['ground', 'build', 'prop', 'fol', 'sign', 'propbig'][b.mat];
       this.group.add(mesh); calls++;
+    }
+    // fine cells: tiers concatenated into one geometry; update() picks the tier range with setDrawRange
+    // far proxies are also merged per 2x2 cells ("super cells"): when all four cells are in the far band one draw
+    // call replaces up to four
+    this.superCells = [];
+    const supers = new Map();
+    for (const [cell, tiers] of cells) {
+      const g = concatBuckets(tiers); if (!g) continue;
+      const mesh = new THREE.Mesh(g, this.mats[M_FOL]);
+      mesh.matrixAutoUpdate = false; mesh.updateMatrix(); mesh.name = 'w_cell' + cell;
+      mesh.castShadow = true; mesh.receiveShadow = false;
+      const l = { mesh, bb: g.boundingBox, ranges: g.userData.ranges, d: 0, s: 0, e: 0, shS: 0 };
+      // shadow pass may skip the tiny-prop tier (see update)
+      mesh.onBeforeShadow = (r, o, c, sc, geo) => { geo.drawRange.start = l.shS; geo.drawRange.count = l.e - l.shS; };
+      mesh.onAfterShadow = (r, o, c, sc, geo) => { geo.drawRange.start = l.s; geo.drawRange.count = l.e - l.s; };
+      this.lod.push(l);
+      this.group.add(mesh); calls++;
+      if (tiers[2] && tiers[2].ni) {
+        const sk = (Math.floor(cell / NF) >> 1) * 100 + ((cell % NF) >> 1);
+        let S = supers.get(sk); if (!S) supers.set(sk, S = { cells: [], buckets: [] });
+        S.cells.push(l); S.buckets.push(tiers[2]);
+      }
+    }
+    for (const [sk, S] of supers) {
+      const g = concatBuckets(S.buckets); if (!g) continue;
+      const mesh = new THREE.Mesh(g, this.mats[M_FOL]);
+      mesh.matrixAutoUpdate = false; mesh.updateMatrix(); mesh.name = 'w_farcell' + sk;
+      mesh.castShadow = false; mesh.receiveShadow = false; mesh.visible = false;
+      this.superCells.push({ mesh, cells: S.cells });
+      this.group.add(mesh);
     }
     for (const [b, mat, cast] of this._extra || []) {
       const g = b.build(); if (!g) continue;
       const mesh = new THREE.Mesh(g, this.mats[mat]);
       mesh.matrixAutoUpdate = false; mesh.updateMatrix();
-      mesh.receiveShadow = mat === M_GROUND; mesh.castShadow = cast;
+      mesh.receiveShadow = mat === M_GROUND; mesh.castShadow = cast; mesh.name = 'w_far';
       this.group.add(mesh); calls++;
     }
     this._buckets.clear(); this._extra = null;
@@ -2887,10 +3006,7 @@ export class World {
       this.pondMat = pm;
       const mesh = new THREE.Mesh(geo, pm); mesh.scale.set(P.rx, 1, P.rz); mesh.position.set(P.x, 0.05, P.z); mesh.receiveShadow = true;
       this.group.add(mesh);
-      // lily pads / island
-      const isl = new THREE.Mesh(new THREE.CylinderGeometry(4, 5, 0.6, 12), new THREE.MeshStandardMaterial({ color: '#5a8f3a', roughness: 1 }));
-      isl.position.set(P.x + 6, 0.1, P.z - 3); this.group.add(isl);
-      calls += 2;
+      calls += 1;
     }
     this.staticCalls = calls;
   }
@@ -3199,10 +3315,27 @@ export class World {
     this._tl.forEach((t, i) => { m.makeTranslation(t.x, t.y, t.z); im.setMatrixAt(i, m); im.setColorAt(i, new THREE.Color(0.1, 0.1, 0.1)); });
     im.instanceMatrix.needsUpdate = true;
     im.frustumCulled = false;
+    // only the lenses near the camera are packed into the first instance slots (see _packTrafficLights)
+    im.count = 0; this._tlSlots = []; this._tlPackAt = null;
     this.tlMesh = im;
     this.group.add(im);
     this._tlCol = { red: [new THREE.Color(6, 0.25, 0.15), new THREE.Color(0.25, 0.03, 0.02)], yellow: [new THREE.Color(6, 3.2, 0.2), new THREE.Color(0.25, 0.16, 0.02)], green: [new THREE.Color(0.2, 5, 1.4), new THREE.Color(0.02, 0.2, 0.06)] };
     this._tlState = new Array(n).fill('');
+  }
+
+  // pack the traffic-light lenses within R of the camera into the first instance slots (the rest are not drawn)
+  _packTrafficLights(cp, R) {
+    const im = this.tlMesh, m = _m4 || (_m4 = new THREE.Matrix4()), R2 = R * R, slots = this._tlSlots;
+    slots.length = 0;
+    for (let i = 0; i < this._tl.length; i++) {
+      const t = this._tl[i], dx = t.x - cp.x, dy = (t.y - cp.y) * 0.5, dz = t.z - cp.z;
+      if (dx * dx + dy * dy + dz * dz > R2) continue;
+      m.makeTranslation(t.x, t.y, t.z); im.setMatrixAt(slots.length, m);
+      slots.push(i); this._tlState[i] = ''; // force a colour write into the new slot
+    }
+    im.count = slots.length;
+    im.instanceMatrix.needsUpdate = true;
+    this._tlPackAt = (this._tlPackAt || new THREE.Vector3()).copy(cp);
   }
 
   _makeLampGlow() {
@@ -3243,10 +3376,7 @@ export class World {
     this._bloom = null;
     if (G.settings.quality === 'low') { G.post = null; return; }
     try {
-      const [{ EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }] = await Promise.all([
-        import('three/addons/postprocessing/EffectComposer.js'), import('three/addons/postprocessing/RenderPass.js'),
-        import('three/addons/postprocessing/UnrealBloomPass.js'), import('three/addons/postprocessing/OutputPass.js'),
-      ]);
+      const [{ EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }] = await POST_MODULES;
       const r = G.renderer;
       const size = r.getSize(new THREE.Vector2());
       // one render path day and night (no shader-variant doubling / hitch at dusk), MSAA target, pixel ratio
@@ -3530,7 +3660,7 @@ export class World {
     if (G.scene.fog) {
       G.scene.fog.color.copy(P.fog);
       if (low) { G.scene.fog.near = lerp(140, 80, night); G.scene.fog.far = lerp(720, 560, night); }
-      else { G.scene.fog.near = lerp(240, 90, night); G.scene.fog.far = lerp(1600, 950, night); }
+      else { G.scene.fog.near = lerp(300, 90, night); G.scene.fog.far = lerp(1800, 950, night); }
     }
     G.renderer.setClearColor(P.fog);
     // lights
@@ -3593,31 +3723,58 @@ export class World {
       this._bloom.threshold = lerp(1.25, 0.95, night);
       this._bloom.radius = lerp(0.4, 0.45, night);
     }
-    if (this._out) { this._out.uniforms.uSat.value = lerp(1.1, 1.04, night); this._out.uniforms.uVig.value = lerp(0.26, 0.4, night); }
+    // grading: punchy daylight, extra warmth / saturation through golden hour, slightly richer neon nights
+    if (this._out) { this._out.uniforms.uSat.value = lerp(1.16 + sunset * 0.06, 1.1, night); this._out.uniforms.uVig.value = lerp(0.26, 0.4, night); }
     // distance culling of small static detail (+ shadow casting only for small-detail cells near the shadow box)
     if (this.lod) {
       const cp = G.camera.position;
       const far = low ? 0.45 : 1;
-      const sc = this._shCenter, castR = this.shExt * 1.15;
+      const T = low ? LOD_LO : LOD_HI;
+      // fine cells cast only when their box overlaps the dynamic shadow box (+ margin for shadows falling into it)
+      const sc = this._shCenter, castH = this.shExt + 22;
+      // ... and are not entirely behind the camera (their shadows could not reach anything visible)
+      const fw = G.camera.getWorldDirection(_v3); let fl = Math.hypot(fw.x, fw.z); const fx = fl > 1e-3 ? fw.x / fl : 0, fz = fl > 1e-3 ? fw.z / fl : 0;
       for (const l of this.lod) {
-        const vis = l.c.distanceTo(cp) - l.r < l.d * far;
-        l.mesh.visible = vis;
-        if (l.fine) l.mesh.castShadow = !low && sc && Math.hypot(l.c.x - sc.x, l.c.z - sc.y) - l.r < castR;
+        if (l.ranges) {
+          const b = l.bb;
+          const dx = Math.max(b.min.x - cp.x, 0, cp.x - b.max.x), dy = Math.max(b.min.y - cp.y, 0, cp.y - b.max.y), dz = Math.max(b.min.z - cp.z, 0, cp.z - b.max.z);
+          const d = Math.sqrt(dx * dx + dy * dy + dz * dz), R = l.ranges;
+          let s = 0, e = 0;
+          if (d < T[0]) e = R[1]; else if (d < T[1]) { s = R[0]; e = R[1]; } else if (d < T[2]) { s = R[1]; e = R[2]; }
+          const vis = e > s;
+          l.mesh.visible = vis; l.d = d; l.s = s; l.e = e;
+          if (vis) l.mesh.geometry.setDrawRange(s, e - s);
+          const ahead = Math.max(b.min.x * fx, b.max.x * fx) + Math.max(b.min.z * fz, b.max.z * fz) - (cp.x * fx + cp.z * fz) > -25;
+          l.mesh.castShadow = vis && ahead && !low && !!sc && b.max.x > sc.x - castH && b.min.x < sc.x + castH && b.max.z > sc.y - castH && b.min.z < sc.y + castH;
+          // tiny props (benches, bins, AC units...) only cast within ~30 m of the player
+          l.shS = s;
+          if (l.mesh.castShadow && s < R[0] && Math.max(b.min.x - sc.x, 0, sc.x - b.max.x, b.min.z - sc.y, sc.y - b.max.z) > 30) l.shS = R[0];
+        } else l.mesh.visible = l.c.distanceTo(cp) - l.r < l.d * far;
+      }
+      for (const S of this.superCells) {
+        let all = true, any = false;
+        for (const c of S.cells) { if (c.d < T[1]) { all = false; break; } if (c.d < T[2]) any = true; }
+        const on = all && any;
+        S.mesh.visible = on;
+        if (on) for (const c of S.cells) c.mesh.visible = false;
       }
     }
     // traffic lights
     this._tlTimer -= dt;
     if (this.tlMesh && this._tlTimer <= 0) {
       this._tlTimer = 0.2;
+      const cp = G.camera.position, pk = this._tlPackAt;
+      if (!pk || Math.hypot(cp.x - pk.x, cp.z - pk.z) > 20 || Math.abs(cp.y - pk.y) > 40) this._packTrafficLights(cp, low ? 200 : 330);
       const names = ['red', 'yellow', 'green'];
       let dirty = false;
-      for (let i = 0; i < this._tl.length; i++) {
-        const t = this._tl[i];
+      const slots = this._tlSlots;
+      for (let j = 0; j < slots.length; j++) {
+        const i = slots[j], t = this._tl[i];
         const st = this.trafficLightState(t.node, t.axis);
         if (this._tlState[i] === st) continue;
         this._tlState[i] = st;
         const nm = names[t.k];
-        this.tlMesh.setColorAt(i, this._tlCol[nm][st === nm ? 0 : 1]);
+        this.tlMesh.setColorAt(j, this._tlCol[nm][st === nm ? 0 : 1]);
         dirty = true;
       }
       if (dirty) this.tlMesh.instanceColor.needsUpdate = true;
@@ -3630,13 +3787,13 @@ export class World {
     const K = this._keys || (this._keys = [
       { e: -1.0, zen: '#02040e', hor: '#0c1232', fog: '#0f1532', sun: '#000000', sunI: 0, hemiS: '#4e62a4', hemiG: '#1a1824', hemiI: 0.5 },
       { e: -0.2, zen: '#050a1f', hor: '#18214c', fog: '#161e42', sun: '#000000', sunI: 0, hemiS: '#5266a6', hemiG: '#1c1a26', hemiI: 0.5 },
-      { e: -0.07, zen: '#1c235a', hor: '#6e3f7c', fog: '#4e4072', sun: '#ff5a3a', sunI: 0, hemiS: '#7466b0', hemiG: '#2a2036', hemiI: 0.6 },
-      { e: 0.0, zen: '#33448e', hor: '#ff7c5e', fog: '#b48aa8', sun: '#ff7438', sunI: 1.2, hemiS: '#9488d2', hemiG: '#5a4048', hemiI: 0.9 },
-      { e: 0.08, zen: '#3b61b0', hor: '#ffa676', fog: '#c9a5b2', sun: '#ff9550', sunI: 2.5, hemiS: '#a4aee6', hemiG: '#6a5248', hemiI: 0.88 },
-      { e: 0.2, zen: '#3876cb', hor: '#ffd0a0', fog: '#d2c5c4', sun: '#ffc584', sunI: 3.2, hemiS: '#a2c0f2', hemiG: '#806a50', hemiI: 0.9 },
-      { e: 0.35, zen: '#3175cf', hor: '#d2e2ea', fog: '#c6d8e4', sun: '#ffe0ae', sunI: 3.5, hemiS: '#9fc2f8', hemiG: '#8a7658', hemiI: 0.8 },
-      { e: 0.5, zen: '#2a6fcc', hor: '#b6d8f0', fog: '#b9d5e9', sun: '#fff1da', sunI: 3.65, hemiS: '#9cc4ff', hemiG: '#8c7a5e', hemiI: 0.68 },
-      { e: 1.0, zen: '#1f62c4', hor: '#a4d0f0', fog: '#b2d3ea', sun: '#fffaf2', sunI: 3.75, hemiS: '#9cc4ff', hemiG: '#8c7a5e', hemiI: 0.66 },
+      { e: -0.07, zen: '#1c235a', hor: '#6e3f7c', fog: '#4e4072', sun: '#ff5a3a', sunI: 0, hemiS: '#7466b0', hemiG: '#2a2036', hemiI: 0.7 },
+      { e: 0.0, zen: '#34428a', hor: '#ff8550', fog: '#c08e8a', sun: '#ff7a34', sunI: 1.6, hemiS: '#a68cc0', hemiG: '#6a4840', hemiI: 1.3 },
+      { e: 0.08, zen: '#3a5fae', hor: '#ffa862', fog: '#d4aa98', sun: '#ff9845', sunI: 2.75, hemiS: '#b0aad6', hemiG: '#7a5a44', hemiI: 1.1 },
+      { e: 0.2, zen: '#3474c9', hor: '#ffd096', fog: '#d6c6b8', sun: '#ffc27a', sunI: 3.3, hemiS: '#a4c0ee', hemiG: '#86704e', hemiI: 0.95 },
+      { e: 0.35, zen: '#2c72cf', hor: '#cfe3ee', fog: '#c0d6e6', sun: '#ffe2ae', sunI: 3.55, hemiS: '#9cc0f6', hemiG: '#8e7856', hemiI: 0.76 },
+      { e: 0.5, zen: '#236bcc', hor: '#afd5f2', fog: '#b1d1ec', sun: '#fff0d4', sunI: 3.7, hemiS: '#98c0fc', hemiG: '#907c5a', hemiI: 0.64 },
+      { e: 1.0, zen: '#1a5ec6', hor: '#9dccf2', fog: '#a9cdec', sun: '#fff6e6', sunI: 3.8, hemiS: '#98c0fc', hemiG: '#907c5a', hemiI: 0.62 },
     ].map((k) => ({ ...k, zen: new THREE.Color(k.zen), hor: new THREE.Color(k.hor), fog: new THREE.Color(k.fog), sun: new THREE.Color(k.sun), hemiS: new THREE.Color(k.hemiS), hemiG: new THREE.Color(k.hemiG) })));
     const out = this._pal || (this._pal = { zen: new THREE.Color(), hor: new THREE.Color(), fog: new THREE.Color(), sun: new THREE.Color(), hemiS: new THREE.Color(), hemiG: new THREE.Color(), sunI: 0, hemiI: 0 });
     let i = 0; while (i < K.length - 2 && e > K[i + 1].e) i++;
@@ -3648,4 +3805,5 @@ export class World {
   }
 }
 const _tmpC = new THREE.Color();
-const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3();
+const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
+let _m4 = null;
