@@ -26,8 +26,79 @@ const progress = (pct, text) => {
   if (label && text) label.textContent = text;
 };
 
+// ---- WebGL: create the renderer with fallbacks ----
+// Some browsers/GPUs refuse the first set of context options (or have WebGL blocked for the
+// site after a GPU reset). Try progressively safer options before giving up, and remember a
+// failure so the next load starts in a light "safe mode".
+const SAFE_KEY = 'solrojo.safemode';
+function webglAvailable() {
+  try {
+    const c = document.createElement('canvas');
+    return !!(c.getContext('webgl2') || c.getContext('webgl') || c.getContext('experimental-webgl'));
+  } catch (e) { return false; }
+}
+function createRenderer(safe) {
+  const attempts = [
+    { antialias: true, powerPreference: 'high-performance' },
+    { antialias: false, powerPreference: 'default' },
+    { antialias: false, powerPreference: 'low-power', precision: 'mediump', stencil: false },
+  ];
+  if (safe) attempts.shift();
+  let lastErr = null;
+  for (let i = 0; i < attempts.length; i++) {
+    try {
+      const r = new THREE.WebGLRenderer(attempts[i]);
+      r.userData = { fallback: safe || i > 0 };
+      return r;
+    } catch (e) { lastErr = e; console.warn('[webgl] intento', i + 1, 'fallido:', e.message); }
+  }
+  const err = new Error((lastErr && lastErr.message) || 'WebGL no disponible');
+  err.code = 'NO_WEBGL';
+  throw err;
+}
+function showWebGLHelp(e) {
+  const brave = !!navigator.brave;
+  const nav = brave ? 'brave' : 'chrome';
+  const box = document.createElement('div');
+  box.id = 'webgl-help';
+  box.style.cssText = 'position:fixed;inset:0;z-index:99;display:flex;align-items:center;justify-content:center;background:rgba(20,6,32,.72);font-family:Barlow,system-ui,sans-serif;color:#fff;padding:16px';
+  box.innerHTML = `
+    <div style="max-width:620px;background:#2a0b3d;border:2px solid #ff5e6c;border-radius:14px;padding:24px 28px;box-shadow:0 10px 40px rgba(0,0,0,.5);line-height:1.45">
+      <h2 style="margin:0 0 8px;font-family:Anton,Impact,sans-serif;font-weight:400;letter-spacing:1px;font-size:30px;color:#ffb36b">Tu navegador no deja usar los gráficos 3D</h2>
+      <p style="margin:0 0 12px;opacity:.85">El juego necesita WebGL y el navegador lo ha bloqueado (${(e && e.message) || 'sin detalles'}). Suele arreglarse así:</p>
+      <ol style="margin:0 0 14px 20px;padding:0">
+        <li><b>Cierra el navegador del todo</b> (todas las ventanas) y vuelve a abrir el juego. Si la tarjeta gráfica se reinició, el navegador bloquea el 3D hasta que lo reinicias.</li>
+        <li>Activa la aceleración gráfica: abre <code style="background:#0006;padding:1px 5px;border-radius:4px">${nav}://settings/system</code>, enciende <b>«Usar aceleración gráfica cuando esté disponible»</b> y pulsa <b>Reiniciar</b>.</li>
+        <li>Si sigue igual, abre <code style="background:#0006;padding:1px 5px;border-radius:4px">${nav}://flags/#ignore-gpu-blocklist</code>, ponlo en <b>Enabled</b> y reinicia.</li>
+        <li>Puedes comprobarlo en <code style="background:#0006;padding:1px 5px;border-radius:4px">${nav}://gpu</code>: «WebGL» debe decir <i>Hardware accelerated</i>.</li>
+      </ol>
+      <button id="webgl-retry" style="font:600 18px 'Barlow Condensed',sans-serif;letter-spacing:.5px;padding:10px 18px;border:0;border-radius:8px;cursor:pointer;color:#2a0b3d;background:linear-gradient(90deg,#ffb36b,#ff5e6c)">Reintentar en modo ligero</button>
+    </div>`;
+  document.body.appendChild(box);
+  box.querySelector('#webgl-retry').onclick = () => {
+    try { sessionStorage.setItem(SAFE_KEY, '1'); } catch (err) {}
+    location.reload();
+  };
+}
+
 async function boot(hotData) {
-  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  let safe = false;
+  try { safe = sessionStorage.getItem(SAFE_KEY) === '1'; } catch (e) {}
+  if (!webglAvailable()) {
+    const err = new Error('Error creating WebGL context.'); err.code = 'NO_WEBGL'; throw err;
+  }
+  const renderer = createRenderer(safe);
+  if (renderer.userData.fallback) safe = true;
+  // GPU reset while playing: let three.js restore the context, and if it can't, offer a reload in safe mode
+  renderer.domElement.addEventListener('webglcontextlost', (ev) => {
+    ev.preventDefault();
+    try { sessionStorage.setItem(SAFE_KEY, '1'); } catch (err) {}
+    console.warn('[webgl] contexto perdido');
+    setTimeout(() => {
+      const gl = renderer.getContext();
+      if (gl && gl.isContextLost && gl.isContextLost()) showWebGLHelp(new Error('se perdió el contexto gráfico'));
+    }, 4000);
+  });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
   renderer.setSize(innerWidth, innerHeight);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -52,6 +123,7 @@ async function boot(hotData) {
   window.G = G; // handy for debugging / tests
   G.simSteps = +(new URLSearchParams(location.search).get('steps') || 1);
 
+  if (safe) { G.settings.quality = 'low'; G.safeMode = true; } // light mode after a WebGL failure (not saved)
   if (G.settings.quality === 'low') { renderer.setPixelRatio(1); renderer.shadowMap.enabled = false; }
   G.renderScale = renderer.getPixelRatio();
 
@@ -444,6 +516,10 @@ const start = (d) => boot(d || {}).catch((e) => {
   console.error('[boot]', e);
   const t = document.getElementById('load-text');
   if (t) t.textContent = 'Error al cargar: ' + e.message;
+  if (e && (e.code === 'NO_WEBGL' || /webgl/i.test(e.message || ''))) {
+    try { sessionStorage.setItem(SAFE_KEY, '1'); } catch (err) {}
+    showWebGLHelp(e);
+  }
 });
 if (window.claude?.hot?.ready) window.claude.hot.ready(start);
 else start(window.claude?.hot?.data ?? {});
