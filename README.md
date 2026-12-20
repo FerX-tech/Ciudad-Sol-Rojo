@@ -4,6 +4,12 @@ Juego original de mundo abierto en 3D (crimen y conducción) que funciona en el 
 
 Juegas como **Nico Varela**, un conductor de fugas que vuelve a Puerto Palmera: una ciudad costera con playa, puerto, rascacielos, barrio art déco con neones y un ciclo de día y noche.
 
+## Tráiler
+
+[![Tráiler de SOL ROJO: Puerto Palmera](media/trailer-poster.jpg)](https://ferx-tech.github.io/Ciudad-Sol-Rojo/media/trailer.mp4)
+
+**[▶ Ver el tráiler (91 s, 1080p)](https://ferx-tech.github.io/Ciudad-Sol-Rojo/media/trailer.mp4)**: todo lo que se ve son imágenes reales del juego, con música original. Cómo se hizo: [`trailer/`](trailer/STORYBOARD.md).
+
 ## Qué incluye
 - Ciudad generada por procedimientos: carreteras, semáforos, distritos, playa, océano animado y cielo con atardeceres.
 - Personaje animado: andar, correr, saltar, puñetazos, apuntar y disparar.

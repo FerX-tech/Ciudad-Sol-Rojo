@@ -1,0 +1,3754 @@
+{
+ "title": "SOL ROJO — Puerto Palmera · tráiler oficial (in-engine)",
+ "version": 1,
+ "output": {
+  "width": 1920,
+  "height": 1080,
+  "fps": 30,
+  "video": "H.264 MP4 (yuv420p)",
+  "audio": "AAC stereo 48 kHz",
+  "audioFile": "audio/trailer_mix_final.wav",
+  "audioNote": "trailer_mix_final.wav = trailer_mix.wav + the cold-open sting (bar 19 drop, 43.2-44.4, laid at 0.0) + end card lift; built by tools/make_final_audio.sh"
+ },
+ "tempo": {
+  "bpm": 100,
+  "beatSec": 0.6,
+  "barSec": 2.4,
+  "timeSignature": "4/4",
+  "bars": 38,
+  "beats": 152,
+  "totalSec": 91.2,
+  "key": "A minor (same family as the in-game Neón FM synthwave)"
+ },
+ "conventions": {
+  "units": "metres, Y up, ground y=0, ocean surface y=-0.6",
+  "heading": "radians, 0 = +Z, forward = (sin h, 0, cos h); PI/2 = +X (east), -PI/2 = west, PI = south",
+  "lanes": "drive on the right; lane offset 3 m from the road centre (+3.4 m outer lane on 18 m roads). Northbound uses x = roadX-3 (-6.4 outer); southbound x = roadX+3; eastbound z = roadZ+3; westbound z = roadZ-3",
+  "frames": "30 fps: frame = round(sec*30); every shot boundary is on a beat (multiples of 0.6 s = 18 frames)",
+  "hour": "G.time.hour, freeze with G.time.daySpeed = 0; sunrise 6:30 in +x over the sea, sunset 19:30 in -x behind the hills; 20.0-20.4 = blue hour (best neon + purple sky); >21 gets very dark"
+ },
+ "globalSetup": [
+  "G.autoPause=false; G.setPhase(\"playing\"); G.time.daySpeed=0",
+  "hide HUD: #hud {display:none}",
+  "hide mission markers (yellow cylinders) and shell collectibles but keep G.missions.boat (it lives in the same fx.root group)",
+  "G.player.invuln large during action shots; police.clear(true) between shots",
+  "camera: call G.cameraRig.setCinematic(pos, look, fov, true) EVERY frame (snap=true bypasses the rig smoothing) and set G.cameraRig.fov directly",
+  "set G.settings.quality \"high\"; render at the final resolution or 1280x720 then upscale (SwiftShader ~0.5-3 s/frame)",
+  "persistent:true on every scripted vehicle/ped; remove them after the shot"
+ ],
+ "sections": [
+  {
+   "id": "cold_open",
+   "start": 0.0,
+   "end": 14.4,
+   "bars": "1-6",
+   "beats": [
+    0,
+    24
+   ],
+   "music": "ambient intro, no drums"
+  },
+  {
+   "id": "city",
+   "start": 14.4,
+   "end": 38.4,
+   "bars": "7-16",
+   "beats": [
+    24,
+    64
+   ],
+   "music": "half-time groove, arp enters at bar 11 (24.0)"
+  },
+  {
+   "id": "riser",
+   "start": 38.4,
+   "end": 43.2,
+   "bars": "17-18",
+   "beats": [
+    64,
+    72
+   ],
+   "music": "snare roll + noise riser, cut at 42.6"
+  },
+  {
+   "id": "drop",
+   "start": 43.2,
+   "end": 76.8,
+   "bars": "19-32",
+   "beats": [
+    72,
+    128
+   ],
+   "music": "full beat, 3 x 4-bar phrases + 2-bar final build"
+  },
+  {
+   "id": "silence",
+   "start": 76.8,
+   "end": 79.2,
+   "bars": "33",
+   "beats": [
+    128,
+    132
+   ],
+   "music": "silence"
+  },
+  {
+   "id": "logo",
+   "start": 79.2,
+   "end": 84.0,
+   "bars": "34-35",
+   "beats": [
+    132,
+    140
+   ],
+   "music": "logo sting + sustained chord"
+  },
+  {
+   "id": "end_card",
+   "start": 84.0,
+   "end": 91.2,
+   "bars": "36-38",
+   "beats": [
+    140,
+    152
+   ],
+   "music": "outro pad, final bell 90.0, fade 90.4-91.2"
+  }
+ ],
+ "shots": [
+  {
+   "id": "s01_amanecer_mar",
+   "section": "cold_open",
+   "start": 0.0,
+   "end": 4.8,
+   "beatStart": 0.0,
+   "beatEnd": 8.0,
+   "bars": "1-2",
+   "duration": 4.8,
+   "hour": 6.68,
+   "location": {
+    "name": "Mar frente a Playa Coral (al este del Muelle del Sol)",
+    "district": "Playa Coral",
+    "center": [
+     490,
+     -0.6,
+     148
+    ],
+    "note": "camera ~1.5 m over the ocean surface (y=-0.6); sun rises in +x, slightly -z"
+   },
+   "camera": {
+    "type": "spline",
+    "ease": "sineInOut",
+    "keys": [
+     {
+      "t": 0,
+      "pos": [
+       476,
+       1.3,
+       154
+      ],
+      "look": [
+       640,
+       4,
+       104
+      ],
+      "fov": 46
+     },
+     {
+      "t": 4.8,
+      "pos": [
+       490,
+       1.7,
+       148
+      ],
+      "look": [
+       640,
+       5,
+       100
+      ],
+      "fov": 43
+     }
+    ],
+    "shake": 0
+   },
+   "subject": {
+    "what": "sunrise over the sea, sailboats at (505,75),(528,118),(600,140), pier silhouette on the left",
+    "player": "hidden, parked at (430,150)"
+   },
+   "action": [
+    "freeze time (daySpeed 0)",
+    "no vehicles or peds needed (offshore)"
+   ],
+   "look": "warm peach/pink sky, sun glitter path; grade: lift shadows slightly, gentle bloom",
+   "letterbox": true,
+   "transitionIn": "fade from black 1.2-2.4 (after the cold-open flash-forward 0.0-1.2)",
+   "transitionOut": "hard cut on wave crash (4.8)",
+   "text": [
+    "T1"
+   ],
+   "optional": false,
+   "fallback": null,
+   "risk": "low",
+   "ref": [
+    "ref/A_dawn_ocean.jpg"
+   ]
+  },
+  {
+   "id": "s02_muelle_vacio",
+   "section": "cold_open",
+   "start": 4.8,
+   "end": 9.6,
+   "beatStart": 8.0,
+   "beatEnd": 16.0,
+   "bars": "3-4",
+   "duration": 4.8,
+   "hour": 6.75,
+   "location": {
+    "name": "Muelle del Sol (pier x 455-585, z 90-102)",
+    "district": "Playa Coral",
+    "center": [
+     520,
+     0.05,
+     96
+    ]
+   },
+   "camera": {
+    "type": "spline",
+    "ease": "linear",
+    "keys": [
+     {
+      "t": 0,
+      "pos": [
+       462,
+       2.0,
+       96.5
+      ],
+      "look": [
+       585,
+       2.4,
+       93
+      ],
+      "fov": 44
+     },
+     {
+      "t": 4.8,
+      "pos": [
+       474,
+       2.0,
+       96.2
+      ],
+      "look": [
+       585,
+       2.4,
+       93
+      ],
+      "fov": 42
+     }
+    ],
+    "shake": 0,
+    "note": "slow push along the deck, deck height y=0.05; lamps at x=469,489,...,569; ice-cream kiosk at x 571-579"
+   },
+   "subject": {
+    "what": "empty pier at sunrise, pier lamps still lit, two sailboats framing",
+    "player": "hidden"
+   },
+   "action": [
+    "remove all non-persistent peds within 80 m of (520,96) every frame (the pier has joggers)"
+   ],
+   "look": "symmetrical composition, horizon at lower third",
+   "letterbox": true,
+   "transitionIn": "hard cut",
+   "transitionOut": "cross-dissolve 0.6 s centred on 9.6",
+   "text": [],
+   "optional": false,
+   "fallback": null,
+   "risk": "low",
+   "ref": [
+    "ref/C_dawn_pier.jpg"
+   ]
+  },
+  {
+   "id": "s03_bulevar_vacio",
+   "section": "cold_open",
+   "start": 9.6,
+   "end": 14.4,
+   "beatStart": 16.0,
+   "beatEnd": 24.0,
+   "bars": "5-6",
+   "duration": 4.8,
+   "hour": 6.9,
+   "location": {
+    "name": "Bulevar del Mar (x=385, 18 m wide) looking north from z=-140",
+    "district": "Barrio Art Déco",
+    "center": [
+     385,
+     0,
+     -60
+    ]
+   },
+   "camera": {
+    "type": "spline",
+    "ease": "sineOut",
+    "keys": [
+     {
+      "t": 0,
+      "pos": [
+       384.5,
+       0.9,
+       -140
+      ],
+      "look": [
+       386,
+       3,
+       60
+      ],
+      "fov": 38
+     },
+     {
+      "t": 4.8,
+      "pos": [
+       384.5,
+       1.1,
+       -118
+      ],
+      "look": [
+       386,
+       3,
+       60
+      ],
+      "fov": 36
+     }
+    ],
+    "shake": 0,
+    "note": "camera on the centre line, ~1 m high, telephoto; palms of the promenade on the right, deco hotels + MANGO COLA/HOTEL signs on the left"
+   },
+   "subject": {
+    "what": "empty boulevard at dawn",
+    "player": "hidden",
+    "vehicles": "OPTIONAL: hero car appears far north at 12.6 s: spawn at (388,150) heading PI (southbound lane x=388), AI drive south at 22 m/s, headlights on; it is a small light in the distance by 14.4"
+   },
+   "action": [
+    "remove all non-persistent vehicles & peds within 250 m of the camera every frame (empty city)"
+   ],
+   "look": "pink dawn, long shadows; the only movement is a bird and the traffic lights changing",
+   "letterbox": true,
+   "transitionIn": "cross-dissolve",
+   "transitionOut": "hard cut on first kick (14.4)",
+   "text": [],
+   "optional": false,
+   "fallback": null,
+   "risk": "low",
+   "ref": [
+    "ref/B_dawn_boulevard.jpg"
+   ]
+  },
+  {
+   "id": "s04_skyline_dorado",
+   "section": "city",
+   "start": 14.4,
+   "end": 19.2,
+   "beatStart": 24.0,
+   "beatEnd": 32.0,
+   "bars": "7-8",
+   "duration": 4.8,
+   "hour": 18.85,
+   "location": {
+    "name": "Offshore aerial of the downtown skyline (tallest tower at (41.5,-41.5) h=235)",
+    "district": "Playa Coral / Centro Financiero",
+    "center": [
+     60,
+     70,
+     -20
+    ]
+   },
+   "camera": {
+    "type": "spline",
+    "ease": "sineInOut",
+    "keys": [
+     {
+      "t": 0,
+      "pos": [
+       560,
+       32,
+       70
+      ],
+      "look": [
+       20,
+       70,
+       -10
+      ],
+      "fov": 42
+     },
+     {
+      "t": 4.8,
+      "pos": [
+       505,
+       46,
+       20
+      ],
+      "look": [
+       20,
+       72,
+       -20
+      ],
+      "fov": 40
+     }
+    ],
+    "shake": 0,
+    "note": "drone push-in + crane up; beach, boulevard hotels and the glass towers backlit by the low sun"
+   },
+   "subject": {
+    "what": "Puerto Palmera at golden hour",
+    "player": "hidden at (380,0) so streaming/shadows centre on the coast"
+   },
+   "action": [
+    "ambient traffic ON (tiny cars on the boulevard add life)"
+   ],
+   "look": "golden backlight, warm haze; slight orange-teal grade",
+   "letterbox": true,
+   "transitionIn": "hard cut on kick",
+   "transitionOut": "hard cut",
+   "text": [
+    "T2a",
+    "T2b"
+   ],
+   "optional": false,
+   "fallback": null,
+   "risk": "low",
+   "ref": [
+    "ref/D_golden_skyline.jpg"
+   ]
+  },
+  {
+   "id": "s05_nico_paseo",
+   "section": "city",
+   "start": 19.2,
+   "end": 22.8,
+   "beatStart": 32.0,
+   "beatEnd": 38.0,
+   "bars": "9-10",
+   "duration": 3.6,
+   "hour": 19.0,
+   "location": {
+    "name": "Promenade (paseo) walking strip x=397.5, z 66 -> 59",
+    "district": "Barrio Art Déco",
+    "center": [
+     397.5,
+     0,
+     62
+    ]
+   },
+   "camera": {
+    "type": "tracking",
+    "ease": "linear",
+    "keys": [
+     {
+      "t": 0,
+      "pos": [
+       398.6,
+       1.65,
+       62.5
+      ],
+      "look": [
+       397.6,
+       1.55,
+       66
+      ],
+      "fov": 35
+     },
+     {
+      "t": 3.6,
+      "pos": [
+       398.6,
+       1.65,
+       55.3
+      ],
+      "look": [
+       397.6,
+       1.55,
+       58.8
+      ],
+      "fov": 35
+     }
+    ],
+    "shake": 0.05,
+    "note": "reverse tracking shot in front of Nico, camera keeps 3.5 m ahead at chest height"
+   },
+   "subject": {
+    "what": "NICO VARELA (player model, floral shirt) walks toward camera, calm, looking around",
+    "player": "walk south from (397.5,66) to (397.5,58.8) at ~2 m/s (walk, no sprint); heading PI"
+   },
+   "action": [
+    "drive the walk with injected input (G.input.axis -> {x:0,y:1} with cameraRig.yaw so forward is -z) in phase playing; fallback: set player.position each frame + player.velocity=(0,0,-2) so the walk cycle plays",
+    "clear peds within 8 m of the path"
+   ],
+   "look": "backlit rim from the low sun on the left; red/white wave paving, palms and boulevard hotels behind",
+   "letterbox": true,
+   "transitionIn": "hard cut",
+   "transitionOut": "hard cut (stinger)",
+   "text": [
+    "L0"
+   ],
+   "optional": false,
+   "fallback": null,
+   "risk": "low",
+   "ref": [
+    "ref/v_nico_close.jpg"
+   ]
+  },
+  {
+   "id": "s06_tito_taller",
+   "section": "city",
+   "start": 22.8,
+   "end": 25.2,
+   "beatStart": 38.0,
+   "beatEnd": 42.0,
+   "bars": "10-11",
+   "duration": 2.4,
+   "hour": 18.9,
+   "location": {
+    "name": "Taller de Tito Brava (place garage (-200,-331.2), marker m_tito (-194,-331.2))",
+    "district": "Zona Industrial / Villa Hibisco edge",
+    "center": [
+     -197,
+     0,
+     -330
+    ]
+   },
+   "camera": {
+    "type": "push",
+    "ease": "sineOut",
+    "keys": [
+     {
+      "t": 0,
+      "pos": [
+       -192.0,
+       0.95,
+       -325.8
+      ],
+      "look": [
+       -195.7,
+       2.25,
+       -330.7
+      ],
+      "fov": 40
+     },
+     {
+      "t": 2.4,
+      "pos": [
+       -192.6,
+       0.9,
+       -326.4
+      ],
+      "look": [
+       -195.7,
+       2.3,
+       -330.7
+      ],
+      "fov": 35
+     }
+    ],
+    "shake": 0,
+    "editorNote": "keys changed by the editor after the animatic; original: [{\"t\": 0, \"pos\": [-189, 1.4, -323], \"look\": [-197, 1.5, -331], \"fov\": 40}, {\"t\": 2.4, \"pos\": [-190.5, 1.3, -322], \"look\": [-197, 1.6, -331], \"fov\": 36}]",
+    "polishNote": "polish pass (critic 6.5/10): keys changed; previous: [{\"t\": 0, \"pos\": [-191.8, 1.3, -325.6], \"look\": [-196.4, 1.75, -330.2], \"fov\": 40}, {\"t\": 2.4, \"pos\": [-192.3, 1.25, -326.1], \"look\": [-196.4, 1.8, -330.2], \"fov\": 37}]"
+   },
+   "subject": {
+    "what": "TITO BRAVA (blue overalls, red cap) wiping his hands next to an orange \"Toro Bravo V8\"",
+    "npcs": [
+     {
+      "role": "tito",
+      "kind": "ped",
+      "x": -196,
+      "z": -330,
+      "heading": 0.8,
+      "idle": "hang",
+      "look": {
+       "female": false,
+       "scale": 1.0,
+       "gT": 1.18,
+       "gH": 1.08,
+       "skin": "#8d5a3b",
+       "hair": "#2a1a10",
+       "hairStyle": "S",
+       "shirt": "#2f4a7a",
+       "sleeve": true,
+       "longSleeve": false,
+       "pants": "#2f4a7a",
+       "shorts": false,
+       "dress": false,
+       "dressCol": "#ff7aa2",
+       "shoe": "#3b2416",
+       "hat": "cap",
+       "hatCol": "#e3122d",
+       "glasses": false,
+       "bandana": false,
+       "bag": false,
+       "bagCol": "#2a1e16",
+       "towel": false,
+       "towelCol": "#ffffff",
+       "walk": 1.3,
+       "face": "#24160f",
+       "glassCol": "#101114",
+       "arch": "worker"
+      }
+     }
+    ],
+    "vehicles": [
+     {
+      "type": "muscle",
+      "modelName": "Toro Bravo V8",
+      "x": -203,
+      "z": -327,
+      "heading": 0.3,
+      "color": "#f08a24",
+      "persistent": true
+     }
+    ]
+   },
+   "action": [
+    "spawn Tito with npcs.spawnPed(x,z,{kind:\"ped\",look,persistent:true,idle:\"hang\",state:\"idle\",heading})",
+    "hide the yellow mission marker cylinder at m_tito"
+   ],
+   "look": "\"TALLER BRAVA\" sign top right, low sun, long shadows, hills behind",
+   "letterbox": true,
+   "transitionIn": "hard cut",
+   "transitionOut": "whip pan right 0.2 s (25.1-25.3) + whoosh",
+   "text": [
+    "L1"
+   ],
+   "optional": false,
+   "fallback": null,
+   "risk": "low",
+   "ref": [
+    "ref/t_tito.jpg",
+    "ref/J_garage_tito.jpg"
+   ]
+  },
+  {
+   "id": "s07_ramos_comisaria",
+   "section": "city",
+   "start": 25.2,
+   "end": 27.6,
+   "beatStart": 42.0,
+   "beatEnd": 46.0,
+   "bars": "11-12",
+   "duration": 2.4,
+   "hour": 19.7,
+   "location": {
+    "name": "Comisaría Central (place policeStation (-120,-88.2), facade faces +z)",
+    "district": "Centro (west)",
+    "center": [
+     -120,
+     0,
+     -86
+    ]
+   },
+   "camera": {
+    "type": "push",
+    "ease": "sineOut",
+    "keys": [
+     {
+      "t": 0,
+      "pos": [
+       -117.3,
+       1.5,
+       -82.2
+      ],
+      "look": [
+       -120,
+       1.65,
+       -86
+      ],
+      "fov": 38
+     },
+     {
+      "t": 2.4,
+      "pos": [
+       -117.8,
+       1.45,
+       -82.9
+      ],
+      "look": [
+       -120,
+       1.7,
+       -86
+      ],
+      "fov": 34
+     }
+    ],
+    "shake": 0,
+    "editorNote": "keys changed by the editor after the animatic; original: [{\"t\": 0, \"pos\": [-115, 1.6, -79], \"look\": [-120, 1.7, -86], \"fov\": 40}, {\"t\": 2.4, \"pos\": [-116, 1.55, -80.5], \"look\": [-120, 1.75, -86], \"fov\": 34}]"
+   },
+   "subject": {
+    "what": "INSPECTOR RAMOS (tan suit, hat, dark glasses) waits on the steps; a patrol car beside him with lights flashing",
+    "npcs": [
+     {
+      "role": "ramos",
+      "kind": "ped",
+      "x": -120,
+      "z": -86,
+      "heading": 0.5,
+      "idle": "hang",
+      "look": {
+       "female": false,
+       "scale": 1.04,
+       "gT": 1.1,
+       "gH": 1.0,
+       "skin": "#d6a77a",
+       "hair": "#5a5550",
+       "hairStyle": "S",
+       "shirt": "#c9b79c",
+       "sleeve": true,
+       "longSleeve": true,
+       "pants": "#5b4a35",
+       "shorts": false,
+       "dress": false,
+       "dressCol": "#ff7aa2",
+       "shoe": "#3b2416",
+       "hat": "sunhat",
+       "hatCol": "#4a3b2a",
+       "glasses": true,
+       "bandana": false,
+       "bag": false,
+       "bagCol": "#2a1e16",
+       "towel": false,
+       "towelCol": "#ffffff",
+       "walk": 1.3,
+       "face": "#24160f",
+       "glassCol": "#101114",
+       "arch": "business"
+      }
+     }
+    ],
+    "vehicles": [
+     {
+      "type": "police",
+      "x": -108,
+      "z": -80,
+      "heading": 0,
+      "sirenOn": true,
+      "persistent": true,
+      "driver": null
+     }
+    ]
+   },
+   "action": [
+    "siren lights only (siren audio is the score's job here)"
+   ],
+   "look": "dusk: \"Comisaría Central\" sign with the star, red/blue wash on the facade",
+   "letterbox": true,
+   "transitionIn": "whip pan in",
+   "transitionOut": "whip pan right 0.2 s (27.5-27.7) + whoosh",
+   "text": [
+    "L2"
+   ],
+   "optional": false,
+   "fallback": null,
+   "risk": "low",
+   "ref": [
+    "ref/s_ramos.jpg"
+   ]
+  },
+  {
+   "id": "s08_marisol_cine",
+   "section": "city",
+   "start": 27.6,
+   "end": 30.0,
+   "beatStart": 46.0,
+   "beatEnd": 50.0,
+   "bars": "12-13",
+   "duration": 2.4,
+   "hour": 20.2,
+   "location": {
+    "name": "Cine Coral (place cinema (311.8,278.5), marker m_marisol (311.8,285.5))",
+    "district": "Barrio Art Déco",
+    "center": [
+     311.8,
+     0,
+     285.5
+    ]
+   },
+   "camera": {
+    "type": "push",
+    "ease": "sineOut",
+    "keys": [
+     {
+      "t": 0,
+      "pos": [
+       314.84,
+       1.5,
+       287.78
+      ],
+      "look": [
+       311.59,
+       1.5,
+       285.78
+      ],
+      "fov": 36
+     },
+     {
+      "t": 2.4,
+      "pos": [
+       313.96,
+       1.5,
+       287.12
+      ],
+      "look": [
+       311.6,
+       1.52,
+       285.8
+      ],
+      "fov": 31
+     }
+    ],
+    "shake": 0,
+    "note": "camera stands on Calle Coral (x=320, 12 m wide); the lit CINE CORAL marquee lines up behind her",
+    "editorNote": "keys changed by the editor after the animatic; original: [{\"t\": 0, \"pos\": [322.5, 1.4, 293.5], \"look\": [311.8, 1.55, 285.5], \"fov\": 36}, {\"t\": 2.4, \"pos\": [320, 1.45, 291.5], \"look\": [311.8, 1.6, 285.5], \"fov\": 32}]",
+    "polishNote": "polish pass (critic 6.5/10): keys changed; previous: [{\"t\": 0, \"pos\": [316.6, 1.25, 289.1], \"look\": [311.8, 1.75, 285.5], \"fov\": 40}, {\"t\": 2.4, \"pos\": [315.7, 1.25, 288.4], \"look\": [311.8, 1.75, 285.5], \"fov\": 36}]"
+   },
+   "subject": {
+    "what": "MARISOL «LA JEFA» DUARTE (hot-pink suit, sunglasses, white handbag) under the neon",
+    "npcs": [
+     {
+      "role": "marisol",
+      "kind": "ped",
+      "x": 311.8,
+      "z": 285.5,
+      "heading": 1.5708,
+      "idle": "hang",
+      "look": {
+       "female": true,
+       "scale": 0.98,
+       "gT": 0.9,
+       "gH": 1.03,
+       "skin": "#b9825a",
+       "hair": "#140b08",
+       "hairStyle": "L",
+       "shirt": "#ff3d8b",
+       "sleeve": true,
+       "longSleeve": true,
+       "pants": "#ff3d8b",
+       "shorts": false,
+       "dress": false,
+       "dressCol": "#ff7aa2",
+       "shoe": "#f4f1ea",
+       "hat": null,
+       "hatCol": "#222222",
+       "glasses": true,
+       "bandana": false,
+       "bag": true,
+       "bagCol": "#f4f1ea",
+       "towel": false,
+       "towelCol": "#ffffff",
+       "walk": 1.3,
+       "face": "#24160f",
+       "glassCol": "#101114",
+       "arch": "business"
+      }
+     }
+    ]
+   },
+   "action": [
+    "hide the mission marker at m_marisol",
+    "clear ambient peds within 15 m"
+   ],
+   "look": "blue hour + neon; she is half silhouette, pink suit glowing",
+   "letterbox": true,
+   "transitionIn": "whip pan in",
+   "transitionOut": "hard cut",
+   "text": [
+    "L3"
+   ],
+   "optional": false,
+   "fallback": null,
+   "risk": "low",
+   "ref": [
+    "ref/f_marisol_cine.jpg",
+    "ref/H_cinema_night.jpg"
+   ]
+  },
+  {
+   "id": "s09_tiburones_puerto",
+   "section": "city",
+   "start": 30.0,
+   "end": 34.8,
+   "beatStart": 50.0,
+   "beatEnd": 58.0,
+   "bars": "13-15",
+   "duration": 4.8,
+   "hour": 19.3,
+   "location": {
+    "name": "Puerto de Carga gate (place port (151,-408.2)); camera on the north sidewalk of Calle Ostra (z=-400)",
+    "district": "Puerto de Carga",
+    "center": [
+     156,
+     0,
+     -405
+    ]
+   },
+   "camera": {
+    "type": "push",
+    "ease": "sineInOut",
+    "keys": [
+     {
+      "t": 0,
+      "pos": [
+       148.5,
+       0.5,
+       -396.5
+      ],
+      "look": [
+       155.6,
+       1.6,
+       -409.2
+      ],
+      "fov": 32
+     },
+     {
+      "t": 4.8,
+      "pos": [
+       154.9,
+       0.5,
+       -403.6
+      ],
+      "look": [
+       155.1,
+       1.55,
+       -409.2
+      ],
+      "fov": 27
+     }
+    ],
+    "shake": 0.05,
+    "note": "lateral dolly; containers, crane silhouettes and pink sky behind the gang",
+    "editorNote": "keys changed by the editor after the animatic; original: [{\"t\": 0, \"pos\": [140, 1.2, -393], \"look\": [152, 1.4, -409], \"fov\": 42}, {\"t\": 4.8, \"pos\": [148, 1.2, -393], \"look\": [157, 1.5, -409], \"fov\": 40}]",
+    "polishNote": "polish pass (critic 6.5/10): keys changed; previous: [{\"t\": 0, \"pos\": [142, 1.0, -395], \"look\": [155, 1.2, -409.5], \"fov\": 24}, {\"t\": 4.8, \"pos\": [149, 1.0, -395], \"look\": [158, 1.3, -409.5], \"fov\": 22}]"
+   },
+   "subject": {
+    "what": "LOS TIBURONES (teal bandanas) line up at the port fence, arms crossed, one with a submachine gun",
+    "npcs": [
+     {
+      "role": "gang",
+      "kind": "gang",
+      "x": 151,
+      "z": -409.5,
+      "heading": -0.389,
+      "idle": "hang",
+      "weapon": "pistol"
+     },
+     {
+      "role": "gang",
+      "kind": "gang",
+      "x": 155,
+      "z": -409.5,
+      "heading": -0.512,
+      "idle": "hang",
+      "weapon": "smg"
+     },
+     {
+      "role": "gang",
+      "kind": "gang",
+      "x": 159,
+      "z": -409.5,
+      "heading": -0.605,
+      "idle": "hang",
+      "weapon": "pistol"
+     },
+     {
+      "role": "gang",
+      "kind": "gang",
+      "x": 163,
+      "z": -409.5,
+      "heading": -0.677,
+      "idle": "hang",
+      "weapon": "pistol"
+     }
+    ]
+   },
+   "action": [
+    "spawn with kind:\"gang\", persistent, NOT hostile yet",
+    "verified: (151..163,-409.5) is sidewalk and peds render there",
+    "shot doctor (final pass): gang faces the dolly (heading toward the camera, 70 %), re-asserted every frame; moving traffic on Calle Ostra cleared (a car crossed the frame)"
+   ],
+   "look": "sunset, cool violet shade on the gang, warm sky",
+   "letterbox": true,
+   "transitionIn": "hard cut",
+   "transitionOut": "hard cut",
+   "text": [
+    "T4"
+   ],
+   "optional": false,
+   "fallback": "use the verified empty port shot: camera [490,10,-380] -> look [440,20,-480], fov 48, hour 19.3 (cranes against the sunset, ref/b_port_sunset.jpg)",
+   "risk": "medium",
+   "ref": [
+    "ref/w_port_gate_shootout.jpg",
+    "ref/b_port_sunset.jpg"
+   ]
+  },
+  {
+   "id": "s10_nico_sube_al_coche",
+   "section": "city",
+   "start": 34.8,
+   "end": 38.4,
+   "beatStart": 58.0,
+   "beatEnd": 64.0,
+   "bars": "15-16",
+   "duration": 3.6,
+   "hour": 19.8,
+   "location": {
+    "name": "Apartamentos Miramar / piso franco (248.2,114), facade faces -x onto Calle Flamenco (x=240)",
+    "district": "Barrio Art Déco",
+    "center": [
+     244,
+     0,
+     110
+    ]
+   },
+   "camera": {
+    "type": "push",
+    "ease": "sineInOut",
+    "keys": [
+     {
+      "t": 0,
+      "pos": [
+       236.5,
+       0.7,
+       101
+      ],
+      "look": [
+       243,
+       1.0,
+       108.5
+      ],
+      "fov": 40
+     },
+     {
+      "t": 3.6,
+      "pos": [
+       237.2,
+       0.75,
+       102
+      ],
+      "look": [
+       243,
+       1.1,
+       108.5
+      ],
+      "fov": 37
+     }
+    ],
+    "shake": 0
+   },
+   "subject": {
+    "what": "Nico walks out of the building to the red Relámpago GT, opens the door and gets in; headlights snap on",
+    "vehicles": [
+     {
+      "type": "sports",
+      "modelName": "Relámpago GT",
+      "color": "#e01e37",
+      "id": "hero",
+      "x": 243.0,
+      "z": 108,
+      "heading": 3.141592653589793,
+      "persistent": true
+     }
+    ],
+    "player": "start (247,114) -> walk to driver door; player.enterVehicle(hero) at 36.0 s; hero.lightsOn forced on at 37.4 s"
+   },
+   "action": [
+    "hide BOTH mission markers here (piso franco + Marisol \"Vuelta a casa\") and the save marker",
+    "engine start SFX at 37.6"
+   ],
+   "look": "dusk, \"APARTAMENTOS MIRAMAR\" sign and CAFÉ BRISA neon; car paint catching the sky",
+   "letterbox": true,
+   "transitionIn": "hard cut",
+   "transitionOut": "hard cut (riser starts)",
+   "text": [
+    "Q1"
+   ],
+   "optional": false,
+   "fallback": null,
+   "risk": "low",
+   "ref": [
+    "ref/G_safehouse.jpg"
+   ]
+  },
+  {
+   "id": "s11_cañon_centro",
+   "section": "riser",
+   "start": 38.4,
+   "end": 40.8,
+   "beatStart": 64.0,
+   "beatEnd": 68.0,
+   "bars": "17",
+   "duration": 2.4,
+   "hour": 20.15,
+   "location": {
+    "name": "Avenida Central (x=0, 18 m) looking north through the downtown canyon",
+    "district": "Centro Financiero",
+    "center": [
+     0,
+     0,
+     -100
+    ]
+   },
+   "camera": {
+    "type": "crane",
+    "ease": "sineIn",
+    "keys": [
+     {
+      "t": 0,
+      "pos": [
+       -3,
+       1.5,
+       -150
+      ],
+      "look": [
+       0,
+       10,
+       0
+      ],
+      "fov": 50
+     },
+     {
+      "t": 2.4,
+      "pos": [
+       -3,
+       6,
+       -130
+      ],
+      "look": [
+       0,
+       60,
+       40
+      ],
+      "fov": 46
+     }
+    ],
+    "shake": 0
+   },
+   "subject": {
+    "what": "towers lighting up, blue-hour sky between them",
+    "player": "hidden at (0,-60)"
+   },
+   "action": [
+    "light traffic only"
+   ],
+   "look": "deep blue / violet sky, warm windows, neon shop strips at street level",
+   "letterbox": true,
+   "transitionIn": "hard cut",
+   "transitionOut": "hard cut",
+   "text": [
+    "T5"
+   ],
+   "optional": false,
+   "fallback": null,
+   "risk": "low",
+   "ref": [
+    "ref/M_downtown_canyon.jpg"
+   ]
+  },
+  {
+   "id": "s12_escape_rugido",
+   "section": "riser",
+   "start": 40.8,
+   "end": 42.6,
+   "beatStart": 68.0,
+   "beatEnd": 71.0,
+   "bars": "17-18",
+   "duration": 1.8,
+   "hour": 20.1,
+   "location": {
+    "name": "Avenida Libertad eastbound lane (z=+3) near x=196",
+    "district": "Barrio Art Déco",
+    "center": [
+     196,
+     0,
+     3
+    ]
+   },
+   "camera": {
+    "type": "static_push",
+    "ease": "sineIn",
+    "keys": [
+     {
+      "t": 0,
+      "pos": [
+       192.6,
+       0.45,
+       4.3
+      ],
+      "look": [
+       195,
+       0.5,
+       3.2
+      ],
+      "fov": 34
+     },
+     {
+      "t": 1.8,
+      "pos": [
+       193.0,
+       0.45,
+       4.1
+      ],
+      "look": [
+       195,
+       0.5,
+       3.2
+      ],
+      "fov": 31
+     }
+    ],
+    "shake": 0.1,
+    "note": "close on the rear quarter / exhaust of the hero car"
+   },
+   "subject": {
+    "what": "hero car revving on the spot; exhaust backfire pops",
+    "vehicles": [
+     {
+      "type": "sports",
+      "modelName": "Relámpago GT",
+      "color": "#e01e37",
+      "id": "hero",
+      "x": 196,
+      "z": 3,
+      "heading": 1.5707963267948966,
+      "persistent": true,
+      "driver": "player"
+     }
+    ]
+   },
+   "action": [
+    "trigger G.vehicles._backfire(hero) at 41.4 and 42.0 (beat-synced)",
+    "handbrake held, throttle pulses (or just shake the body 0.02 rad)"
+   ],
+   "look": "neon reflections in the red paint, purple sky",
+   "letterbox": true,
+   "transitionIn": "hard cut",
+   "transitionOut": "CUT TO BLACK at 42.6 (one beat of black until 43.2)",
+   "text": [],
+   "optional": false,
+   "fallback": null,
+   "risk": "low",
+   "ref": [
+    "ref/q_chase_cam.jpg"
+   ]
+  },
+  {
+   "id": "s13_playa_atardecer",
+   "section": "drop",
+   "start": 43.2,
+   "end": 45.6,
+   "beatStart": 72.0,
+   "beatEnd": 76.0,
+   "bars": "19",
+   "duration": 2.4,
+   "hour": 18.95,
+   "location": {
+    "name": "Bulevar del Mar northbound outer lane x=378.6, z -60 -> +17",
+    "district": "Barrio Art Déco",
+    "center": [
+     378.6,
+     0,
+     -20
+    ]
+   },
+   "camera": {
+    "type": "side_tracking",
+    "ease": "linear",
+    "keys": [
+     {
+      "t": 0,
+      "pos": [
+       390.6,
+       1.05,
+       -54
+      ],
+      "look": [
+       378.6,
+       1.0,
+       -55.4
+      ],
+      "fov": 36
+     },
+     {
+      "t": 2.4,
+      "pos": [
+       390.6,
+       1.05,
+       23
+      ],
+      "look": [
+       378.6,
+       1.0,
+       21.6
+      ],
+      "fov": 36
+     }
+    ],
+    "shake": 0.1,
+    "note": "camera rides the southbound lane at hero speed, 12 m from the car (lamps behind the lens), car just right of centre with lead room; backlit open shopfronts behind",
+    "editorNote": "shot doctor (final pass): camera moved off the promenade into the southbound lane (car read small; lamp posts at x=394.8 crossed 2.7 m from the lens); original keys: [{\"t\": 0, \"pos\": [397.5, 1.0, -58], \"look\": [378.6, 1.0, -60], \"fov\": 40}, {\"t\": 2.4, \"pos\": [397.5, 1.0, 19], \"look\": [378.6, 1.0, 17], \"fov\": 40}]"
+   },
+   "subject": {
+    "what": "hero Relámpago GT at 32 m/s (~115 km/h) along the beach at sunset",
+    "vehicles": [
+     {
+      "type": "sports",
+      "modelName": "Relámpago GT",
+      "color": "#e01e37",
+      "id": "hero",
+      "x": 378.6,
+      "z": -75,
+      "heading": 0,
+      "persistent": true,
+      "speed": 32,
+      "path": [
+       [
+        378.6,
+        -75
+       ],
+       [
+        378.6,
+        40
+       ]
+      ]
+     }
+    ]
+   },
+   "action": [
+    "clear all traffic on x 370..394, z -120..80",
+    "drive by AI driveToward(hero, 378.6, z+60,{maxSpeed:32}) every frame, or kinematic"
+   ],
+   "look": "hotels backlit by the sun (west), lens-flare-like bloom on chrome",
+   "letterbox": false,
+   "transitionIn": "FLASH WHITE 3 frames at 43.2 + letterbox bars snap off",
+   "transitionOut": "hard cut",
+   "text": [
+    "P1"
+   ],
+   "optional": false,
+   "fallback": null,
+   "risk": "low",
+   "ref": [
+    "ref/F_sunset_car.jpg"
+   ]
+  },
+  {
+   "id": "s14_por_encima",
+   "section": "drop",
+   "start": 45.6,
+   "end": 46.8,
+   "beatStart": 76.0,
+   "beatEnd": 78.0,
+   "bars": "20",
+   "duration": 1.2,
+   "hour": 18.95,
+   "location": {
+    "name": "Bulevar del Mar, low on the asphalt at z=+40",
+    "district": "Barrio Art Déco",
+    "center": [
+     380,
+     0,
+     40
+    ]
+   },
+   "camera": {
+    "type": "static",
+    "ease": "none",
+    "keys": [
+     {
+      "t": 0,
+      "pos": [
+       381.0,
+       0.25,
+       40
+      ],
+      "look": [
+       378.6,
+       1.2,
+       0
+      ],
+      "fov": 62
+     },
+     {
+      "t": 1.2,
+      "pos": [
+       381.0,
+       0.25,
+       40
+      ],
+      "look": [
+       378.6,
+       1.6,
+       60
+      ],
+      "fov": 62
+     }
+    ],
+    "shake": 0.35,
+    "note": "camera pans to follow as the car blasts past 2.4 m to the side"
+   },
+   "subject": {
+    "what": "hero car arrives from the south at 32 m/s and passes the lens at t~0.7 s",
+    "vehicles": [
+     {
+      "type": "sports",
+      "modelName": "Relámpago GT",
+      "color": "#e01e37",
+      "id": "hero",
+      "x": 378.6,
+      "z": 18,
+      "heading": 0,
+      "speed": 32
+     }
+    ]
+   },
+   "action": [
+    "shake 0.35 for 0.3 s at pass"
+   ],
+   "look": "wide-angle, sun flare between palms",
+   "letterbox": false,
+   "transitionIn": "hard cut",
+   "transitionOut": "whip pan left 0.2 s + whoosh",
+   "text": [],
+   "optional": false,
+   "fallback": null,
+   "risk": "low",
+   "ref": [
+    "ref/B_dawn_boulevard.jpg"
+   ]
+  },
+  {
+   "id": "s15_neon_persecucion",
+   "section": "drop",
+   "start": 46.8,
+   "end": 49.2,
+   "beatStart": 78.0,
+   "beatEnd": 82.0,
+   "bars": "20-21",
+   "duration": 2.4,
+   "hour": 20.1,
+   "location": {
+    "name": "Avenida Libertad eastbound (z=+3), x 175 -> 238 (deco neon strip)",
+    "district": "Barrio Art Déco",
+    "center": [
+     205,
+     0,
+     3
+    ]
+   },
+   "camera": {
+    "type": "chase",
+    "ease": "spring",
+    "target": "hero",
+    "offset": {
+     "back": 7.5,
+     "up": 2.0,
+     "right": 0.0
+    },
+    "lookAhead": 4,
+    "fov": 55,
+    "shake": 0.15,
+    "keys": [
+     {
+      "t": 0,
+      "pos": [
+       167.5,
+       2.0,
+       3
+      ],
+      "look": [
+       179,
+       1.1,
+       3
+      ],
+      "fov": 55
+     },
+     {
+      "t": 2.4,
+      "pos": [
+       230.5,
+       2.0,
+       3
+      ],
+      "look": [
+       242,
+       1.1,
+       3
+      ],
+      "fov": 55
+     }
+    ]
+   },
+   "subject": {
+    "what": "hero car weaving through light traffic under CÓCTELES / CLUB / CASINO PERLA neon",
+    "vehicles": [
+     {
+      "type": "sports",
+      "modelName": "Relámpago GT",
+      "color": "#e01e37",
+      "id": "hero",
+      "x": 175,
+      "z": 3,
+      "heading": 1.5707963267948966,
+      "speed": 26
+     }
+    ]
+   },
+   "action": [
+    "keep ambient traffic but remove cars in lane z=+3 ahead of the hero"
+   ],
+   "look": "blue hour neon, purple sky; this is the most \"game-looking\" shot — keep it",
+   "letterbox": false,
+   "transitionIn": "whip pan in",
+   "transitionOut": "hard cut",
+   "text": [],
+   "optional": false,
+   "fallback": null,
+   "risk": "low",
+   "ref": [
+    "ref/q_chase_cam.jpg",
+    "ref/a_libertad_blue.jpg"
+   ]
+  },
+  {
+   "id": "s16_derrape_cruce",
+   "section": "drop",
+   "start": 49.2,
+   "end": 51.6,
+   "beatStart": 82.0,
+   "beatEnd": 86.0,
+   "bars": "21-22",
+   "duration": 2.4,
+   "hour": 20.2,
+   "location": {
+    "name": "Intersection Avenida Libertad x Bulevar del Mar (385,0) — T-junction (promenade to the east)",
+    "district": "Barrio Art Déco",
+    "center": [
+     385,
+     0,
+     0
+    ]
+   },
+   "camera": {
+    "type": "crane",
+    "ease": "sineInOut",
+    "keys": [
+     {
+      "t": 0,
+      "pos": [
+       391,
+       16,
+       24
+      ],
+      "look": [
+       385,
+       0,
+       0
+      ],
+      "fov": 50
+     },
+     {
+      "t": 2.4,
+      "pos": [
+       395,
+       14,
+       20
+      ],
+      "look": [
+       383,
+       0,
+       -2
+      ],
+      "fov": 50
+     }
+    ],
+    "shake": 0,
+    "polishNote": "polish pass: camera now scripted (shot_scripts.js camera()): low crane (387,8,18.5)->(396.5,5,8) tracking the car, fov 34->30; rig tyre smoke"
+   },
+   "subject": {
+    "what": "hero car comes eastbound at 22 m/s, handbrake-drifts LEFT (south) into the southbound lane x=388/391.4, tyre smoke + skid marks",
+    "vehicles": [
+     {
+      "type": "sports",
+      "modelName": "Relámpago GT",
+      "color": "#e01e37",
+      "id": "hero",
+      "x": 340,
+      "z": 3,
+      "heading": 1.5707963267948966,
+      "speed": 22,
+      "path": [
+       [
+        370,
+        3
+       ],
+       [
+        389,
+        -8
+       ],
+       [
+        389,
+        -80
+       ]
+      ]
+     }
+    ]
+   },
+   "action": [
+    "option A: AI driveToward(hero, wp, dt,{aggressive:true}) — handbrake engages automatically when the turn is sharp (>1.1 rad) above 14 m/s",
+    "option B: player-driven with injected G.input.drive(): throttle 1, at x=364 steer full left + handbrake 0.7 s, then countersteer",
+    "clear traffic at the junction"
+   ],
+   "look": "top-down-ish angle shows the red/white wave paving and the beach behind",
+   "letterbox": false,
+   "transitionIn": "hard cut",
+   "transitionOut": "hard cut",
+   "text": [],
+   "optional": false,
+   "fallback": null,
+   "risk": "medium",
+   "ref": [
+    "ref/r_crane_intersection.jpg",
+    "ref/S_intersection_night.jpg"
+   ]
+  },
+  {
+   "id": "s17_farola",
+   "section": "drop",
+   "start": 51.6,
+   "end": 52.8,
+   "beatStart": 86.0,
+   "beatEnd": 88.0,
+   "bars": "22",
+   "duration": 1.2,
+   "hour": 20.2,
+   "location": {
+    "name": "Promenade lamp post at (394.8,-52) on the east kerb of Bulevar del Mar",
+    "district": "Barrio Art Déco",
+    "center": [
+     394.8,
+     0,
+     -52
+    ]
+   },
+   "camera": {
+    "type": "static",
+    "ease": "none",
+    "keys": [
+     {
+      "t": 0,
+      "pos": [
+       397.5,
+       0.8,
+       -64
+      ],
+      "look": [
+       394.8,
+       3,
+       -52
+      ],
+      "fov": 45
+     },
+     {
+      "t": 1.2,
+      "pos": [
+       397.5,
+       0.8,
+       -64
+      ],
+      "look": [
+       394.0,
+       2.5,
+       -50
+      ],
+      "fov": 45
+     }
+    ],
+    "shake": 0.25
+   },
+   "subject": {
+    "what": "hero car (southbound) clips the kerb and knocks the street lamp over, sparks, continues",
+    "vehicles": [
+     {
+      "type": "sports",
+      "modelName": "Relámpago GT",
+      "color": "#e01e37",
+      "id": "hero",
+      "x": 391.4,
+      "z": -20,
+      "heading": 3.141592653589793,
+      "speed": 20,
+      "path": [
+       [
+        391.4,
+        -30
+       ],
+       [
+        394.6,
+        -52
+       ],
+       [
+        391.4,
+        -80
+       ]
+      ]
+     }
+    ]
+   },
+   "action": [
+    "breakable prop: lamp tips over when hit above 6 m/s (PROP_KINDS.lamp); verify the exact lamp position from G.world.props (kind lamp near 394.8,-52)",
+    "shot doctor (final pass): the lamp is a real breakable prop (G.world.breakProp via the vehicle hit): the car drives through it; action 0.2 s earlier so the hit lands on the 51.9 s clang; rig spark burst + camera kick"
+   ],
+   "look": "night, lamp light swinging down",
+   "letterbox": false,
+   "transitionIn": "hard cut",
+   "transitionOut": "hard cut",
+   "text": [],
+   "optional": false,
+   "fallback": "bench/bin smash on Libertad: the bins/benches props also break (bin minSpeed 3.5 m/s)",
+   "risk": "medium",
+   "ref": []
+  },
+  {
+   "id": "s18_rampa_salto",
+   "section": "drop",
+   "start": 52.8,
+   "end": 55.2,
+   "beatStart": 88.0,
+   "beatEnd": 92.0,
+   "bars": "22-23",
+   "duration": 2.4,
+   "hour": 19.0,
+   "location": {
+    "name": "Beach stunt ramp at (426,-110), heading 0 (rises toward +z), 12 m long, 2.4 m high",
+    "district": "Playa Coral",
+    "center": [
+     426,
+     0,
+     -104
+    ]
+   },
+   "camera": {
+    "type": "static_lowangle",
+    "ease": "none",
+    "keys": [
+     {
+      "t": 0,
+      "pos": [
+       431,
+       0.35,
+       -101
+      ],
+      "look": [
+       424,
+       4.5,
+       -97
+      ],
+      "fov": 55
+     },
+     {
+      "t": 2.4,
+      "pos": [
+       431,
+       0.35,
+       -101
+      ],
+      "look": [
+       424,
+       5.5,
+       -92
+      ],
+      "fov": 55
+     }
+    ],
+    "shake": 0.2,
+    "note": "camera on the sand just past the lip, looking up into the pink sky; the car flies through the frame"
+   },
+   "subject": {
+    "what": "hero car hits the ramp at ~30 m/s and flies (~25-30 m)",
+    "vehicles": [
+     {
+      "type": "sports",
+      "modelName": "Relámpago GT",
+      "color": "#e01e37",
+      "id": "hero",
+      "x": 426,
+      "z": -175,
+      "heading": 0,
+      "speed": 30,
+      "path": [
+       [
+        426,
+        -175
+       ],
+       [
+        426,
+        -60
+       ]
+      ]
+     }
+    ]
+   },
+   "action": [
+    "slow motion G.time.scale 0.35 from 53.5 to 54.7 (car in the air), then 1.0",
+    "sand path x=426 is clear of colliders (lifeguard tower at x=452, net at x=432 z -64..-56)"
+   ],
+   "look": "sunset sky with towers in silhouette; best shot of the trailer if timed right",
+   "letterbox": false,
+   "transitionIn": "hard cut",
+   "transitionOut": "hard cut",
+   "text": [],
+   "optional": false,
+   "fallback": null,
+   "risk": "medium",
+   "ref": [
+    "ref/d_ramp_low.jpg",
+    "ref/z_ramp_side.jpg"
+   ]
+  },
+  {
+   "id": "s19_aterrizaje",
+   "section": "drop",
+   "start": 55.2,
+   "end": 56.4,
+   "beatStart": 92.0,
+   "beatEnd": 94.0,
+   "bars": "24",
+   "duration": 1.2,
+   "hour": 19.0,
+   "location": {
+    "name": "Playa Coral sand, landing zone z ~ -80",
+    "district": "Playa Coral",
+    "center": [
+     426,
+     0,
+     -80
+    ]
+   },
+   "camera": {
+    "type": "pan",
+    "ease": "none",
+    "keys": [
+     {
+      "t": 0,
+      "pos": [
+       431.5,
+       0.6,
+       -40
+      ],
+      "look": [
+       426,
+       1.6,
+       -74
+      ],
+      "fov": 22
+     },
+     {
+      "t": 1.2,
+      "pos": [
+       431.5,
+       0.6,
+       -40
+      ],
+      "look": [
+       426,
+       0.9,
+       -44
+      ],
+      "fov": 40
+     }
+    ],
+    "shake": 0.4,
+    "editorNote": "keys changed by the editor after the animatic; original: [{\"t\": 0, \"pos\": [427, 1.2, -96], \"look\": [426, 2.5, -80], \"fov\": 50}, {\"t\": 1.2, \"pos\": [427, 1.2, -96], \"look\": [426, 0.8, -68], \"fov\": 50}]"
+   },
+   "subject": {
+    "what": "car slams down on the sand, suspension bounce, dust puff, keeps going",
+    "vehicles": [
+     {
+      "type": "sports",
+      "modelName": "Relámpago GT",
+      "color": "#e01e37",
+      "id": "hero",
+      "note": "continuation of s18"
+     }
+    ]
+   },
+   "action": [
+    "camera shake 0.4 at touchdown"
+   ],
+   "look": "sunset backlight on the dust",
+   "letterbox": false,
+   "transitionIn": "hard cut",
+   "transitionOut": "FLASH red/blue strobe 2 frames",
+   "text": [],
+   "optional": false,
+   "fallback": null,
+   "risk": "medium",
+   "ref": []
+  },
+  {
+   "id": "s20_policia_cañon",
+   "section": "drop",
+   "start": 56.4,
+   "end": 58.8,
+   "beatStart": 94.0,
+   "beatEnd": 98.0,
+   "bars": "24-25",
+   "duration": 2.4,
+   "hour": 20.15,
+   "location": {
+    "name": "Avenida Central northbound (lane x=-3 / -6.4), z -200 -> -128",
+    "district": "Centro Financiero",
+    "center": [
+     -4,
+     0,
+     -165
+    ]
+   },
+   "camera": {
+    "type": "reverse_tracking",
+    "ease": "linear",
+    "keys": [
+     {
+      "t": 0,
+      "pos": [
+       -6.6,
+       2.5,
+       -184
+      ],
+      "look": [
+       -3.6,
+       1.0,
+       -212
+      ],
+      "fov": 48
+     },
+     {
+      "t": 2.4,
+      "pos": [
+       -6.6,
+       2.5,
+       -112
+      ],
+      "look": [
+       -3.6,
+       1.0,
+       -140
+      ],
+      "fov": 48
+     }
+    ],
+    "shake": 0.15,
+    "note": "camera flies 16 m ahead of the hero at its speed, high on the outer lane, looking back over it at the pack",
+    "editorNote": "shot doctor (final pass): raised and offset west so the patrol cars are not hidden behind the hero (editor asked -9, 2.2, z+16 -> -4, 1, z-12; x=-9 is the kerb line, so x=-6.6); original keys: [{\"t\": 0, \"pos\": [-1.5, 0.9, -186], \"look\": [-4, 1.2, -210], \"fov\": 48}, {\"t\": 2.4, \"pos\": [-1.5, 0.9, -114], \"look\": [-4, 1.2, -138], \"fov\": 48}]",
+    "polishNote": "polish pass: rig adds a white overhead light riding with the hero (red paint reads) and alternating red/blue strobe lights on each cruiser; P2 card moved to the upper third"
+   },
+   "subject": {
+    "what": "hero car pursued by three patrol cars (sirens, light bars) through the tower canyon",
+    "vehicles": [
+     {
+      "type": "sports",
+      "modelName": "Relámpago GT",
+      "color": "#e01e37",
+      "id": "hero",
+      "x": -4,
+      "z": -200,
+      "heading": 0,
+      "speed": 30
+     },
+     {
+      "type": "police",
+      "x": -5.5,
+      "z": -211,
+      "heading": 0,
+      "sirenOn": true,
+      "driver": "police",
+      "aiMode": "chase",
+      "target": "hero"
+     },
+     {
+      "type": "police",
+      "x": -1.5,
+      "z": -218,
+      "heading": 0,
+      "sirenOn": true,
+      "driver": "police",
+      "aiMode": "chase",
+      "target": "hero"
+     },
+     {
+      "type": "police",
+      "x": -5.5,
+      "z": -226,
+      "heading": 0,
+      "sirenOn": true,
+      "driver": "police",
+      "aiMode": "chase",
+      "target": "hero"
+     }
+    ],
+    "wanted": 3
+   },
+   "action": [
+    "set wanted 3 but spawn/drive the three patrol cars yourself (driveToward the hero, aggressive) so they stay in frame",
+    "clear civilian traffic in the avenue",
+    "shot doctor (final pass): pack tightened to 11 / 18 / 26 m behind the hero so the three light bars read"
+   ],
+   "look": "red/blue light washing the glass towers",
+   "letterbox": false,
+   "transitionIn": "red/blue strobe",
+   "transitionOut": "hard cut",
+   "text": [
+    "P2"
+   ],
+   "optional": false,
+   "fallback": null,
+   "risk": "medium",
+   "ref": [
+    "ref/M_downtown_canyon.jpg"
+   ]
+  },
+  {
+   "id": "s21_helicoptero",
+   "section": "drop",
+   "start": 58.8,
+   "end": 61.2,
+   "beatStart": 98.0,
+   "beatEnd": 102.0,
+   "bars": "25-26",
+   "duration": 2.4,
+   "hour": 20.4,
+   "location": {
+    "name": "Avenida Central, street-level look-up at (0,-40)",
+    "district": "Centro Financiero",
+    "center": [
+     2,
+     30,
+     -40
+    ]
+   },
+   "camera": {
+    "type": "static_lowangle",
+    "ease": "sineInOut",
+    "keys": [
+     {
+      "t": 0,
+      "pos": [
+       -8,
+       2.0,
+       -110
+      ],
+      "look": [
+       1,
+       22,
+       -42
+      ],
+      "fov": 52
+     },
+     {
+      "t": 2.4,
+      "pos": [
+       -7.5,
+       2.0,
+       -108
+      ],
+      "look": [
+       0,
+       18,
+       -40
+      ],
+      "fov": 50
+     }
+    ],
+    "shake": 0.1,
+    "editorNote": "keys changed by the editor after the animatic; original: [{\"t\": 0, \"pos\": [-6, 1.6, -75], \"look\": [4, 32, -40], \"fov\": 52}, {\"t\": 2.4, \"pos\": [-6, 1.6, -75], \"look\": [2, 26, -35], \"fov\": 52}]",
+    "polishNote": "polish pass: keys unchanged (a 2 m shift / tighter fov kept the billboard and lost the helicopter); the RADIO OLA billboard is removed for this shot by the rig instead (see shot_scripts.js)"
+   },
+   "subject": {
+    "what": "police helicopter (navy/white, \"POLICÍA · PP-1\") hovering between towers, searchlight cone sweeping down onto the hero car as it passes underneath",
+    "vehicles": [
+     {
+      "type": "sports",
+      "modelName": "Relámpago GT",
+      "color": "#e01e37",
+      "id": "hero",
+      "x": -3,
+      "z": -90,
+      "heading": 0,
+      "speed": 28
+     }
+    ],
+    "wanted": 5,
+    "heli": {
+     "pin": [
+      -4,
+      30,
+      -60
+     ],
+     "faceTo": [
+      60,
+      0,
+      -60
+     ],
+     "spotTarget": "hero"
+    }
+   },
+   "action": [
+    "spawn with G.police._spawnHeli(pos); its update steers it every frame, so override AFTER police.update: set heli.pos and heli.mesh.group.position, and aim the cone (my scout pin attempt did not frame the body — needs the rig to verify)",
+    "shot doctor (final pass): heli pinned at (-4,30,-60), side-on, in the sky gap over the avenue (body readable, POLICÍA livery); searchlight cone gets a rig-side runtime material (soft view-angle edges + length fade from the lamp) instead of the flat additive cone"
+   ],
+   "look": "night, volumetric-looking cone, rotor blur disc",
+   "letterbox": false,
+   "transitionIn": "hard cut",
+   "transitionOut": "hard cut",
+   "text": [],
+   "optional": true,
+   "fallback": "verified cone-only look-up: camera [-6,1.2,-40] look [4,30,-10] fov 55 hour 20.8 with wanted 5 (ref/g_heli_night.jpg) + rotor SFX",
+   "risk": "high",
+   "ref": [
+    "ref/g_heli_night.jpg",
+    "ref/x_heli_locked.jpg"
+   ]
+  },
+  {
+   "id": "s22_hidrante",
+   "section": "drop",
+   "start": 61.2,
+   "end": 62.4,
+   "beatStart": 102.0,
+   "beatEnd": 104.0,
+   "bars": "26",
+   "duration": 1.2,
+   "hour": 20.15,
+   "location": {
+    "name": "Hydrant at (198.5,-9.6), south sidewalk of Avenida Libertad",
+    "district": "Barrio Art Déco",
+    "center": [
+     198.5,
+     0,
+     -9.6
+    ]
+   },
+   "camera": {
+    "type": "static",
+    "ease": "none",
+    "keys": [
+     {
+      "t": 0,
+      "pos": [
+       196,
+       0.9,
+       -1
+      ],
+      "look": [
+       199,
+       1.5,
+       -9
+      ],
+      "fov": 45
+     },
+     {
+      "t": 1.2,
+      "pos": [
+       196,
+       0.9,
+       -1
+      ],
+      "look": [
+       197,
+       2.5,
+       -9
+      ],
+      "fov": 45
+     }
+    ],
+    "shake": 0.3
+   },
+   "subject": {
+    "what": "hero car westbound (lane z=-3) swerves onto the sidewalk, smashes the hydrant (water jet) and bins",
+    "vehicles": [
+     {
+      "type": "sports",
+      "modelName": "Relámpago GT",
+      "color": "#e01e37",
+      "id": "hero",
+      "x": 225,
+      "z": -3,
+      "heading": -1.5707963267948966,
+      "speed": 20,
+      "path": [
+       [
+        212,
+        -3
+       ],
+       [
+        199,
+        -9.2
+       ],
+       [
+        180,
+        -4
+       ]
+      ]
+     }
+    ]
+   },
+   "action": [
+    "hydrant breakable has spray (water jet) — verify G.world.props hydrant at (198.5,-9.6)",
+    "shot doctor (final pass): the hydrant at (279.25,-9.6) breaks for real (G.world.breakProp -> game water jet); the rig adds a dense blue-white droplet column (own Points) since the game jet barely reads at night; action 0.2 s earlier so the hit lands on the 61.5 s SFX"
+   ],
+   "look": "neon-lit water spray",
+   "letterbox": false,
+   "transitionIn": "hard cut",
+   "transitionOut": "hard cut on the downbeat 62.4",
+   "text": [],
+   "optional": false,
+   "fallback": "bin/bench smash",
+   "risk": "medium",
+   "ref": []
+  },
+  {
+   "id": "s23_explosion",
+   "section": "drop",
+   "start": 62.4,
+   "end": 64.8,
+   "beatStart": 104.0,
+   "beatEnd": 108.0,
+   "bars": "27",
+   "duration": 2.4,
+   "hour": 19.9,
+   "location": {
+    "name": "Avenida Libertad near Calle Flamenco junction, target at (255,3)",
+    "district": "Barrio Art Déco",
+    "center": [
+     255,
+     0,
+     3
+    ]
+   },
+   "camera": {
+    "type": "static",
+    "ease": "none",
+    "keys": [
+     {
+      "t": 0,
+      "pos": [
+       230,
+       2.5,
+       -14
+      ],
+      "look": [
+       255,
+       2,
+       0
+      ],
+      "fov": 50
+     },
+     {
+      "t": 2.4,
+      "pos": [
+       230.5,
+       2.4,
+       -13.5
+      ],
+      "look": [
+       255,
+       3,
+       0
+      ],
+      "fov": 48
+     }
+    ],
+    "shake": 0.6
+   },
+   "subject": {
+    "what": "a sedan explodes in a fireball; shockwave ring, smoke, wreck flips; hero car blasts through the frame in the foreground right after",
+    "vehicles": [
+     {
+      "type": "sedan",
+      "x": 255,
+      "z": 3,
+      "heading": 1.5707963267948966,
+      "persistent": true,
+      "explodeAt": 62.4
+     },
+     {
+      "type": "sports",
+      "modelName": "Relámpago GT",
+      "color": "#e01e37",
+      "id": "hero",
+      "x": 215,
+      "z": -3,
+      "heading": 1.5707963267948966,
+      "speed": 24,
+      "note": "optional foreground pass at 63.6"
+     }
+    ]
+   },
+   "action": [
+    "call G.vehicles.explode(sedan) so the fireball peaks on the downbeat (pre-roll ~2 frames)",
+    "cameraRig.shake(0.6,0.6) at 62.4",
+    "optional slow motion 0.5 from 62.6 to 63.4"
+   ],
+   "look": "dusk violet sky, moon, neon — verified",
+   "letterbox": false,
+   "transitionIn": "hard cut",
+   "transitionOut": "hard cut",
+   "text": [],
+   "optional": false,
+   "fallback": null,
+   "risk": "low",
+   "ref": [
+    "ref/h_explosion.jpg"
+   ]
+  },
+  {
+   "id": "s24_tiroteo",
+   "section": "drop",
+   "start": 64.8,
+   "end": 67.2,
+   "beatStart": 108.0,
+   "beatEnd": 112.0,
+   "bars": "27-28",
+   "duration": 2.4,
+   "hour": 19.3,
+   "location": {
+    "name": "Puerto de Carga gate: Nico on the north sidewalk of Calle Ostra (150,-394), gang on the port sidewalk z=-409.5",
+    "district": "Puerto de Carga",
+    "center": [
+     154,
+     0,
+     -402
+    ]
+   },
+   "camera": {
+    "type": "over_shoulder",
+    "ease": "none",
+    "keys": [
+     {
+      "t": 0,
+      "pos": [
+       149.0,
+       1.75,
+       -391.6
+      ],
+      "look": [
+       155,
+       1.3,
+       -409
+      ],
+      "fov": 45
+     },
+     {
+      "t": 2.4,
+      "pos": [
+       149.3,
+       1.72,
+       -391.8
+      ],
+      "look": [
+       157,
+       1.3,
+       -409
+      ],
+      "fov": 44
+     }
+    ],
+    "shake": 0.25
+   },
+   "subject": {
+    "what": "Nico fires the submachine gun (\"Avispa\") in bursts; tracers, muzzle flashes, sparks on the fence; Tiburones return fire and dive",
+    "player": "at (150,-394) heading PI, combat.give(\"smg\",200), select(\"smg\"), setAiming(true)",
+    "npcs": [
+     {
+      "role": "gang",
+      "kind": "gang",
+      "x": 151,
+      "z": -409.5,
+      "heading": 0,
+      "hostile": true,
+      "weapon": "pistol"
+     },
+     {
+      "role": "gang",
+      "kind": "gang",
+      "x": 155,
+      "z": -409.5,
+      "heading": 0,
+      "hostile": true,
+      "weapon": "smg"
+     },
+     {
+      "role": "gang",
+      "kind": "gang",
+      "x": 159,
+      "z": -409.5,
+      "heading": 0,
+      "hostile": true,
+      "weapon": "pistol"
+     },
+     {
+      "role": "gang",
+      "kind": "gang",
+      "x": 163,
+      "z": -409.5,
+      "heading": 0,
+      "hostile": true,
+      "weapon": "smg"
+     }
+    ]
+   },
+   "action": [
+    "bursts on 8th notes: G.combat.fireWeapon(\"smg\", handPos, dir, \"player\") every 0.3 s 64.8-66.6",
+    "gang: npcs.setGangHostile(true) or combat.fireAt(origin, playerPos, \"pistol\", \"npc\") on off-beats",
+    "make Nico invulnerable during capture (player.invuln)"
+   ],
+   "look": "sunset, orange/teal",
+   "letterbox": false,
+   "transitionIn": "hard cut",
+   "transitionOut": "hard cut",
+   "text": [],
+   "optional": false,
+   "fallback": "drive-by: hero car on Libertad, Nico firing out of the window at a pursuing car (in-car fire supported)",
+   "risk": "medium",
+   "ref": [
+    "ref/w_port_gate_shootout.jpg"
+   ]
+  },
+  {
+   "id": "s25_contraplano",
+   "section": "drop",
+   "start": 67.2,
+   "end": 68.4,
+   "beatStart": 112.0,
+   "beatEnd": 114.0,
+   "bars": "29",
+   "duration": 1.2,
+   "hour": 19.3,
+   "location": {
+    "name": "Reverse angle from the port fence looking north at Nico",
+    "district": "Puerto de Carga",
+    "center": [
+     150,
+     0,
+     -394
+    ]
+   },
+   "camera": {
+    "type": "static",
+    "ease": "none",
+    "keys": [
+     {
+      "t": 0,
+      "pos": [
+       158,
+       1.2,
+       -410.8
+      ],
+      "look": [
+       150,
+       1.5,
+       -394
+      ],
+      "fov": 40
+     },
+     {
+      "t": 1.2,
+      "pos": [
+       157.6,
+       1.2,
+       -410.8
+      ],
+      "look": [
+       150,
+       1.5,
+       -394
+      ],
+      "fov": 38
+     }
+    ],
+    "shake": 0.3
+   },
+   "subject": {
+    "what": "Nico framed by muzzle flash, firing toward camera-left",
+    "player": "same as s24"
+   },
+   "action": [
+    "continuation of the s24 take, second camera"
+   ],
+   "look": "golden rim light on Nico",
+   "letterbox": false,
+   "transitionIn": "hard cut",
+   "transitionOut": "whip pan right 0.2 s + whoosh",
+   "text": [],
+   "optional": false,
+   "fallback": null,
+   "risk": "medium",
+   "ref": []
+  },
+  {
+   "id": "s26_lancha",
+   "section": "drop",
+   "start": 68.4,
+   "end": 70.8,
+   "beatStart": 114.0,
+   "beatEnd": 118.0,
+   "bars": "29-30",
+   "duration": 2.4,
+   "hour": 19.4,
+   "location": {
+    "name": "Sea off Playa Coral, east of the beach at z=140",
+    "district": "Playa Coral",
+    "center": [
+     510,
+     -0.6,
+     140
+    ]
+   },
+   "camera": {
+    "type": "pan_tracking",
+    "ease": "sineIn",
+    "keys": [
+     {
+      "t": 0,
+      "pos": [
+       492,
+       1.0,
+       148
+      ],
+      "look": [
+       502,
+       0.6,
+       140
+      ],
+      "fov": 40
+     },
+     {
+      "t": 2.4,
+      "pos": [
+       500,
+       1.1,
+       150
+      ],
+      "look": [
+       530,
+       0.6,
+       140
+      ],
+      "fov": 40
+     }
+    ],
+    "shake": 0.1
+   },
+   "subject": {
+    "what": "the getaway speedboat (white/red \"lancha\" from the heist finale) roars out to sea, wake spray",
+    "boat": {
+     "object": "G.missions.boat",
+     "start": [
+      502,
+      -0.45,
+      140
+     ],
+     "rotationY": 1.5707963267948966,
+     "motion": "x = 502 + 2*t + 1.6*t*t (same curve as the finale), pitch -0.1",
+     "wake": "G.missions.burst.emit(x-3.6,-0.2,140,4,\"#e8fbff\",2.2,1.6) every 0.08 s"
+    }
+   },
+   "action": [
+    "boat.visible=true for the shot only"
+   ],
+   "look": "sunset on the water, pier + sailboat behind (verified)",
+   "letterbox": false,
+   "transitionIn": "whip pan in",
+   "transitionOut": "hard cut",
+   "text": [],
+   "optional": true,
+   "fallback": "s02-style pier at sunset hour 19.0 with a slow push",
+   "risk": "low",
+   "ref": [
+    "ref/y_boat_close.jpg"
+   ]
+  },
+  {
+   "id": "s27_costa_noche",
+   "section": "drop",
+   "start": 70.8,
+   "end": 73.2,
+   "beatStart": 118.0,
+   "beatEnd": 122.0,
+   "bars": "30-31",
+   "duration": 2.4,
+   "hour": 20.3,
+   "location": {
+    "name": "Bulevar del Mar northbound outer lane x=378.6, z -120 -> -48",
+    "district": "Barrio Art Déco",
+    "center": [
+     379,
+     0,
+     -85
+    ]
+   },
+   "camera": {
+    "type": "drone_descend",
+    "ease": "sineOut",
+    "keys": [
+     {
+      "t": 0,
+      "pos": [
+       383,
+       22,
+       -30
+      ],
+      "look": [
+       380,
+       0,
+       -90
+      ],
+      "fov": 50
+     },
+     {
+      "t": 2.4,
+      "pos": [
+       381,
+       4,
+       -45
+      ],
+      "look": [
+       379,
+       1.2,
+       -80
+      ],
+      "fov": 55
+     }
+    ],
+    "shake": 0.05
+   },
+   "subject": {
+    "what": "hero car with three patrol cars and a police SUV (\"Unidad Especial\") in pursuit along the beach, sirens",
+    "vehicles": [
+     {
+      "type": "sports",
+      "modelName": "Relámpago GT",
+      "color": "#e01e37",
+      "id": "hero",
+      "x": 378.6,
+      "z": -120,
+      "heading": 0,
+      "speed": 30
+     },
+     {
+      "type": "police",
+      "x": 378.6,
+      "z": -138,
+      "heading": 0,
+      "sirenOn": true,
+      "driver": "police"
+     },
+     {
+      "type": "police",
+      "x": 382,
+      "z": -149,
+      "heading": 0,
+      "sirenOn": true,
+      "driver": "police"
+     },
+     {
+      "type": "police",
+      "x": 378.6,
+      "z": -160,
+      "heading": 0,
+      "sirenOn": true,
+      "driver": "police"
+     },
+     {
+      "type": "suv",
+      "isPolice": true,
+      "x": 382,
+      "z": -180,
+      "heading": 0,
+      "sirenOn": true,
+      "driver": "police"
+     }
+    ],
+    "wanted": 4
+   },
+   "action": [
+    "clear civilian traffic; drive the pack yourself"
+   ],
+   "look": "blue hour, lamps on, ocean on the right",
+   "letterbox": false,
+   "transitionIn": "hard cut",
+   "transitionOut": "hard cut",
+   "text": [
+    "P3"
+   ],
+   "optional": false,
+   "fallback": null,
+   "risk": "medium",
+   "ref": [
+    "ref/K_night_boulevard.jpg"
+   ]
+  },
+  {
+   "id": "s28_faros",
+   "section": "drop",
+   "start": 73.2,
+   "end": 75.6,
+   "beatStart": 122.0,
+   "beatEnd": 126.0,
+   "bars": "31-32",
+   "duration": 2.4,
+   "hour": 20.2,
+   "location": {
+    "name": "Avenida Libertad westbound (z=-3), camera on the asphalt at x=255 looking east",
+    "district": "Barrio Art Déco",
+    "center": [
+     290,
+     0,
+     -3
+    ]
+   },
+   "camera": {
+    "type": "static_telephoto",
+    "ease": "linear",
+    "keys": [
+     {
+      "t": 0,
+      "pos": [
+       255,
+       0.6,
+       -1.4
+      ],
+      "look": [
+       300,
+       1.3,
+       -2.8
+      ],
+      "fov": 21
+     },
+     {
+      "t": 2.4,
+      "pos": [
+       255,
+       0.6,
+       -1.4
+      ],
+      "look": [
+       300,
+       1.3,
+       -2.8
+      ],
+      "fov": 25
+     }
+    ],
+    "shake": 0.2,
+    "note": "locked-off telephoto down the westbound lane (fov 21 -> 25 creep); the car grows out of the neon and blasts past the left of the lens at ~75.3; parked cars on the south kerb cleared",
+    "editorNote": "shot doctor (final): locked-off telephoto replaces the pan (car read tiny, the pan ended on a parked white SUV); original keys: [{\"t\": 0, \"pos\": [255, 0.6, -1.5], \"look\": [300, 1.4, -3], \"fov\": 38}, {\"t\": 2.4, \"pos\": [255, 0.6, -1.5], \"look\": [262, 1.2, -3.5], \"fov\": 48}]"
+   },
+   "subject": {
+    "what": "hero car comes straight at camera with headlights, police light bars behind, passes at ~75.3",
+    "vehicles": [
+     {
+      "type": "sports",
+      "modelName": "Relámpago GT",
+      "color": "#e01e37",
+      "id": "hero",
+      "x": 306,
+      "z": -3,
+      "heading": -1.5707963267948966,
+      "speed": 24
+     },
+     {
+      "type": "police",
+      "x": 322,
+      "z": -3,
+      "heading": -1.5707963267948966,
+      "sirenOn": true,
+      "driver": "police",
+      "speed": 24
+     },
+     {
+      "type": "police",
+      "x": 332,
+      "z": -3,
+      "heading": -1.5707963267948966,
+      "sirenOn": true,
+      "driver": "police",
+      "speed": 24
+     }
+    ]
+   },
+   "action": [
+    "clear traffic in lane z=-3",
+    "shot doctor (final pass): locked-off telephoto; hero starts 49 m out at 24 m/s (still passes at ~75.3); parked cars on the south kerb (x 244-345) cleared"
+   ],
+   "look": "headlight flare, neon both sides",
+   "letterbox": false,
+   "transitionIn": "hard cut",
+   "transitionOut": "hard cut into slow motion",
+   "text": [],
+   "optional": false,
+   "fallback": null,
+   "risk": "low",
+   "ref": [
+    "ref/a_libertad_blue.jpg"
+   ]
+  },
+  {
+   "id": "s29_nico_primer_plano",
+   "section": "drop",
+   "start": 75.6,
+   "end": 76.8,
+   "beatStart": 126.0,
+   "beatEnd": 128.0,
+   "bars": "32",
+   "duration": 1.2,
+   "hour": 20.2,
+   "location": {
+    "name": "North sidewalk of Avenida Libertad at (262,11)",
+    "district": "Barrio Art Déco",
+    "center": [
+     262,
+     0,
+     11
+    ]
+   },
+   "camera": {
+    "type": "static_closeup",
+    "ease": "none",
+    "keys": [
+     {
+      "t": 0,
+      "pos": [
+       262.2,
+       1.62,
+       8.6
+      ],
+      "look": [
+       262,
+       1.6,
+       11
+      ],
+      "fov": 32
+     },
+     {
+      "t": 1.2,
+      "pos": [
+       262.2,
+       1.62,
+       8.8
+      ],
+      "look": [
+       262,
+       1.62,
+       11
+      ],
+      "fov": 30
+     }
+    ],
+    "shake": 0.05
+   },
+   "subject": {
+    "what": "Nico turns his head toward camera; red/blue light from a patrol car behind the camera sweeps across his face; slow motion",
+    "player": "at (262,11) heading PI, model visible",
+    "vehicles": [
+     {
+      "type": "police",
+      "x": 262,
+      "z": 4,
+      "heading": -1.5707963267948966,
+      "sirenOn": true,
+      "persistent": true,
+      "driver": null
+     }
+    ]
+   },
+   "action": [
+    "G.time.scale 0.3 for this shot",
+    "rotate player.heading from PI-0.6 to PI over the shot"
+   ],
+   "look": "night, neon bokeh behind",
+   "letterbox": false,
+   "transitionIn": "hard cut",
+   "transitionOut": "HARD CUT TO BLACK + total silence (76.8)",
+   "text": [],
+   "optional": true,
+   "fallback": "freeze the last frame of s28 and push in 4 %",
+   "risk": "medium",
+   "ref": []
+  },
+  {
+   "id": "s30_negro_frase",
+   "section": "silence",
+   "start": 76.8,
+   "end": 79.2,
+   "beatStart": 128.0,
+   "beatEnd": 132.0,
+   "bars": "33",
+   "duration": 2.4,
+   "hour": null,
+   "location": {
+    "name": "black card",
+    "district": null,
+    "center": null
+   },
+   "camera": {
+    "type": "none",
+    "keys": []
+   },
+   "subject": {
+    "what": "black frame, one last line"
+   },
+   "action": [],
+   "look": "pure black (#000), no letterbox needed",
+   "letterbox": false,
+   "transitionIn": "hard cut to black",
+   "transitionOut": "smash to logo with a 2-frame white flash at 79.2",
+   "text": [
+    "T6"
+   ],
+   "optional": false,
+   "fallback": null,
+   "risk": "low",
+   "ref": []
+  },
+  {
+   "id": "s31_logo",
+   "section": "logo",
+   "start": 79.2,
+   "end": 84.0,
+   "beatStart": 132.0,
+   "beatEnd": 140.0,
+   "bars": "34-35",
+   "duration": 4.8,
+   "hour": 19.68,
+   "location": {
+    "name": "Offshore view of the skyline after sunset",
+    "district": "Playa Coral / Centro",
+    "center": [
+     40,
+     70,
+     -20
+    ]
+   },
+   "camera": {
+    "type": "spline",
+    "ease": "sineOut",
+    "keys": [
+     {
+      "t": 0,
+      "pos": [
+       575,
+       26,
+       38
+      ],
+      "look": [
+       0,
+       70,
+       -20
+      ],
+      "fov": 40
+     },
+     {
+      "t": 4.8,
+      "pos": [
+       545,
+       30,
+       30
+      ],
+      "look": [
+       0,
+       72,
+       -20
+      ],
+      "fov": 38
+     }
+    ],
+    "shake": 0,
+    "note": "optional time-lapse: hour 19.62 -> 19.74 so windows flick on"
+   },
+   "subject": {
+    "what": "the city glowing under a pink-violet sky; logo reveal",
+    "player": "hidden at (390,0)"
+   },
+   "action": [
+    "darken picture 25 % + vignette under the logo"
+   ],
+   "look": "verified gorgeous: pink sky, warm windows, sun glow behind the towers",
+   "letterbox": false,
+   "transitionIn": "white flash 2 frames",
+   "transitionOut": "continuous (same camera continues in s32)",
+   "text": [
+    "LOGO",
+    "LOGO_SUB"
+   ],
+   "optional": false,
+   "fallback": null,
+   "risk": "low",
+   "ref": [
+    "ref/u_logo_bg.jpg"
+   ]
+  },
+  {
+   "id": "s32_cierre",
+   "section": "end_card",
+   "start": 84.0,
+   "end": 91.2,
+   "beatStart": 140.0,
+   "beatEnd": 152.0,
+   "bars": "36-38",
+   "duration": 7.2,
+   "hour": 19.78,
+   "location": {
+    "name": "same offshore view, continuing",
+    "district": "Playa Coral / Centro",
+    "center": [
+     40,
+     70,
+     -20
+    ]
+   },
+   "camera": {
+    "type": "spline",
+    "ease": "linear",
+    "keys": [
+     {
+      "t": 0,
+      "pos": [
+       545,
+       30,
+       30
+      ],
+      "look": [
+       0,
+       72,
+       -20
+      ],
+      "fov": 38
+     },
+     {
+      "t": 7.2,
+      "pos": [
+       530,
+       32,
+       26
+      ],
+      "look": [
+       0,
+       73,
+       -20
+      ],
+      "fov": 37
+     }
+    ],
+    "shake": 0
+   },
+   "subject": {
+    "what": "end card over the night-falling city"
+   },
+   "action": [],
+   "look": "picture gently blurred/darkened 35 % behind the end card from 84.8",
+   "letterbox": false,
+   "transitionIn": "continuous",
+   "transitionOut": "fade to black 90.4-91.2",
+   "text": [
+    "END1",
+    "END2",
+    "END3"
+   ],
+   "optional": false,
+   "fallback": null,
+   "risk": "low",
+   "ref": [
+    "ref/u_logo_bg.jpg"
+   ]
+  }
+ ],
+ "gaps": [
+  {
+   "start": 42.6,
+   "end": 43.2,
+   "beats": [
+    71,
+    72
+   ],
+   "what": "black (pre-drop inhale): only the engine rev / reverse cymbal"
+  }
+ ],
+ "coldOpenFlash": {
+  "start": 0.0,
+  "end": 1.2,
+  "why": "polish pass (critic: weak hook): a 1.2 s flash-forward of the drop over a sting of the drop music, cut on half-beats with white flashes, then black; the dawn fades in 1.2-2.4 and T1 lands at 2.0",
+  "flashFrames": 2,
+  "inserts": [
+   {
+    "shot": "s18_rampa_salto",
+    "from": 30,
+    "n": 9
+   },
+   {
+    "shot": "s16_derrape_cruce",
+    "from": 50,
+    "n": 9
+   },
+   {
+    "shot": "s20_policia_cañon",
+    "from": 24,
+    "n": 9
+   },
+   {
+    "shot": "s23_explosion",
+    "from": 0,
+    "n": 9
+   }
+  ]
+ },
+ "text": [
+  {
+   "id": "T1",
+   "start": 2.0,
+   "end": 4.6,
+   "style": "story",
+   "text": "AQUÍ EL SOL NO SALE. SE ENCIENDE.",
+   "polishNote": "moved from 10.2-13.8 into s01 so the cold open has its line before the 5 s mark",
+   "scrim": true
+  },
+  {
+   "id": "T2a",
+   "start": 15.0,
+   "end": 16.9,
+   "style": "story",
+   "text": "CINCO AÑOS FUERA."
+  },
+  {
+   "id": "T2b",
+   "start": 17.1,
+   "end": 19.0,
+   "style": "story",
+   "text": "LA CIUDAD NO TE HA OLVIDADO."
+  },
+  {
+   "id": "L0",
+   "start": 19.6,
+   "end": 22.5,
+   "style": "lower_third",
+   "name": "NICO VARELA",
+   "role": "Conductor de fugas"
+  },
+  {
+   "id": "L1",
+   "start": 23.1,
+   "end": 25.0,
+   "style": "lower_third",
+   "name": "TITO BRAVA",
+   "role": "El mecánico"
+  },
+  {
+   "id": "L2",
+   "start": 25.5,
+   "end": 27.4,
+   "style": "lower_third",
+   "name": "INSPECTOR RAMOS",
+   "role": "La ley, a buen precio"
+  },
+  {
+   "id": "L3",
+   "start": 27.9,
+   "end": 29.8,
+   "style": "lower_third",
+   "name": "MARISOL «LA JEFA» DUARTE",
+   "role": "La que manda"
+  },
+  {
+   "id": "T4",
+   "start": 30.6,
+   "end": 34.4,
+   "style": "story",
+   "text": "TAMPOCO TUS DEUDAS."
+  },
+  {
+   "id": "Q1",
+   "start": 35.1,
+   "end": 38.1,
+   "style": "subtitle",
+   "speaker": "Marisol",
+   "text": "Demuéstrame que sigues siendo el mejor."
+  },
+  {
+   "id": "T5",
+   "start": 38.7,
+   "end": 40.7,
+   "style": "story",
+   "text": "ESTA NOCHE, SE COBRA.",
+   "scrim": true
+  },
+  {
+   "id": "P1",
+   "start": 43.2,
+   "end": 44.4,
+   "style": "punch",
+   "text": "PISA FONDO."
+  },
+  {
+   "id": "P2",
+   "start": 56.4,
+   "end": 57.6,
+   "style": "punch",
+   "text": "NO MIRES ATRÁS.",
+   "position": "upper third (centre y 300), clear of the police pack"
+  },
+  {
+   "id": "P3",
+   "start": 70.8,
+   "end": 72.0,
+   "style": "punch",
+   "text": "QUE NO TE SIGAN."
+  },
+  {
+   "id": "T6",
+   "start": 77.1,
+   "end": 79.0,
+   "style": "story_final",
+   "text": "BAJO EL SOL ROJO, TODO SE PAGA.",
+   "highlight": "SOL ROJO"
+  },
+  {
+   "id": "LOGO",
+   "start": 79.2,
+   "end": 91.2,
+   "style": "logo",
+   "text": "SOL ROJO",
+   "source": "game logo SVG (hud.js logoSVG(): striped sunset disc, palms, Anton wordmark) — grab document.querySelector(\".sr-logo-svg\").outerHTML from the running game"
+  },
+  {
+   "id": "LOGO_SUB",
+   "start": 80.2,
+   "end": 91.2,
+   "style": "logo_sub",
+   "text": "PUERTO PALMERA"
+  },
+  {
+   "id": "END1",
+   "start": 84.8,
+   "end": 91.2,
+   "style": "end_main",
+   "text": "JUEGA GRATIS EN TU NAVEGADOR"
+  },
+  {
+   "id": "END2",
+   "start": 85.4,
+   "end": 91.2,
+   "style": "end_url",
+   "text": "ferx-tech.github.io/Ciudad-Sol-Rojo"
+  },
+  {
+   "id": "END3",
+   "start": 86.0,
+   "end": 91.2,
+   "style": "end_small",
+   "text": "Teclado y ratón · mando · pantalla táctil"
+  }
+ ],
+ "looks": {
+  "marisol": {
+   "female": true,
+   "scale": 0.98,
+   "gT": 0.9,
+   "gH": 1.03,
+   "skin": "#b9825a",
+   "hair": "#140b08",
+   "hairStyle": "L",
+   "shirt": "#ff3d8b",
+   "sleeve": true,
+   "longSleeve": true,
+   "pants": "#ff3d8b",
+   "shorts": false,
+   "dress": false,
+   "dressCol": "#ff7aa2",
+   "shoe": "#f4f1ea",
+   "hat": null,
+   "hatCol": "#222222",
+   "glasses": true,
+   "bandana": false,
+   "bag": true,
+   "bagCol": "#f4f1ea",
+   "towel": false,
+   "towelCol": "#ffffff",
+   "walk": 1.3,
+   "face": "#24160f",
+   "glassCol": "#101114",
+   "arch": "business"
+  },
+  "tito": {
+   "female": false,
+   "scale": 1.0,
+   "gT": 1.18,
+   "gH": 1.08,
+   "skin": "#8d5a3b",
+   "hair": "#2a1a10",
+   "hairStyle": "S",
+   "shirt": "#2f4a7a",
+   "sleeve": true,
+   "longSleeve": false,
+   "pants": "#2f4a7a",
+   "shorts": false,
+   "dress": false,
+   "dressCol": "#ff7aa2",
+   "shoe": "#3b2416",
+   "hat": "cap",
+   "hatCol": "#e3122d",
+   "glasses": false,
+   "bandana": false,
+   "bag": false,
+   "bagCol": "#2a1e16",
+   "towel": false,
+   "towelCol": "#ffffff",
+   "walk": 1.3,
+   "face": "#24160f",
+   "glassCol": "#101114",
+   "arch": "worker"
+  },
+  "ramos": {
+   "female": false,
+   "scale": 1.04,
+   "gT": 1.1,
+   "gH": 1.0,
+   "skin": "#d6a77a",
+   "hair": "#5a5550",
+   "hairStyle": "S",
+   "shirt": "#c9b79c",
+   "sleeve": true,
+   "longSleeve": true,
+   "pants": "#5b4a35",
+   "shorts": false,
+   "dress": false,
+   "dressCol": "#ff7aa2",
+   "shoe": "#3b2416",
+   "hat": "sunhat",
+   "hatCol": "#4a3b2a",
+   "glasses": true,
+   "bandana": false,
+   "bag": false,
+   "bagCol": "#2a1e16",
+   "towel": false,
+   "towelCol": "#ffffff",
+   "walk": 1.3,
+   "face": "#24160f",
+   "glassCol": "#101114",
+   "arch": "business"
+  }
+ },
+ "hero": {
+  "type": "sports",
+  "modelName": "Relámpago GT",
+  "color": "#e01e37",
+  "id": "hero"
+ },
+ "refNote": "ref/*.jpg are real in-engine scouting frames (640x360, SwiftShader) taken at the listed camera/hour; ref/contact_sheet.jpg shows them all",
+ "music": {
+  "concept": "Original score composed for the trailer (not taken from any game or film): warm synthwave in A minor at 100 BPM, fused with a dembow-style syncopated percussion layer in the drop — the two in-game radio colours (Neón FM synthwave, Calle 305 urban) collide. All synthesised (WebAudio/offline), no samples from existing tracks.",
+  "chords": "Intro: Am(add9) | Fmaj7 | Cmaj7/G | G6 (one chord per bar). City/drop loop: Am | F | C | G (one per bar). Logo: Am9 held. End: Fmaj7 -> Am(add9).",
+  "hook": "lead motif in A minor pentatonic, 2 bars: E5 . G5 A5 | C6 . A5 G5 E5 (quarters/eighths), first heard as a soft pluck at 30.0, full saw lead at the drop, one slow statement on the logo",
+  "cues": [
+   {
+    "t": 0.0,
+    "section": "cold_open",
+    "cue": "Ocean bed + warm pad fade in (0-2.0 s); no drums; sub-bass drone on A1"
+   },
+   {
+    "t": 4.8,
+    "section": "cold_open",
+    "cue": "Pad moves to Fmaj7; a lone pluck plays the first 3 notes of the hook, long delay"
+   },
+   {
+    "t": 9.6,
+    "section": "cold_open",
+    "cue": "Pad to Cmaj7/G then G6 (12.0); filtered pulse bass starts ticking in 8ths, very low"
+   },
+   {
+    "t": 13.2,
+    "section": "cold_open",
+    "cue": "Pre-lap: distant V8 approach + reverse swell into 14.4"
+   },
+   {
+    "t": 14.4,
+    "section": "city",
+    "cue": "Groove in: half-time kick (beat 1) + clap (beat 3), sidechained bass in 8ths, chords Am|F|C|G"
+   },
+   {
+    "t": 24.0,
+    "section": "city",
+    "cue": "16th-note arpeggio enters (delay 3/16, 30 % wet)"
+   },
+   {
+    "t": 30.0,
+    "section": "city",
+    "cue": "Hook teased by a soft pluck; hats open up"
+   },
+   {
+    "t": 33.6,
+    "section": "city",
+    "cue": "Tom pattern + low-pass filter opening on the whole mix"
+   },
+   {
+    "t": 38.4,
+    "section": "riser",
+    "cue": "Snare roll: 8ths (38.4) -> 16ths (39.6) -> 32nds (40.8-42.6); white-noise riser + pitch-rising saw; filter fully open"
+   },
+   {
+    "t": 42.6,
+    "section": "riser",
+    "cue": "EVERYTHING CUTS — one beat of silence except an engine rev + reversed crash into the drop"
+   },
+   {
+    "t": 43.2,
+    "section": "drop",
+    "cue": "DROP: four-on-the-floor kick, gated-reverb snare on 2 & 4, dembow 3+3+2 rim/clap layer, big saw bass, full lead hook. Phrase A 43.2-52.8"
+   },
+   {
+    "t": 52.8,
+    "section": "drop",
+    "cue": "Phrase B: lead up an octave, extra 16th hats, bass slides"
+   },
+   {
+    "t": 62.4,
+    "section": "drop",
+    "cue": "Phrase C starts on the explosion: one-bar drum stop after the boom (62.4-63.0 only boom + sub), groove back at 63.0"
+   },
+   {
+    "t": 72.0,
+    "section": "drop",
+    "cue": "Final build: 2 bars, toms + snare fill in the last bar (74.4-76.8), risers, slow-motion pitch-down at 75.6"
+   },
+   {
+    "t": 76.8,
+    "section": "silence",
+    "cue": "HARD STOP: cymbal choke, total silence; only faint wind + a distant siren doppler (77.0-79.0, -30 dB)"
+   },
+   {
+    "t": 78.6,
+    "section": "silence",
+    "cue": "Reversed cymbal swell (0.6 s) into the logo"
+   },
+   {
+    "t": 79.2,
+    "section": "logo",
+    "cue": "LOGO STING: sub boom + gated snare + low brass-like synth stab; Am9 sustained; the hook played once, slow, by the lead"
+   },
+   {
+    "t": 84.0,
+    "section": "end_card",
+    "cue": "Outro: pad + low arp, waves return; Fmaj7 -> Am(add9)"
+   },
+   {
+    "t": 90.0,
+    "section": "end_card",
+    "cue": "Final soft synth bell (A5); master fade 90.4-91.2"
+   }
+  ],
+  "dropAt": 43.2,
+  "silenceAt": [
+   76.8,
+   79.2
+  ],
+  "logoStingAt": 79.2,
+  "mix": {
+   "loudness": "-14 LUFS integrated, true peak -1 dBTP",
+   "stereo": "pads wide, kick/bass mono, sirens panned with picture",
+   "dynamics": "keep the cold open quiet (around -24 LUFS short-term) so the drop hits"
+  }
+ },
+ "sfx": [
+  {
+   "t": 0.0,
+   "until": 14.4,
+   "sfx": "ocean waves bed (in-game \"waves\" ambience style), gulls at 1.8 and 6.2"
+  },
+  {
+   "t": 4.8,
+   "sfx": "wave crash on the cut"
+  },
+  {
+   "t": 9.3,
+   "sfx": "soft breeze / palm rustle across the dissolve"
+  },
+  {
+   "t": 13.2,
+   "sfx": "distant V8 approach (pre-lap)"
+  },
+  {
+   "t": 22.8,
+   "sfx": "wrench clank (Tito)"
+  },
+  {
+   "t": 25.1,
+   "sfx": "whoosh (whip pan)"
+  },
+  {
+   "t": 25.4,
+   "sfx": "police radio chirp (Ramos)"
+  },
+  {
+   "t": 27.5,
+   "sfx": "whoosh (whip pan)"
+  },
+  {
+   "t": 27.8,
+   "sfx": "neon buzz (Marisol)"
+  },
+  {
+   "t": 36.0,
+   "sfx": "car door open/close"
+  },
+  {
+   "t": 37.6,
+   "sfx": "engine start + idle"
+  },
+  {
+   "t": 40.8,
+   "sfx": "engine rev"
+  },
+  {
+   "t": 41.4,
+   "sfx": "exhaust backfire pop"
+  },
+  {
+   "t": 42.0,
+   "sfx": "exhaust backfire pop x2"
+  },
+  {
+   "t": 42.6,
+   "sfx": "big rev into the drop"
+  },
+  {
+   "t": 43.2,
+   "sfx": "tyre chirp + full-throttle engine"
+  },
+  {
+   "t": 45.6,
+   "sfx": "close pass-by whoosh with doppler"
+  },
+  {
+   "t": 46.8,
+   "sfx": "whoosh (whip pan)"
+  },
+  {
+   "t": 49.2,
+   "until": 51.0,
+   "sfx": "long tyre screech (drift)"
+  },
+  {
+   "t": 51.9,
+   "sfx": "metal clang + glass + sparks (lamp post)"
+  },
+  {
+   "t": 53.0,
+   "sfx": "engine roar to the ramp; 53.5 slow-motion whoosh pitched down"
+  },
+  {
+   "t": 55.3,
+   "sfx": "heavy landing thud + suspension creak + sand spray"
+  },
+  {
+   "t": 55.8,
+   "sfx": "sirens pre-lap, doppler on the pass"
+  },
+  {
+   "t": 58.2,
+   "sfx": "helicopter rotor thump in, searchlight hum"
+  },
+  {
+   "t": 61.5,
+   "sfx": "hydrant burst (water jet) + bins clatter"
+  },
+  {
+   "t": 62.4,
+   "sfx": "EXPLOSION boom on the downbeat + debris rain"
+  },
+  {
+   "t": 64.8,
+   "until": 66.6,
+   "sfx": "submachine-gun bursts on 8th notes, shell casings"
+  },
+  {
+   "t": 67.2,
+   "sfx": "ricochets / sparks"
+  },
+  {
+   "t": 68.3,
+   "sfx": "whoosh (whip pan)"
+  },
+  {
+   "t": 68.4,
+   "sfx": "speedboat engine + splash"
+  },
+  {
+   "t": 70.8,
+   "sfx": "sirens x4 doppler + wind"
+  },
+  {
+   "t": 73.2,
+   "sfx": "engine rev approaching, horn blast at 75.2, pass-by at 75.3"
+  },
+  {
+   "t": 75.6,
+   "sfx": "slow-motion heartbeat thump, sirens pitched down"
+  },
+  {
+   "t": 76.8,
+   "sfx": "hard cut to silence"
+  },
+  {
+   "t": 78.6,
+   "sfx": "reversed cymbal"
+  },
+  {
+   "t": 79.2,
+   "sfx": "logo impact boom"
+  },
+  {
+   "t": 84.0,
+   "until": 91.2,
+   "sfx": "waves return softly"
+  }
+ ],
+ "style": {
+  "fonts": {
+   "display": "Anton (punch words, logo wordmark, end card headline)",
+   "condensed": "Barlow Condensed 600/700 (story lines, lower-third names, \"PUERTO PALMERA\")",
+   "text": "Barlow 400/600 (roles, subtitle quote, small print)",
+   "load": "https://fonts.googleapis.com/css2?family=Anton&family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;600&display=swap"
+  },
+  "palette": {
+   "pink": "#ff3d8b",
+   "cyan": "#2de2e6",
+   "sun": "#ffb347",
+   "cream": "#fff8e6",
+   "gold": "#ffd27a",
+   "orange": "#ff7a3d",
+   "sunGradient": [
+    "#ffe36e",
+    "#ff9a3d",
+    "#ff4f6e",
+    "#c8287a"
+   ],
+   "wordGradient": [
+    "#fff8e6",
+    "#ffd27a",
+    "#ff7a3d",
+    "#ff3d8b"
+   ],
+   "deepPurple": "#2a0b3d",
+   "ink": "#1c0a2a",
+   "black": "#000000"
+  },
+  "letterbox": {
+   "ratio": "2.39:1",
+   "bars_px": 138,
+   "on": [
+    [
+     0.0,
+     43.2
+    ]
+   ],
+   "off": [
+    [
+     43.2,
+     91.2
+    ]
+   ],
+   "rule": "letterbox = the story (cold open, city, riser); full 16:9 = play (the drop) and the invitation (logo, end card). Bars snap off on the drop hit (43.2) under a 3-frame white flash."
+  },
+  "safeArea": "all text inside the picture area (inside the bars when letterboxed) and 5 % title-safe margins",
+  "styles": {
+   "story": {
+    "font": "Barlow Condensed 600",
+    "size_px": 62,
+    "case": "upper",
+    "color": "#fff8e6",
+    "tracking": "0.42em -> 0.18em over 0.9 s (easeOutCubic)",
+    "glow": "0 0 22px rgba(255,61,139,.45)",
+    "position": "centred, vertical centre at 62 % of frame height",
+    "inOut": "fade in 0.35 s + rise 12 px; fade out 0.3 s, out ends before the next cut"
+   },
+   "story_final": {
+    "font": "Barlow Condensed 700",
+    "size_px": 72,
+    "case": "upper",
+    "color": "#fff8e6",
+    "highlight": "\"SOL ROJO\" filled with wordGradient",
+    "position": "dead centre on black",
+    "inOut": "tracking 0.5em -> 0.2em over 1.6 s, fade in 0.4 s, hard cut out at 79.2"
+   },
+   "punch": {
+    "font": "Anton",
+    "size_px": 150,
+    "case": "upper",
+    "color": "#ffffff",
+    "shadow": "6px 6px 0 #ff3d8b, -3px 0 0 rgba(45,226,230,.8) (chromatic split)",
+    "position": "centred",
+    "inOut": "slam: scale 1.12 -> 1.0 in 4 frames on the beat, hold, hard cut out on the next beat; no fades"
+   },
+   "lower_third": {
+    "name": "Barlow Condensed 700, 46 px, upper, #fff8e6, tracking 0.08em",
+    "role": "Barlow 600 italic, 26 px, #2de2e6",
+    "accent": "6 x 70 px #ff3d8b bar left of the text",
+    "position": "left x=150 px, name baseline 860 px (inside the bottom bar line 942)",
+    "inOut": "bar grows 0.2 s, text clip-reveal left->right 0.35 s easeOutCubic, out fade 0.25 s"
+   },
+   "subtitle": {
+    "font": "Barlow 600, 34 px",
+    "speakerColor": "#ff3d8b",
+    "textColor": "#ffffff",
+    "shadow": "0 2px 0 #000a, 0 0 8px #0008 (the game HUD subtitle look)",
+    "position": "bottom centre, baseline 900 px",
+    "inOut": "fade 0.2 s"
+   },
+   "logo": {
+    "source": "the game logo SVG from hud.js logoSVG() — sunset disc sliced by bands, palm silhouettes, \"SOL ROJO\" Anton wordmark with gradient",
+    "size": "1100 px wide, centred, top at 150 px",
+    "build": [
+     "79.2: white flash 2 frames, sun disc scales 0.6 -> 1.0 with glow (0.5 s, easeOutBack)",
+     "79.2-80.0: the 7 black bands slice in one by one on 8th notes",
+     "79.5: palms slide in from the sides 40 px",
+     "79.6: wordmark slams in, scale 1.25 -> 1.0, glow pulse"
+    ],
+    "idle": "slow sun glow pulse 2.4 s period (one bar)"
+   },
+   "logo_sub": {
+    "font": "Barlow Condensed 700",
+    "size_px": 54,
+    "text": "PUERTO PALMERA",
+    "color": "#fff8e6",
+    "tracking": "0.8em -> 0.42em over 1.2 s",
+    "glow": "0 0 16px #ff3d8b",
+    "position": "under the logo"
+   },
+   "end_main": {
+    "font": "Anton",
+    "size_px": 76,
+    "color": "#fff8e6",
+    "position": "centre, 70 % height (logo shrinks to 62 % and moves up 120 px at 84.0-84.8)",
+    "inOut": "fade + rise 0.4 s"
+   },
+   "end_url": {
+    "font": "Barlow Condensed 600",
+    "size_px": 46,
+    "color": "#2de2e6",
+    "tracking": "0.06em",
+    "position": "under END1",
+    "inOut": "type-on 0.6 s"
+   },
+   "end_small": {
+    "font": "Barlow 400",
+    "size_px": 26,
+    "color": "rgba(255,255,255,.72)",
+    "position": "under the URL"
+   }
+  },
+  "grade": "Keep the game look; add 3 % film grain, soft vignette (0.25), slight halation on highlights. Golden hour: warm highlights/teal shadows. Night: lift blacks a touch toward #2a0b3d so nothing crushes to pure black (the game nights are dark)."
+ }
+}

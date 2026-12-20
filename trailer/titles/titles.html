@@ -1,0 +1,785 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>SOL ROJO — títulos del tráiler</title>
+<!--
+  Trailer title cards for "SOL ROJO — Puerto Palmera".
+  Every card is drawn on one 1920x1080 canvas with a transparent background, as a pure function of
+  (cardId, t): no CSS animations, no timers, no Math.random. Same (cardId, t) -> same pixels.
+
+  API (used by render_titles.mjs):
+    await window.TITLES.ready            fonts loaded
+    TITLES.list()                        [{id, start, end, frames, style, text}]  (start/end = trailer seconds)
+    TITLES.render(id, t)                 draw card `id` at local time t (seconds from the card start)
+    TITLES.preview(url|null, letterbox)  optional preview backdrop (never used for the RGBA output)
+  URL params: ?scale=0.5 (renders 960x540 with identical layout), ?card=LOGO_END&t=2 (interactive look).
+-->
+<link rel="stylesheet" href="fonts/fonts.css">
+<style>
+  html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
+  #bg { position: absolute; inset: 0; background-size: cover; background-position: center; display: none; }
+  #bg.on { display: block; }
+  #bg .bar { position: absolute; left: 0; right: 0; height: 12.78%; background: #000; display: none; }
+  #bg.lb .bar { display: block; }
+  #c { position: absolute; left: 0; top: 0; display: block; }
+</style>
+</head>
+<body>
+<div id="bg"><div class="bar" style="top:0"></div><div class="bar" style="bottom:0"></div></div>
+<canvas id="c"></canvas>
+<script>
+'use strict';
+// ------------------------------------------------------------------------------------------------ setup
+const Q = new URLSearchParams(location.search);
+const SCALE = +(Q.get('scale') || 1);
+const W = 1920, H = 1080, FPS = 30;
+const cv = document.getElementById('c');
+cv.width = Math.round(W * SCALE); cv.height = Math.round(H * SCALE);
+cv.style.width = cv.width + 'px'; cv.style.height = cv.height + 'px';
+const ctx = cv.getContext('2d');
+// one offscreen layer, used for "clip to glyphs" effects (light sweeps)
+const LAYER = document.createElement('canvas');
+LAYER.width = cv.width; LAYER.height = cv.height;
+const lctx = LAYER.getContext('2d');
+
+const C = {
+  pink: '#ff3d8b', cyan: '#2de2e6', sun: '#ffb347', cream: '#fff8e6', gold: '#ffd27a', orange: '#ff7a3d',
+  deepPurple: '#2a0b3d', ink: '#1c0a2a',
+  sunGrad: ['#ffe36e', '#ff9a3d', '#ff4f6e', '#c8287a'],
+  wordGrad: ['#fff8e6', '#ffd27a', '#ff7a3d', '#ff3d8b'],
+};
+const F = {
+  anton: (s) => `400 ${s}px "Anton"`,
+  cond: (s, w = 600) => `${w} ${s}px "Barlow Condensed"`,
+  text: (s, w = 400, it = false) => `${it ? 'italic ' : ''}${w} ${s}px "Barlow"`,
+};
+// shadowBlur / shadowOffset / filter are in device pixels: scale them with dpx()
+const dpx = (v) => v * SCALE;
+
+// ------------------------------------------------------------------------------------------------ math
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const prog = (t, a, d) => clamp((t - a) / d);                    // 0..1 progress of [a, a+d]
+const eOutCubic = (x) => 1 - Math.pow(1 - x, 3);
+const eInCubic = (x) => x * x * x;
+const eInOutCubic = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+const eOutQuart = (x) => 1 - Math.pow(1 - x, 4);
+const eOutExpo = (x) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * x));
+const eOutBack = (x, s = 1.70158) => 1 + (s + 1) * Math.pow(x - 1, 3) + s * Math.pow(x - 1, 2);
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+
+// ------------------------------------------------------------------------------------------------ text
+// segs: [{t:'TEXT', hl:'word'|'sun'|'pink'|null}]
+function layout(g, segs, font, trackPx) {
+  g.font = font;
+  try { g.letterSpacing = '0px'; } catch (e) { /* older canvas */ }
+  const full = segs.map((s) => s.t).join('');
+  const chars = [];
+  for (const s of segs) for (const ch of s.t) chars.push({ ch, seg: s });
+  for (let i = 0; i < chars.length; i++) {
+    chars[i].x = g.measureText(full.slice(0, i)).width + i * trackPx;   // prefix width keeps the font's kerning
+    chars[i].w = g.measureText(chars[i].ch).width;
+    chars[i].i = i;
+  }
+  const width = g.measureText(full).width + Math.max(0, chars.length - 1) * trackPx;
+  return { chars, width, n: chars.length, full, font };
+}
+// largest tracking (px) <= want that keeps the line within maxW
+function fitTrack(g, segs, font, wantPx, maxW) {
+  g.font = font;
+  const full = segs.map((s) => s.t).join('');
+  const base = g.measureText(full).width, n = [...full].length;
+  return Math.min(wantPx, (maxW - base) / Math.max(1, n - 1));
+}
+function vGrad(g, size, stops) {           // vertical gradient for glyphs drawn at baseline y=0
+  const gr = g.createLinearGradient(0, -size * 0.8, 0, size * 0.06);
+  stops.forEach((c, i) => gr.addColorStop(i / (stops.length - 1), c));
+  return gr;
+}
+function wordGrad(g, size) {               // the logo's two-tone split gradient
+  const gr = g.createLinearGradient(0, -size * 0.74, 0, size * 0.02);
+  gr.addColorStop(0, C.wordGrad[0]); gr.addColorStop(0.48, C.wordGrad[1]);
+  gr.addColorStop(0.52, C.wordGrad[2]); gr.addColorStop(1, C.wordGrad[3]);
+  return gr;
+}
+function fillFor(g, seg, size, base) {
+  if (!seg.hl) return base;
+  if (seg.hl === 'word') return wordGrad(g, size);
+  if (seg.hl === 'sun') return vGrad(g, size, ['#fff2b8', C.gold, C.orange, C.pink]);
+  if (seg.hl === 'pink') return vGrad(g, size, ['#ff8fbd', C.pink, '#e0237a']);
+  if (seg.hl === 'cyan') return C.cyan;
+  return base;
+}
+// draw one laid-out line. per(c) -> {a, blur, dx, dy, s, fill, glow, glowA}
+function drawLine(g, L, ox, oy, size, per) {
+  for (const c of L.chars) {
+    g.font = L.font;
+    if (c.ch === ' ') continue;
+    const p = per(c);
+    if (!p || p.a <= 0.002) continue;
+    g.save();
+    g.globalAlpha = clamp(p.a);
+    g.translate(ox + c.x + (p.dx || 0) + c.w / 2, oy + (p.dy || 0));
+    if (p.s && p.s !== 1) g.scale(p.s, p.s);
+    if (p.blur > 0.25) g.filter = `blur(${dpx(p.blur).toFixed(2)}px)`;
+    if (p.glow) { g.shadowColor = p.glow; g.shadowBlur = dpx(p.glowR || 22); }
+    g.fillStyle = p.fill;
+    g.textBaseline = 'alphabetic'; g.textAlign = 'center';
+    g.fillText(c.ch, 0, 0);
+    g.restore();
+  }
+}
+// render something into the offscreen layer, post-process it (sweeps), then composite onto ctx
+function withLayer(drawFn, postFn, compose) {
+  lctx.setTransform(1, 0, 0, 1, 0, 0);
+  lctx.clearRect(0, 0, LAYER.width, LAYER.height);
+  lctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
+  lctx.globalCompositeOperation = 'source-over'; lctx.globalAlpha = 1; lctx.filter = 'none';
+  drawFn(lctx);
+  if (postFn) { lctx.save(); postFn(lctx); lctx.restore(); }
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  if (compose) compose(ctx);
+  ctx.drawImage(LAYER, 0, 0);
+  ctx.restore();
+}
+// diagonal light band clipped to what is already in g (source-atop). pos 0..1 across [x0,x1]
+function sweep(g, x0, y0, x1, y1, pos, strength = 0.85, width = 0.16) {
+  if (pos <= 0 || pos >= 1) return;
+  const span = x1 - x0, cx = lerp(x0 - span * 0.3, x1 + span * 0.3, pos);
+  const slant = (y1 - y0) * 0.45;
+  const gr = g.createLinearGradient(cx - span * width - slant, y1, cx + span * width + slant, y0);
+  gr.addColorStop(0, 'rgba(255,255,255,0)');
+  gr.addColorStop(0.42, `rgba(255,250,235,${strength * 0.35})`);
+  gr.addColorStop(0.5, `rgba(255,255,255,${strength})`);
+  gr.addColorStop(0.58, `rgba(255,250,235,${strength * 0.35})`);
+  gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.globalCompositeOperation = 'source-atop';
+  g.fillStyle = gr;
+  g.fillRect(x0 - 40, y0 - 40, span + 80, y1 - y0 + 80);
+  g.globalCompositeOperation = 'source-over';
+}
+// thin gradient rule growing from its centre
+function rule(g, cx, y, halfW, p, alpha, colors = ['rgba(255,61,139,0)', C.pink, C.gold, C.pink, 'rgba(255,61,139,0)'], h = 2) {
+  if (p <= 0 || alpha <= 0) return;
+  const w = halfW * eOutCubic(p);
+  const gr = g.createLinearGradient(cx - w, 0, cx + w, 0);
+  colors.forEach((c, i) => gr.addColorStop(i / (colors.length - 1), c));
+  g.save(); g.globalAlpha = alpha; g.fillStyle = gr;
+  g.shadowColor = 'rgba(255,61,139,.8)'; g.shadowBlur = dpx(8);
+  g.fillRect(cx - w, y - h / 2, w * 2, h); g.restore();
+}
+
+// neon ignition: deterministic flicker 0..1 (t = seconds since the line starts lighting)
+function neon(t, seed) {
+  if (t <= 0) return 0;
+  const o = hash(seed) * 0.12;
+  const steps = [[0, 0.75], [0.04, 0.05], [0.08, 0.95], [0.12, 0.15], [0.17, 0.55], [0.2, 0.08], [0.26, 1], [0.34, 0.45], [0.37, 1]];
+  const tt = t - o;
+  if (tt < 0) return 0;
+  let v = 0;
+  for (const [st, val] of steps) if (tt >= st) v = val;
+  return v;
+}
+
+// ------------------------------------------------------------------------------------------------ card definitions
+// text and times mirror trailer/shots.json "text" (render_titles.mjs cross-checks them)
+const S = (t, hl = null) => ({ t, hl });
+const CARDS = [
+  { id: 'T1', start: 2.0, end: 4.6, style: 'story', scrim: true, lines: [
+    { segs: [S('AQUÍ EL SOL NO SALE.')], size: 62, y: 632, delay: 0 },
+    { segs: [S('SE ENCIENDE.', 'sun')], size: 84, y: 728, delay: 0.85, font: 'anton', mode: 'neon', track: 0.14 },
+  ] },
+  { id: 'T2a', start: 15.0, end: 16.9, style: 'story', lines: [{ segs: [S('CINCO AÑOS FUERA.')], size: 62, y: 690 }] },
+  { id: 'T2b', start: 17.1, end: 19.0, style: 'story', lines: [{ segs: [S('LA CIUDAD NO TE HA OLVIDADO.')], size: 62, y: 690 }] },
+  { id: 'L0', start: 19.6, end: 22.5, style: 'lower_third', name: [S('NICO VARELA')], role: 'Conductor de fugas', idx: '01' },
+  { id: 'L1', start: 23.1, end: 25.0, style: 'lower_third', name: [S('TITO BRAVA')], role: 'El mecánico', idx: '02' },
+  { id: 'L2', start: 25.5, end: 27.4, style: 'lower_third', name: [S('INSPECTOR RAMOS')], role: 'La ley, a buen precio', idx: '03' },
+  { id: 'L3', start: 27.9, end: 29.8, style: 'lower_third', name: [S('MARISOL '), S('«LA JEFA»', 'pink'), S(' DUARTE')], role: 'La que manda', idx: '04' },
+  { id: 'T4', start: 30.6, end: 34.4, style: 'story', lines: [{ segs: [S('TAMPOCO '), S('TUS DEUDAS.', 'sun')], size: 62, y: 690 }] },
+  { id: 'Q1', start: 35.1, end: 38.1, style: 'subtitle', speaker: 'Marisol', text: 'Demuéstrame que sigues siendo el mejor.' },
+  { id: 'T5', start: 38.7, end: 40.7, style: 'story', scrim: true, lines: [{ segs: [S('ESTA NOCHE, '), S('SE COBRA.', 'sun')], size: 66, y: 690 }] },
+  { id: 'P1', start: 43.2, end: 44.4, style: 'punch', text: 'PISA FONDO.' },
+  { id: 'P2', start: 56.4, end: 57.6, style: 'punch', text: 'NO MIRES ATRÁS.', cy: 300 },
+  { id: 'P3', start: 70.8, end: 72.0, style: 'punch', text: 'QUE NO TE SIGAN.' },
+  { id: 'T6', start: 77.1, end: 79.0, style: 'story_final', segs: [S('BAJO EL '), S('SOL ROJO', 'word'), S(', TODO SE PAGA.')] },
+  { id: 'LOGO_END', start: 79.2, end: 91.2, style: 'logo',
+    covers: ['LOGO', 'LOGO_SUB', 'END1', 'END2', 'END3'],
+    end1: [S('JUEGA '), S('GRATIS', 'sun'), S(' EN TU NAVEGADOR')],
+    url: 'ferx-tech.github.io/Ciudad-Sol-Rojo',
+    end3: 'Instálalo en tu móvil o PC',
+    end4: 'Teclado y ratón · mando · pantalla táctil' },
+];
+for (const c of CARDS) c.dur = +(c.end - c.start).toFixed(3);
+
+// ------------------------------------------------------------------------------------------------ STORY
+// tracking 0.42em -> 0.18em (0.9 s, easeOutCubic) then a slow drift; letters blur-in from the centre out,
+// fade in 0.35 s + rise 12 px; out: fade 0.3 s with a slight blur and widening.
+function drawStory(card, t) {
+  const d = card.dur;
+  const outP = prog(t, d - 0.3, 0.3);
+  // polish pass: optional soft dark band behind the card (T5 sat on bright storefront neon and lost contrast)
+  if (card.scrim) {
+    const a = 0.62 * eOutCubic(prog(t, 0, 0.35)) * (1 - outP);
+    const y0 = Math.min(...card.lines.map((l) => l.y)) - 92, y1 = Math.max(...card.lines.map((l) => l.y)) + 52;
+    const cyS = (y0 + y1) / 2, hh = (y1 - y0) / 2;
+    ctx.save(); ctx.translate(W / 2, cyS); ctx.scale(1, hh / 760);
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 760);
+    g.addColorStop(0, `rgba(12,3,22,${a})`); g.addColorStop(0.55, `rgba(12,3,22,${a * 0.75})`); g.addColorStop(1, 'rgba(12,3,22,0)');
+    ctx.fillStyle = g; ctx.fillRect(-960, -760, 1920, 1520); ctx.restore();
+  }
+  for (const ln of card.lines) {
+    const lt = t - (ln.delay || 0);
+    if (lt < 0) continue;
+    const size = ln.size;
+    const font = ln.font === 'anton' ? F.anton(size) : F.cond(size, 600);
+    const tr0 = ln.mode === 'neon' ? (ln.track || 0.14) + 0.12 : 0.42, tr1 = ln.mode === 'neon' ? (ln.track || 0.14) : 0.18;
+    let trEm = lerp(tr0, tr1, eOutCubic(prog(lt, 0, 0.9))) - 0.03 * prog(lt, 0.9, Math.max(0.5, d - 0.9));
+    trEm += 0.06 * eInCubic(outP);
+    const track = fitTrack(ctx, ln.segs, font, trEm * size, 1700);
+    const L = layout(ctx, ln.segs, font, track);
+    const ox = W / 2 - L.width / 2, oy = ln.y;
+    const mid = (L.n - 1) / 2;
+    const fadeOut = 1 - outP;
+    if (ln.mode === 'neon') {
+      // neon ignition: each glyph flickers on, then a hot glow settles; a sun-coloured haze behind
+      const settle = smooth(0.35, 1.0, lt);
+      ctx.save();
+      ctx.translate(W / 2, oy - size * 0.35); ctx.scale(1, 0.32);
+      const R = L.width * 0.7;
+      const hz = ctx.createRadialGradient(0, 0, 0, 0, 0, R);
+      hz.addColorStop(0, `rgba(255,122,61,${0.2 * settle * fadeOut})`);
+      hz.addColorStop(1, 'rgba(255,61,139,0)');
+      ctx.fillStyle = hz; ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      drawLine(ctx, L, ox, oy, size, (c) => {
+        const n = neon(lt - Math.abs(c.i - mid) * 0.018, c.i * 3.7 + 1);
+        return { a: n * fadeOut, blur: outP * 5, fill: fillFor(ctx, c.seg, size, C.cream), glow: `rgba(255,${Math.round(110 + 40 * n)},70,${0.55 + 0.3 * settle})`, glowR: 18 + 16 * n };
+      });
+    } else {
+      drawLine(ctx, L, ox, oy, size, (c) => {
+        const dl = (Math.abs(c.i - mid) / Math.max(1, mid)) * 0.22;      // centre-out stagger
+        const p = eOutCubic(prog(lt, dl, 0.35));
+        const pin = prog(lt, dl, 0.5);
+        return { a: p * fadeOut, blur: (1 - eOutCubic(pin)) * 9 + outP * 6, dy: 12 * (1 - p),
+          fill: fillFor(ctx, c.seg, size, C.cream), glow: 'rgba(255,61,139,.45)', glowR: 22 };
+      });
+    }
+    // a hairline under single-line cards: grows from the centre once the text has settled
+    if (card.lines.length === 1) rule(ctx, W / 2, oy + 26, Math.min(L.width * 0.32, 300), prog(lt, 0.35, 0.8), 0.55 * fadeOut);
+  }
+}
+
+// ------------------------------------------------------------------------------------------------ STORY FINAL (black card)
+function drawStoryFinal(card, t) {
+  const size = 72, font = F.cond(size, 700);
+  const trEm = lerp(0.5, 0.2, eOutCubic(prog(t, 0, 1.6))) - 0.02 * prog(t, 1.6, 0.3);
+  const track = fitTrack(ctx, card.segs, font, trEm * size, 1720);
+  const L = layout(ctx, card.segs, font, track);
+  const ox = W / 2 - L.width / 2, oy = 540 + size * 0.36;
+  const mid = (L.n - 1) / 2;
+  // warm haze behind "SOL ROJO" as it appears
+  const hlChars = L.chars.filter((c) => c.seg.hl);
+  const hx = ox + (hlChars[0].x + hlChars[hlChars.length - 1].x + hlChars[hlChars.length - 1].w) / 2;
+  const hp = smooth(0.4, 1.4, t);
+  ctx.save(); ctx.translate(hx, 530); ctx.scale(1, 0.45);
+  const hz = ctx.createRadialGradient(0, 0, 0, 0, 0, 420);
+  hz.addColorStop(0, `rgba(255,79,110,${0.24 * hp})`); hz.addColorStop(0.5, `rgba(200,40,122,${0.08 * hp})`); hz.addColorStop(1, 'rgba(200,40,122,0)');
+  ctx.fillStyle = hz; ctx.beginPath(); ctx.arc(0, 0, 420, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+  withLayer((g) => {
+    drawLine(g, L, ox, oy, size, (c) => {
+      const dl = (Math.abs(c.i - mid) / Math.max(1, mid)) * 0.3;
+      const p = eOutCubic(prog(t, dl, 0.4));
+      const hl = !!c.seg.hl;
+      return { a: p, blur: (1 - eOutCubic(prog(t, dl, 0.6))) * 10, dy: 10 * (1 - p),
+        fill: fillFor(g, c.seg, size, C.cream), glow: hl ? 'rgba(255,79,110,.75)' : 'rgba(255,61,139,.35)', glowR: hl ? 26 : 18 };
+    });
+  }, (g) => {
+    const x0 = ox + hlChars[0].x, x1 = ox + hlChars[hlChars.length - 1].x + hlChars[hlChars.length - 1].w;
+    sweep(g, x0, oy - size, x1, oy + 6, prog(t, 1.05, 0.7), 0.9, 0.12);
+  });
+}
+
+// ------------------------------------------------------------------------------------------------ LOWER THIRD
+function drawLowerThird(card, t) {
+  const d = card.dur;
+  const out = eInCubic(prog(t, d - 0.25, 0.25));
+  const A = 1 - out, dxOut = 14 * out;
+  const X = 150, base = 860, nameSize = 54, roleSize = 30;
+  const nameFont = F.cond(nameSize, 700), roleFont = F.text(roleSize, 600, true);
+  const track = (0.08 + 0.025 * prog(t, 0.3, d)) * nameSize;
+  const L = layout(ctx, card.name, nameFont, track);
+  ctx.font = roleFont; const roleW = ctx.measureText(card.role).width;
+  const tx = X + 28;
+  const plateW = Math.max(L.width, roleW) + 200;
+  // soft ink plate (left -> transparent), reveals with the text
+  const pp = eOutCubic(prog(t, 0.05, 0.45));
+  if (pp > 0) {
+    ctx.save(); ctx.globalAlpha = A;
+    const gr = ctx.createLinearGradient(X - 60, 0, X - 60 + plateW * pp, 0);
+    gr.addColorStop(0, 'rgba(20,6,32,.62)'); gr.addColorStop(0.55, 'rgba(20,6,32,.38)'); gr.addColorStop(1, 'rgba(20,6,32,0)');
+    ctx.fillStyle = gr; ctx.filter = `blur(${dpx(14)}px)`; ctx.fillRect(X - 60, base - 80, plateW * pp, 138);
+    ctx.restore();
+  }
+  // accent bar: grows 0.2 s from the bottom
+  const bp = eOutCubic(prog(t, 0, 0.2));
+  const barH = 86 * bp, barTop = base + 46 - barH;
+  ctx.save(); ctx.globalAlpha = A;
+  const bg = ctx.createLinearGradient(0, base - 32, 0, base + 40);
+  bg.addColorStop(0, C.orange); bg.addColorStop(1, C.pink);
+  ctx.fillStyle = bg; ctx.shadowColor = 'rgba(255,61,139,.9)'; ctx.shadowBlur = dpx(14);
+  ctx.fillRect(X + dxOut, barTop, 6, barH);
+  ctx.restore();
+  // index number, tiny, above the name
+  const ip = prog(t, 0.25, 0.3);
+  if (ip > 0) {
+    ctx.save(); ctx.globalAlpha = A * ip * 0.9; ctx.font = F.cond(18, 600); ctx.fillStyle = C.gold;
+    try { ctx.letterSpacing = dpx(4) + 'px'; } catch (e) { /* */ }
+    ctx.fillText(card.idx + '  /  04', tx + dxOut, base - 60);
+    try { ctx.letterSpacing = '0px'; } catch (e) { /* */ }
+    ctx.restore();
+  }
+  // name: clip reveal left -> right 0.35 s, slight slide
+  const np = eOutCubic(prog(t, 0.12, 0.35));
+  if (np > 0) {
+    ctx.save(); ctx.beginPath(); ctx.rect(tx - 4 + dxOut, base - 66, (L.width + 30) * np, 84); ctx.clip();
+    drawLine(ctx, L, tx + dxOut - 18 * (1 - np), base, nameSize, (c) => ({ a: A, fill: fillFor(ctx, c.seg, nameSize, C.cream), glow: 'rgba(0,0,0,.55)', glowR: 10 }));
+    ctx.restore();
+    // reveal edge highlight
+    if (np < 1) { ctx.save(); ctx.globalAlpha = A * (1 - np); ctx.fillStyle = C.cream; ctx.shadowColor = C.pink; ctx.shadowBlur = dpx(12);
+      ctx.fillRect(tx - 4 + dxOut + (L.width + 30) * np, base - 46, 2, 54); ctx.restore(); }
+  }
+  // role
+  const rp = eOutCubic(prog(t, 0.26, 0.35));
+  if (rp > 0) {
+    ctx.save(); ctx.beginPath(); ctx.rect(tx - 4 + dxOut, base + 6, (roleW + 30) * rp, 48); ctx.clip();
+    ctx.globalAlpha = A; ctx.font = roleFont; ctx.fillStyle = C.cyan; ctx.shadowColor = 'rgba(0,0,0,.6)'; ctx.shadowBlur = dpx(8);
+    ctx.fillText(card.role, tx + dxOut - 12 * (1 - rp), base + 40);
+    ctx.restore();
+  }
+}
+
+// ------------------------------------------------------------------------------------------------ SUBTITLE (the game's HUD subtitle look)
+function drawSubtitle(card, t) {
+  const d = card.dur;
+  const a = Math.min(prog(t, 0, 0.2), 1 - prog(t, d - 0.2, 0.2));
+  if (a <= 0) return;
+  const size = 34, base = 900;
+  const who = card.speaker + ':', txt = card.text;   // polish pass: speaker label separated by a colon
+  ctx.font = F.text(size, 700); const ww = ctx.measureText(who).width + 12;
+  ctx.font = F.text(size, 600); const tw = ctx.measureText(txt).width;
+  const total = ww + tw, x0 = W / 2 - total / 2;
+  ctx.save(); ctx.globalAlpha = a;
+  // translucent pill
+  const padX = 18, top = base - size * 0.95, h = size * 1.45;
+  ctx.fillStyle = 'rgba(10,4,20,.55)';
+  roundRect(ctx, x0 - padX, top, total + padX * 2, h, 5); ctx.fill();
+  ctx.shadowColor = 'rgba(0,0,0,.66)'; ctx.shadowOffsetY = dpx(2); ctx.shadowBlur = 0;
+  ctx.font = F.text(size, 700); ctx.fillStyle = C.pink; ctx.fillText(who, x0, base);
+  ctx.font = F.text(size, 600); ctx.fillStyle = '#ffffff'; ctx.fillText(txt, x0 + ww, base);
+  ctx.restore();
+}
+function roundRect(g, x, y, w, h, r) {
+  g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+}
+
+// ------------------------------------------------------------------------------------------------ PUNCH
+// slam 1.12 -> 1.0 in 4 frames on the beat, chromatic split, a light sweep, slow push back; hard cut out.
+function drawPunch(card, t) {
+  const size = 168, font = F.anton(size);
+  const f = t * FPS;
+  const slam = eOutQuart(clamp(f / 4));
+  const s = lerp(1.12, 1.0, slam) - 0.03 * prog(t, 0.14, card.dur);
+  const track = 0.02 * size + 0.012 * size * prog(t, 0, card.dur);
+  const L = layout(ctx, [S(card.text)], font, track);
+  const cx = W / 2, base = (card.cy ?? 540) + size * 0.36;   // polish pass: P2 sits in the upper third (cy 300), clear of the chase
+  const jit = f < 6 ? (hash(Math.floor(f) + card.start) - 0.5) * 8 * (1 - f / 6) : 0;
+  const hit = 1 - clamp(f / 5);                                    // impact energy, frames 0..5
+  // speed streaks out of the slam
+  if (f < 7) {
+    for (let i = 0; i < 9; i++) {
+      const yy = base - size * 0.9 + hash(i * 7.1 + card.start) * size * 1.15;
+      const len = 260 + hash(i * 3.3) * 420, side = i % 2 ? 1 : -1;
+      const p = eOutCubic(clamp(f / 7));
+      const x = side > 0 ? cx + L.width * 0.45 + p * 220 : cx - L.width * 0.45 - p * 220 - len;
+      const gr = ctx.createLinearGradient(x, 0, x + len, 0);
+      const col = i % 3 === 0 ? '45,226,230' : '255,61,139';
+      gr.addColorStop(side > 0 ? 0 : 1, `rgba(${col},${0.75 * (1 - p)})`); gr.addColorStop(side > 0 ? 1 : 0, `rgba(${col},0)`);
+      ctx.fillStyle = gr; ctx.fillRect(x, yy, len, 2 + (i % 3));
+    }
+  }
+  const ox = -L.width / 2;
+  ctx.save();
+  ctx.translate(cx, base); ctx.scale(s, s);
+  // pink solid offset (6,6)
+  drawLine(ctx, L, ox + 7, 7, size, () => ({ a: 1, fill: C.pink }));
+  // cyan split (-3,0) with a little jitter on the hit
+  drawLine(ctx, L, ox - 5 - jit - hit * 8, -1, size, () => ({ a: 0.85, fill: C.cyan }));
+  ctx.restore();
+  // white face on a layer, so the light sweep is clipped to the glyphs
+  withLayer((g) => {
+    g.translate(cx, base); g.scale(s, s);
+    drawLine(g, L, ox + jit * 0.3, 0, size, () => ({ a: 1, fill: '#ffffff', blur: hit * 3 }));
+  }, (g) => {
+    const x0 = cx - (L.width / 2) * s, x1 = cx + (L.width / 2) * s;
+    sweep(g, x0, base - size * s, x1, base + 10, prog(t, 0.2, 0.55), 0.9, 0.1);
+    // the hit frames burn warm
+    if (hit > 0) { g.globalCompositeOperation = 'source-atop'; g.fillStyle = `rgba(255,236,200,${0.6 * hit})`; g.fillRect(0, 0, W, H); }
+  }, (c2) => { c2.shadowColor = `rgba(255,61,139,${0.35 + 0.5 * hit})`; c2.shadowBlur = dpx(24 + 30 * hit); });
+}
+
+// ------------------------------------------------------------------------------------------------ LOGO + END CARD
+// logo artwork follows the game's own logo (hud.js logoSVG(): banded sunset disc, three palms, Anton
+// wordmark with the split gradient), re-drawn on canvas so every part can be animated by t.
+function palmPaths(x, y, h, lean) {
+  const tx = x + lean * h * 0.35, ty = y - h;
+  const cx = x + lean * h * 0.05, cy = y - h * 0.55;
+  const w0 = h * 0.045, w1 = h * 0.02;
+  const trunk = `M${x - w0},${y} Q${cx - w0},${cy} ${tx - w1},${ty} L${tx + w1},${ty} Q${cx + w0},${cy} ${x + w0},${y} Z`;
+  let rings = '';
+  for (let i = 1; i < 9; i++) {
+    const t = i / 9;
+    const px = (1 - t) * (1 - t) * x + 2 * (1 - t) * t * cx + t * t * tx;
+    const py = (1 - t) * (1 - t) * y + 2 * (1 - t) * t * cy + t * t * ty;
+    const ww = lerp(w0, w1, t) * 1.15;
+    rings += `M${(px - ww).toFixed(1)},${py.toFixed(1)} l${(ww * 2).toFixed(1)},${(-h * 0.008).toFixed(1)} `;
+  }
+  let fr = '';
+  const N = 9;
+  for (let i = 0; i < N; i++) {
+    const a = -Math.PI + (i / (N - 1)) * Math.PI + (Math.sin(i * 7.3) * 0.12);
+    const Lh = h * (0.34 + 0.08 * Math.sin(i * 2.1));
+    const ex = tx + Math.cos(a) * Lh, ey = ty + Math.sin(a) * Lh * 0.55 + Lh * 0.35 * Math.abs(Math.cos(a));
+    const mx = tx + Math.cos(a) * Lh * 0.5, my = ty + Math.sin(a) * Lh * 0.5 - Lh * 0.12;
+    const nx = -Math.sin(a), ny = Math.cos(a), ww = Lh * 0.11;
+    fr += `M${tx.toFixed(1)},${ty.toFixed(1)} Q${(mx + nx * ww).toFixed(1)},${(my + ny * ww).toFixed(1)} ${ex.toFixed(1)},${ey.toFixed(1)} Q${(mx - nx * ww * 0.4).toFixed(1)},${(my - ny * ww * 0.4 + ww).toFixed(1)} ${tx.toFixed(1)},${ty.toFixed(1)} Z `;
+  }
+  const body = new Path2D(trunk + ' ' + fr);
+  body.arc(tx, ty + h * 0.02, h * 0.03, 0, Math.PI * 2);
+  return { body, rings: new Path2D(rings), x, y, h };
+}
+const PALMS = [
+  { p: palmPaths(130, 272, 190, -0.55), side: -1, per: 5.5, ph: 0.0 },
+  { p: palmPaths(172, 276, 135, -0.25), side: -1, per: 4.6, ph: 1.7 },
+  { p: palmPaths(478, 274, 170, 0.5), side: 1, per: 6.2, ph: 3.1 },
+];
+// embers rising around the logo (deterministic)
+const EMBERS = Array.from({ length: 46 }, (_, i) => ({
+  x: 120 + hash(i * 1.37) * 1680, y0: 300 + hash(i * 2.91) * 900, sp: 22 + hash(i * 4.2) * 46,
+  r: 1 + hash(i * 5.7) * 2.4, tw: 1.5 + hash(i * 6.1) * 2.5, ph: hash(i * 8.3) * 6.28, warm: hash(i * 9.9),
+}));
+
+const LOGO = { k: 1100 / 600, x: 410, y: 150 };   // 600x330 artwork -> 1100 px wide, top at 150
+
+function drawLogoEnd(card, t) {
+  const d = card.dur;
+  const fadeAll = 1 - prog(t, d - 0.8, 0.8);         // 90.4 -> 91.2 (matches the master fade to black)
+  ctx.save(); ctx.globalAlpha = fadeAll;
+  // ---- group transform: shrink to 62 % and move up 120 px at 84.0 -> 84.8
+  const sp = eInOutCubic(prog(t, 4.8, 0.8));
+  const gs = lerp(1, 0.62, sp), gdy = lerp(0, -130, sp);
+  const pivX = 960, pivY = 452;
+
+  // ---- scrim: soft ink vignette behind the logo for legibility over the footage
+  const scr = smooth(0, 0.35, t);
+  {
+    const cy = pivY + gdy + 60 * sp;
+    const gr = ctx.createRadialGradient(960, cy, 60, 960, cy, 1000);
+    gr.addColorStop(0, `rgba(16,5,28,${0.42 * scr})`); gr.addColorStop(0.55, `rgba(16,5,28,${0.3 * scr})`); gr.addColorStop(1, `rgba(16,5,28,${0.12 * scr})`);
+    ctx.fillStyle = gr; ctx.fillRect(0, 0, W, H);
+    // end card: extra dark band behind the call to action
+    const eb = smooth(5.2, 6.0, t);
+    if (eb > 0) {
+      const g2 = ctx.createLinearGradient(0, 600, 0, 1080);
+      g2.addColorStop(0, 'rgba(16,5,28,0)'); g2.addColorStop(0.35, `rgba(16,5,28,${0.45 * eb})`); g2.addColorStop(1, `rgba(16,5,28,${0.6 * eb})`);
+      ctx.fillStyle = g2; ctx.fillRect(0, 600, W, 480);
+    }
+  }
+  // ---- embers
+  const emA = smooth(0.4, 1.6, t);
+  if (emA > 0) {
+    for (const e of EMBERS) {
+      const y = e.y0 - e.sp * t;
+      const yy = ((y % 1100) + 1100) % 1100 - 10;
+      const tw = 0.5 + 0.5 * Math.sin(t * e.tw + e.ph);
+      ctx.fillStyle = e.warm > 0.35 ? `rgba(255,${Math.round(150 + 80 * e.warm)},120,${0.5 * tw * emA})` : `rgba(255,61,139,${0.45 * tw * emA})`;
+      ctx.beginPath(); ctx.arc(e.x + Math.sin(t * 0.7 + e.ph) * 14, yy, e.r, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  ctx.save();
+  ctx.translate(pivX, pivY + gdy); ctx.scale(gs, gs); ctx.translate(-pivX, -pivY);
+  const k = LOGO.k, dev = SCALE * k * gs;
+  ctx.save();
+  ctx.translate(LOGO.x, LOGO.y); ctx.scale(k, k);
+  // all coordinates below are in the 600x330 artwork space
+  const SCX = 300, SCY = 150;
+  const sunP = prog(t, 0, 0.5);
+  const sunS = lerp(0.6, 1.0, eOutBack(sunP, 1.4));
+  const sunA = smooth(0, 0.12, t);
+  const pulse = 0.85 + 0.15 * Math.sin((2 * Math.PI * Math.max(0, t - 1)) / 2.4);
+  // big halo
+  if (sunA > 0) {
+    const hr = 270 * sunS;
+    const gr = ctx.createRadialGradient(SCX, SCY, 20, SCX, SCY, hr);
+    gr.addColorStop(0, `rgba(255,120,90,${0.42 * sunA * pulse})`); gr.addColorStop(0.45, `rgba(255,61,139,${0.16 * sunA * pulse})`); gr.addColorStop(1, 'rgba(255,61,139,0)');
+    ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(SCX, SCY, hr, 0, Math.PI * 2); ctx.fill();
+    // inner glow (the game's blurred #ff5a5a disc)
+    ctx.save(); ctx.globalAlpha = 0.55 * sunA * pulse; ctx.filter = `blur(${(14 * dev).toFixed(1)}px)`;
+    ctx.fillStyle = '#ff5a5a'; ctx.beginPath(); ctx.arc(SCX, SCY, 125 * sunS, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+  }
+  // sun disc with band cuts, on the layer (destination-out for the cuts)
+  if (sunA > 0) {
+    withLayer((g) => {
+      g.translate(pivX, pivY + gdy); g.scale(gs, gs); g.translate(-pivX, -pivY);
+      g.translate(LOGO.x, LOGO.y); g.scale(k, k);
+      g.translate(SCX, SCY); g.scale(sunS, sunS); g.translate(-SCX, -SCY);
+      const gr = g.createLinearGradient(0, SCY - 118, 0, SCY + 118);
+      gr.addColorStop(0, C.sunGrad[0]); gr.addColorStop(0.45, C.sunGrad[1]); gr.addColorStop(0.75, C.sunGrad[2]); gr.addColorStop(1, C.sunGrad[3]);
+      g.fillStyle = gr; g.beginPath(); g.arc(SCX, SCY, 118, 0, Math.PI * 2); g.fill();
+      // subtle inner highlight at the top
+      const hl = g.createRadialGradient(SCX - 30, SCY - 70, 5, SCX - 30, SCY - 70, 120);
+      hl.addColorStop(0, 'rgba(255,255,230,.35)'); hl.addColorStop(1, 'rgba(255,255,230,0)');
+      g.fillStyle = hl; g.beginPath(); g.arc(SCX, SCY, 118, 0, Math.PI * 2); g.fill();
+      // bands: slice in one by one (alternating sides), then drift down slowly forever
+      g.globalCompositeOperation = 'destination-out';
+      g.fillStyle = '#000';
+      const phase = ((Math.max(0, t - 1.0) * 0.4) % 1);
+      // 13 cuts from just above the centre down to the bottom, thin -> thick (visible above the wordmark)
+      for (let i = -1; i < 14; i++) {
+        const bi = i + phase;
+        if (bi < 0) continue;
+        const yy = 94 + bi * 13.5, hh = 0.9 + bi * 0.78;
+        if (hh <= 0) continue;
+        let x0 = 0, x1 = 600;
+        if (i >= 0 && i < 13) {
+          const bp = eOutCubic(prog(t, 0.12 + i * 0.052, 0.2));
+          if (bp <= 0) continue;
+          if (i % 2 === 0) x1 = 600 * bp; else x0 = 600 * (1 - bp);
+        } else if (t < 1.0) continue;
+        g.fillRect(x0, yy, x1 - x0, hh);
+      }
+      g.globalCompositeOperation = 'source-over';
+    }, null, (c2) => { c2.globalAlpha = sunA * fadeAll; });
+  }
+  // anamorphic streak on the wordmark slam
+  const stP = prog(t, 0.4, 1.1);
+  if (stP > 0 && stP < 1) {
+    const a = (1 - eOutCubic(stP)) * 0.9, wS = lerp(260, 520, eOutCubic(stP));
+    const gr = ctx.createLinearGradient(SCX - wS, 0, SCX + wS, 0);
+    gr.addColorStop(0, 'rgba(45,226,230,0)'); gr.addColorStop(0.35, `rgba(120,230,255,${a * 0.5})`); gr.addColorStop(0.5, `rgba(255,245,230,${a})`);
+    gr.addColorStop(0.65, `rgba(255,120,180,${a * 0.5})`); gr.addColorStop(1, 'rgba(255,61,139,0)');
+    ctx.fillStyle = gr; ctx.fillRect(SCX - wS, 226, wS * 2, 1.6);
+    ctx.save(); ctx.filter = `blur(${(3 * dev).toFixed(1)}px)`; ctx.globalAlpha = 0.6; ctx.fillRect(SCX - wS, 223, wS * 2, 7); ctx.restore();
+  }
+  // horizon line: dark ground strip + a hot hairline that grows from the centre
+  const hp = eOutCubic(prog(t, 0.3, 0.6));
+  if (hp > 0) {
+    ctx.save(); ctx.globalAlpha = hp; ctx.fillStyle = C.ink; ctx.fillRect(300 - 260 * hp, 270, 520 * hp, 5); ctx.restore();
+    const wl = 330 * hp;
+    const gr = ctx.createLinearGradient(300 - wl, 0, 300 + wl, 0);
+    gr.addColorStop(0, 'rgba(255,61,139,0)'); gr.addColorStop(0.25, 'rgba(255,61,139,.9)'); gr.addColorStop(0.5, 'rgba(255,215,140,1)');
+    gr.addColorStop(0.75, 'rgba(255,61,139,.9)'); gr.addColorStop(1, 'rgba(255,61,139,0)');
+    ctx.save(); ctx.fillStyle = gr; ctx.shadowColor = 'rgba(255,61,139,1)'; ctx.shadowBlur = 6 * dev;
+    ctx.fillRect(300 - wl, 275, wl * 2, 1.1); ctx.restore();
+  }
+  // palms: slide in from the sides, then sway
+  const pa = eOutCubic(prog(t, 0.3, 0.5));
+  if (pa > 0) {
+    const swayAmp = smooth(0.6, 1.6, t);
+    for (const P of PALMS) {
+      const p = P.p;
+      ctx.save();
+      ctx.globalAlpha = pa;
+      ctx.translate(P.side * (40 / k) * (1 - pa), 0);
+      const rot = swayAmp * 0.018 * Math.sin((2 * Math.PI * t) / P.per + P.ph) * (P.side > 0 ? 1 : -1);
+      ctx.translate(p.x, p.y); ctx.rotate(rot); ctx.translate(-p.x, -p.y);
+      ctx.shadowColor = 'rgba(255,61,139,.55)'; ctx.shadowBlur = 5 * dev;
+      ctx.fillStyle = C.ink; ctx.fill(p.body);
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = 'rgba(0,0,0,.35)'; ctx.lineWidth = 2; ctx.stroke(p.rings);
+      ctx.restore();
+    }
+  }
+  ctx.restore();   // artwork space
+
+  // wordmark (screen space inside the group): slam 1.25 -> 1.0 at 79.6, glow pulse, light sweep at 81.0
+  const wt = t - 0.4;
+  if (wt >= 0) {
+    const ws = lerp(1.25, 1.0, eOutQuart(clamp(wt * FPS / 5)));
+    const wa = clamp(wt * FPS / 2);
+    const glowHit = Math.exp(-wt * 2.6);
+    const WX = LOGO.x + 300 * k, WY = LOGO.y + 256 * k, size = 132 * k;
+    ctx.font = F.anton(size);
+    const nat = ctx.measureText('SOL ROJO').width, sx = (470 * k) / nat;
+    withLayer((g) => {
+      g.translate(pivX, pivY + gdy); g.scale(gs, gs); g.translate(-pivX, -pivY);
+      g.translate(WX, WY - size * 0.36); g.scale(ws, ws); g.translate(-WX, -(WY - size * 0.36));
+      g.font = F.anton(size); g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+      // pink offset copy
+      g.save(); g.translate(WX + 4 * k, WY + 6 * k); g.scale(sx, 1); g.globalAlpha = 0.9; g.fillStyle = C.pink; g.fillText('SOL ROJO', 0, 0); g.restore();
+      // face: dark stroke under a split gradient
+      g.save(); g.translate(WX, WY); g.scale(sx, 1);
+      g.lineJoin = 'round'; g.strokeStyle = C.deepPurple; g.lineWidth = 3 * k * 2; g.strokeText('SOL ROJO', 0, 0);
+      g.fillStyle = wordGrad(g, size); g.fillText('SOL ROJO', 0, 0);
+      g.restore();
+    }, (g) => {
+      const x0 = WX - 250 * k, x1 = WX + 250 * k;
+      const sp1 = prog(t, 1.75, 0.75), sp2 = prog(t, 6.6, 0.7);
+      g.translate(pivX, pivY + gdy); g.scale(gs, gs); g.translate(-pivX, -pivY);
+      sweep(g, x0, WY - size * 0.8, x1, WY + 10, sp1, 0.95, 0.09);
+      sweep(g, x0, WY - size * 0.8, x1, WY + 10, sp2, 0.7, 0.09);
+      if (wt * FPS < 3) { g.globalCompositeOperation = 'source-atop'; g.fillStyle = `rgba(255,255,255,${0.7 * (1 - wt * FPS / 3)})`; g.fillRect(-W, -H, 3 * W, 3 * H); }
+    }, (c2) => {
+      c2.globalAlpha = wa * fadeAll;
+      c2.shadowColor = `rgba(255,61,139,${0.35 + 0.55 * glowHit + 0.08 * (pulse - 0.85) / 0.15})`;
+      c2.shadowBlur = dpx((22 + 50 * glowHit) * gs);
+    });
+  }
+
+  // PUERTO PALMERA: tracking 0.8em -> 0.42em over 1.2 s from 80.2, with side rules
+  const pt = t - 1.0;
+  if (pt >= 0) {
+    const size = 54, font = F.cond(size, 700);
+    const trEm = lerp(0.8, 0.42, eOutCubic(prog(pt, 0, 1.2)));
+    const segs = [S('PUERTO PALMERA')];
+    const L = layout(ctx, segs, font, trEm * size);
+    const base = 750;
+    const ox = W / 2 - L.width / 2;
+    const a = eOutCubic(prog(pt, 0, 0.6));
+    drawLine(ctx, L, ox, base, size, (c) => ({ a, blur: (1 - eOutCubic(prog(pt, 0, 0.7))) * 8, fill: C.cream, glow: '#ff3d8b', glowR: 16 }));
+    const rp = prog(pt, 0.5, 0.8);
+    if (rp > 0) {
+      const len = 110 * eOutCubic(rp), gap = 34;
+      const lx = W / 2 - L.width / 2 - gap, rx = W / 2 + L.width / 2 + gap;
+      ctx.save(); ctx.globalAlpha = a;
+      let gr = ctx.createLinearGradient(lx - len, 0, lx, 0); gr.addColorStop(0, 'rgba(255,210,122,0)'); gr.addColorStop(1, C.gold);
+      ctx.fillStyle = gr; ctx.fillRect(lx - len, base - 20, len, 2);
+      gr = ctx.createLinearGradient(rx, 0, rx + len, 0); gr.addColorStop(0, C.gold); gr.addColorStop(1, 'rgba(255,210,122,0)');
+      ctx.fillStyle = gr; ctx.fillRect(rx, base - 20, len, 2);
+      ctx.restore();
+    }
+  }
+  ctx.restore();   // group
+
+  // ---- end card (screen space)
+  // END1 at 84.8: fade + rise 0.4 s, letters stagger left -> right; light sweep at 85.8
+  const e1 = t - 5.6;
+  if (e1 >= 0) {
+    const size = 80, font = F.anton(size);
+    const L = layout(ctx, card.end1, font, 0.035 * size);
+    const ox = W / 2 - L.width / 2, base = 742;
+    withLayer((g) => {
+      drawLine(g, L, ox, base, size, (c) => {
+        const p = eOutCubic(prog(e1, c.i * 0.012, 0.4));
+        return { a: p, dy: 22 * (1 - p), blur: (1 - p) * 6, fill: fillFor(g, c.seg, size, C.cream) };
+      });
+    }, (g) => sweep(g, ox, base - size, ox + L.width, base + 8, prog(t, 7.4, 0.8), 0.8, 0.07),
+    (c2) => { c2.globalAlpha = fadeAll; c2.shadowColor = 'rgba(255,61,139,.55)'; c2.shadowBlur = dpx(20); });
+  }
+  // END2 URL at 85.4: capsule opens, then the URL types on (0.6 s) with a beat-synced cursor
+  const e2 = t - 6.1;
+  if (e2 >= 0) {
+    const size = 46, font = F.cond(size, 600);
+    const tr = 0.06 * size;
+    const L = layout(ctx, [S(card.url, 'cyan')], font, tr);
+    const icon = 40, padX = 34, capH = 74;
+    const capW = L.width + icon + padX * 2 + 10;
+    const cx = W / 2, cy = 824;
+    const op = eOutExpo(prog(e2, 0, 0.3));
+    const cw = lerp(capH, capW, op);
+    ctx.save();
+    ctx.globalAlpha = clamp(e2 / 0.12);
+    roundRect(ctx, cx - cw / 2, cy - capH / 2, cw, capH, capH / 2);
+    const fg = ctx.createLinearGradient(cx - cw / 2, 0, cx + cw / 2, 0);
+    fg.addColorStop(0, 'rgba(255,61,139,.22)'); fg.addColorStop(1, 'rgba(45,226,230,.16)');
+    ctx.fillStyle = fg; ctx.fill();
+    ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(45,226,230,.9)'; ctx.shadowColor = 'rgba(45,226,230,.8)'; ctx.shadowBlur = dpx(16);
+    ctx.stroke();
+    ctx.restore();
+    // play icon: pink disc with a cream triangle
+    const ix = cx - capW / 2 + padX + icon / 2;
+    if (op > 0.6) {
+      const ia = prog(e2, 0.18, 0.2);
+      ctx.save(); ctx.globalAlpha = ia; ctx.translate(ix, cy); ctx.scale(lerp(0.6, 1, eOutBack(ia)), lerp(0.6, 1, eOutBack(ia)));
+      ctx.fillStyle = C.pink; ctx.shadowColor = 'rgba(255,61,139,.9)'; ctx.shadowBlur = dpx(12);
+      ctx.beginPath(); ctx.arc(0, 0, icon / 2, 0, Math.PI * 2); ctx.fill();
+      ctx.shadowBlur = 0; ctx.fillStyle = C.cream; ctx.beginPath(); ctx.moveTo(-6, -10); ctx.lineTo(11, 0); ctx.lineTo(-6, 10); ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
+    const tp = prog(e2, 0.1, 0.6);
+    const nShown = Math.floor(tp * L.n + 1e-6);
+    const tx0 = ix + icon / 2 + 22, base = cy + size * 0.35;
+    drawLine(ctx, L, tx0, base, size, (c) => (c.i < nShown ? { a: 1, fill: C.cyan, glow: 'rgba(45,226,230,.55)', glowR: 12 } : null));
+    // cursor: visible while typing, then blinks on the beat (0.6 s) and leaves at 88.0
+    const lastX = nShown > 0 ? tx0 + L.chars[nShown - 1].x + L.chars[nShown - 1].w + 4 : tx0;
+    const blinkOn = tp < 1 || (Math.floor((t - 6.8) / 0.3) % 2 === 0);
+    if (t < 8.8 && blinkOn) { ctx.save(); ctx.fillStyle = C.cream; ctx.shadowColor = C.cyan; ctx.shadowBlur = dpx(10); ctx.fillRect(lastX, base - size * 0.72, 3, size * 0.82); ctx.restore(); }
+  }
+  // END3 at 86.0 / END4 at 86.4
+  const e3 = t - 6.8;
+  if (e3 >= 0) {
+    const p = eOutCubic(prog(e3, 0, 0.4));
+    ctx.save(); ctx.globalAlpha = p; ctx.textAlign = 'center';
+    ctx.font = F.text(32, 600); ctx.fillStyle = C.cream; ctx.shadowColor = 'rgba(0,0,0,.6)'; ctx.shadowBlur = dpx(8);
+    ctx.fillText(card.end3, W / 2, 912 + 10 * (1 - p));
+    ctx.restore();
+  }
+  const e4 = t - 7.2;
+  if (e4 >= 0) {
+    const p = eOutCubic(prog(e4, 0, 0.4));
+    ctx.save(); ctx.globalAlpha = p * 0.72; ctx.textAlign = 'center';
+    ctx.font = F.text(24, 400); ctx.fillStyle = '#ffffff'; ctx.shadowColor = 'rgba(0,0,0,.6)'; ctx.shadowBlur = dpx(6);
+    try { ctx.letterSpacing = dpx(1) + 'px'; } catch (e) { /* */ }
+    ctx.fillText(card.end4, W / 2, 954 + 8 * (1 - p));
+    try { ctx.letterSpacing = '0px'; } catch (e) { /* */ }
+    ctx.restore();
+  }
+  ctx.restore();   // fadeAll
+
+  // 2-frame white flash on the smash cut into the logo (79.2)
+  const ff = t * FPS;
+  if (ff < 3) { ctx.save(); ctx.fillStyle = `rgba(255,255,255,${[0.996, 0.55, 0.18][Math.floor(ff + 1e-6)]})`; ctx.fillRect(0, 0, W, H); ctx.restore(); }
+}
+
+// ------------------------------------------------------------------------------------------------ API
+const DRAW = { story: drawStory, story_final: drawStoryFinal, lower_third: drawLowerThird, subtitle: drawSubtitle, punch: drawPunch, logo: drawLogoEnd };
+function render(id, t) {
+  const card = CARDS.find((c) => c.id === id);
+  if (!card) throw new Error('unknown card ' + id);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
+  ctx.globalAlpha = 1; ctx.filter = 'none'; ctx.globalCompositeOperation = 'source-over';
+  ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  DRAW[card.style](card, Math.max(0, t));
+  return true;
+}
+function list() {
+  return CARDS.map((c) => ({ id: c.id, start: c.start, end: c.end, dur: c.dur, frames: Math.round(c.dur * FPS), style: c.style, covers: c.covers || [c.id],
+    text: c.text || (c.lines ? c.lines.map((l) => l.segs.map((s) => s.t).join('')).join(' ') : c.segs ? c.segs.map((s) => s.t).join('') : c.name ? c.name.map((s) => s.t).join('') + ' / ' + c.role : '') }));
+}
+function preview(url, letterbox) {
+  const bg = document.getElementById('bg');
+  bg.style.width = cv.width + 'px'; bg.style.height = cv.height + 'px';
+  bg.classList.toggle('on', !!url); bg.classList.toggle('lb', !!letterbox);
+  const isImg = url && url[0] !== '#';
+  bg.style.backgroundImage = isImg ? `url("${url}")` : '';
+  bg.style.backgroundColor = url ? (isImg ? '#000' : url) : '';
+  return new Promise((res) => { if (!isImg) return res(true); const im = new Image(); im.onload = () => res(true); im.onerror = () => res(false); im.src = url; });
+}
+const ready = (async () => {
+  const want = [F.anton(80), F.cond(60, 500), F.cond(60, 600), F.cond(60, 700), F.text(30, 400), F.text(30, 600), F.text(30, 700), F.text(30, 600, true)];
+  await Promise.all(want.map((f) => document.fonts.load(f, 'AÁÉÍÓÚÑ«»·aáéíóúñ')));
+  await document.fonts.ready;
+  const missing = want.filter((f) => !document.fonts.check(f, 'A'));
+  return { ok: missing.length === 0, missing };
+})();
+window.TITLES = { ready, render, list, preview, W, H, FPS, SCALE };
+if (Q.get('card')) ready.then(() => render(Q.get('card'), +(Q.get('t') || 0)));
+</script>
+</body>
+</html>

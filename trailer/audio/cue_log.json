@@ -1,0 +1,556 @@
+{
+ "source": "/home/user/sol-rojo/trailer/shots.json",
+ "sr": 48000,
+ "totalSec": 91.2,
+ "bpm": 100,
+ "timeline": {
+  "intro": 0,
+  "chord2": 4.8,
+  "chord3": 9.6,
+  "chord4": 12,
+  "prelap": 13.2,
+  "city": 14.4,
+  "arp": 24,
+  "tease": 30,
+  "toms": 33.6,
+  "riser": 38.4,
+  "roll16": 39.6,
+  "roll32": 40.8,
+  "cut": 42.6,
+  "drop": 43.2,
+  "phraseB": 52.8,
+  "phraseC": 62.4,
+  "stop0": 62.4,
+  "stop1": 63,
+  "build": 72,
+  "fill": 74.4,
+  "slowmo": 75.6,
+  "silence": 76.8,
+  "revCym": 78.6,
+  "logo": 79.2,
+  "outro": 84,
+  "outro2": 86.4,
+  "bell": 90,
+  "fade0": 90.4,
+  "wind0": 77,
+  "wind1": 79
+ },
+ "music": [
+  {
+   "t": 0,
+   "what": "cold open: ocean pad Am(add9) + sub drone"
+  },
+  {
+   "t": 4.8,
+   "what": "Fmaj7 + lone pluck E5 G5 A5 (long delay)"
+  },
+  {
+   "t": 9.6,
+   "what": "Cmaj7/G, filtered 8th pulse bass"
+  },
+  {
+   "t": 12,
+   "what": "G6"
+  },
+  {
+   "t": 13.2,
+   "what": "reverse swell into city"
+  },
+  {
+   "t": 14.4,
+   "what": "city: half-time groove, Am|F|C|G, sidechained bass"
+  },
+  {
+   "t": 24,
+   "what": "16th arp in"
+  },
+  {
+   "t": 30,
+   "what": "hook teased (pluck), hats open"
+  },
+  {
+   "t": 33.6,
+   "what": "toms + low-pass opening"
+  },
+  {
+   "t": 38.4,
+   "what": "riser: snare roll 8ths->16ths->32nds, noise riser, rising saw"
+  },
+  {
+   "t": 42.6,
+   "what": "EVERYTHING CUTS"
+  },
+  {
+   "t": 43.2,
+   "what": "DROP: four-on-the-floor + gated snare + dembow rims + saw bass + hook"
+  },
+  {
+   "t": 52.8,
+   "what": "phrase B: hook +8va, 16th hats, bass slides"
+  },
+  {
+   "t": 62.4,
+   "what": "phrase C: drum stop 62.4-63, hook with harmony"
+  },
+  {
+   "t": 72,
+   "what": "final build F|G, risers"
+  },
+  {
+   "t": 74.4,
+   "what": "tom + snare fill"
+  },
+  {
+   "t": 75.6,
+   "what": "slow-motion pitch-down"
+  },
+  {
+   "t": 78.6,
+   "what": "reversed cymbal into logo"
+  },
+  {
+   "t": 79.2,
+   "what": "LOGO STING: sub boom + gated snare + brass stab, Am9, hook at half speed"
+  },
+  {
+   "t": 84,
+   "what": "end card: Fmaj7 -> Am(add9), low arp"
+  },
+  {
+   "t": 90,
+   "what": "final bell A5"
+  },
+  {
+   "t": 90.4,
+   "what": "master fade to 91.2"
+  }
+ ],
+ "sfx": [
+  {
+   "t": 0,
+   "what": "ocean waves bed"
+  },
+  {
+   "t": 1.8,
+   "what": "gull"
+  },
+  {
+   "t": 6.2,
+   "what": "gull"
+  },
+  {
+   "t": 4.65,
+   "what": "wave crash"
+  },
+  {
+   "t": 8.7,
+   "what": "breeze / palms"
+  },
+  {
+   "t": 13.2,
+   "what": "distant V8 approach"
+  },
+  {
+   "t": 22.8,
+   "what": "wrench clank"
+  },
+  {
+   "t": 22.97,
+   "what": "wrench clank 2"
+  },
+  {
+   "t": 24.85,
+   "what": "whoosh (whip pan)"
+  },
+  {
+   "t": 25.4,
+   "what": "police radio chirp"
+  },
+  {
+   "t": 27.25,
+   "what": "whoosh (whip pan)"
+  },
+  {
+   "t": 27.8,
+   "what": "neon buzz"
+  },
+  {
+   "t": 36,
+   "what": "car door open/close"
+  },
+  {
+   "t": 37.6,
+   "what": "starter motor"
+  },
+  {
+   "t": 38.1,
+   "what": "engine catch + idle"
+  },
+  {
+   "t": 40.8,
+   "what": "engine rev"
+  },
+  {
+   "t": 41.4,
+   "what": "backfire"
+  },
+  {
+   "t": 42,
+   "what": "backfire"
+  },
+  {
+   "t": 42.2,
+   "what": "backfire"
+  },
+  {
+   "t": 42.55,
+   "what": "big rev into the drop"
+  },
+  {
+   "t": 43.2,
+   "what": "tyre chirp"
+  },
+  {
+   "t": 43.2,
+   "what": "full-throttle engine"
+  },
+  {
+   "t": 45.6,
+   "what": "pass-by engine (doppler)"
+  },
+  {
+   "t": 45.85,
+   "what": "pass-by whoosh"
+  },
+  {
+   "t": 46.55,
+   "what": "whoosh (whip pan)"
+  },
+  {
+   "t": 49.2,
+   "what": "long tyre screech (drift)"
+  },
+  {
+   "t": 49.2,
+   "what": "drift engine"
+  },
+  {
+   "t": 51.9,
+   "what": "metal clang (lamp post)"
+  },
+  {
+   "t": 51.92,
+   "what": "glass"
+  },
+  {
+   "t": 51.93,
+   "what": "sparks"
+  },
+  {
+   "t": 51.9,
+   "what": "impact thump"
+  },
+  {
+   "t": 53,
+   "what": "engine roar to the ramp"
+  },
+  {
+   "t": 53.5,
+   "what": "slow-motion whoosh (pitched down)"
+  },
+  {
+   "t": 53.5,
+   "what": "slow-mo sub drop"
+  },
+  {
+   "t": 53.5,
+   "what": "slow-mo engine drone"
+  },
+  {
+   "t": 55.3,
+   "what": "landing thud"
+  },
+  {
+   "t": 55.3,
+   "what": "landing body"
+  },
+  {
+   "t": 55.42,
+   "what": "suspension creak"
+  },
+  {
+   "t": 55.32,
+   "what": "sand spray"
+  },
+  {
+   "t": 55.8,
+   "what": "siren pass (doppler)"
+  },
+  {
+   "t": 55.85,
+   "what": "siren pass (doppler)"
+  },
+  {
+   "t": 58.2,
+   "what": "helicopter rotor + searchlight hum"
+  },
+  {
+   "t": 61.5,
+   "what": "hydrant burst"
+  },
+  {
+   "t": 61.5,
+   "what": "hydrant hit"
+  },
+  {
+   "t": 61.58,
+   "what": "bins clatter"
+  },
+  {
+   "t": 61.705,
+   "what": "bins clatter"
+  },
+  {
+   "t": 62.004,
+   "what": "bins clatter"
+  },
+  {
+   "t": 62.197,
+   "what": "bins clatter"
+  },
+  {
+   "t": 62.4,
+   "what": "EXPLOSION + debris"
+  },
+  {
+   "t": 64.8,
+   "what": "smg burst"
+  },
+  {
+   "t": 64.866,
+   "what": "smg round"
+  },
+  {
+   "t": 64.932,
+   "what": "smg round"
+  },
+  {
+   "t": 65.172,
+   "what": "shell casing"
+  },
+  {
+   "t": 65.1,
+   "what": "smg burst"
+  },
+  {
+   "t": 65.166,
+   "what": "smg round"
+  },
+  {
+   "t": 65.232,
+   "what": "smg round"
+  },
+  {
+   "t": 65.493,
+   "what": "shell casing"
+  },
+  {
+   "t": 65.4,
+   "what": "smg burst"
+  },
+  {
+   "t": 65.466,
+   "what": "smg round"
+  },
+  {
+   "t": 65.532,
+   "what": "smg round"
+  },
+  {
+   "t": 65.768,
+   "what": "shell casing"
+  },
+  {
+   "t": 65.7,
+   "what": "smg burst"
+  },
+  {
+   "t": 65.766,
+   "what": "smg round"
+  },
+  {
+   "t": 65.832,
+   "what": "smg round"
+  },
+  {
+   "t": 65.976,
+   "what": "shell casing"
+  },
+  {
+   "t": 66,
+   "what": "smg burst"
+  },
+  {
+   "t": 66.066,
+   "what": "smg round"
+  },
+  {
+   "t": 66.132,
+   "what": "smg round"
+  },
+  {
+   "t": 66.386,
+   "what": "shell casing"
+  },
+  {
+   "t": 66.3,
+   "what": "smg burst"
+  },
+  {
+   "t": 66.366,
+   "what": "smg round"
+  },
+  {
+   "t": 66.432,
+   "what": "smg round"
+  },
+  {
+   "t": 66.692,
+   "what": "shell casing"
+  },
+  {
+   "t": 67.2,
+   "what": "ricochet"
+  },
+  {
+   "t": 67.42,
+   "what": "ricochet"
+  },
+  {
+   "t": 67.25,
+   "what": "sparks"
+  },
+  {
+   "t": 68.05,
+   "what": "whoosh (whip pan)"
+  },
+  {
+   "t": 68.4,
+   "what": "speedboat engine"
+  },
+  {
+   "t": 68.4,
+   "what": "splash"
+  },
+  {
+   "t": 69.6,
+   "what": "hull slap"
+  },
+  {
+   "t": 70.8,
+   "what": "siren 1 (doppler)"
+  },
+  {
+   "t": 70.8,
+   "what": "siren 2 (doppler)"
+  },
+  {
+   "t": 70.8,
+   "what": "siren 3 (doppler)"
+  },
+  {
+   "t": 70.8,
+   "what": "siren 4 (doppler)"
+  },
+  {
+   "t": 70.8,
+   "what": "wind"
+  },
+  {
+   "t": 73.2,
+   "what": "engine approach + pass-by"
+  },
+  {
+   "t": 75.2,
+   "what": "horn blast"
+  },
+  {
+   "t": 75.05,
+   "what": "pass-by whoosh"
+  },
+  {
+   "t": 75.6,
+   "what": "slow-motion heartbeat x2 (sirens/engine slowed by tape effect)"
+  },
+  {
+   "t": 76.8,
+   "what": "hard cut (mask applied to all pre-silence groups)"
+  },
+  {
+   "t": 78.6,
+   "what": "reversed cymbal (rendered in the music stem)"
+  },
+  {
+   "t": 79.2,
+   "what": "logo impact boom"
+  },
+  {
+   "t": 79.2,
+   "what": "logo impact noise + long tail"
+  },
+  {
+   "t": 84,
+   "what": "waves return"
+  },
+  {
+   "t": 77,
+   "what": "faint wind + distant siren doppler (~ -30 dB)"
+  }
+ ],
+ "unmatchedSfx": [],
+ "master": {
+  "limiterGainReduction": {
+   "cold_open": {
+    "meanDB": 0,
+    "maxDB": 0
+   },
+   "city": {
+    "meanDB": 0,
+    "maxDB": 0
+   },
+   "riser": {
+    "meanDB": -0.01,
+    "maxDB": -0.28
+   },
+   "drop": {
+    "meanDB": -0.42,
+    "maxDB": -6.72
+   },
+   "silence": {
+    "meanDB": 0,
+    "maxDB": -0.09
+   },
+   "logo": {
+    "meanDB": -0.08,
+    "maxDB": -2.41
+   },
+   "end_card": {
+    "meanDB": 0,
+    "maxDB": 0
+   }
+  },
+  "integratedLUFS": -14.03,
+  "samplePeakDBFS": -1.35,
+  "masterGainDB": -2.37,
+  "maxLimiterGR_DB": -6.72,
+  "sectionLoudnessLUFS": {
+   "cold_open": -23.1,
+   "city": -16.9,
+   "riser": -15.3,
+   "drop": -11.3,
+   "silence": -23.8,
+   "logo": -17.4,
+   "end_card": -21.1
+  }
+ }
+}
