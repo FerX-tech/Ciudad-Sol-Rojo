@@ -1,11 +1,13 @@
 // Smoke / play test harness.
 // Usage: node test/smoke.mjs [--scenario walk|drive|shoot|night|all] [--seconds 8] [--out /tmp/dir] [--eval "js expr"]
 //        [--steps N  (N fixed 50ms sim steps per rendered frame: fast-forwards game time, the test browser renders ~1-3 fps)] [--w 960 --h 540]
+//        [--low] [--save save.json] [--scenario none]  (needs NODE_PATH=$(npm root -g) for playwright)
 // Serves the game locally, maps the three.js CDN to node_modules, boots, starts
 // playing, runs a scripted scenario with keyboard input, prints console errors,
 // a JSON state summary and saves screenshots (PNG) you can open with the Read tool.
 import http from 'node:http';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
@@ -34,6 +36,26 @@ const server = http.createServer((req, res) => {
 await new Promise((r) => server.listen(0, r));
 const port = server.address().port;
 
+// One browser needs about 2.5 GB: parallel agents share SLOTS browsers per machine (lock files hold the owner's pid).
+const SLOTS = +(process.env.SR_SLOTS || 2), slotDir = path.join(os.tmpdir(), 'sol-rojo-slots'); // shared by every working copy
+fs.mkdirSync(slotDir, { recursive: true });
+const takeSlot = () => {
+  for (let i = 0; i < SLOTS; i++) {
+    const f = path.join(slotDir, String(i));
+    try { fs.writeFileSync(f, String(process.pid), { flag: 'wx' }); return f; } catch (e) { /* taken */ }
+    try { process.kill(+fs.readFileSync(f, 'utf8'), 0); } catch (e) { if (e.code === 'ESRCH' || e.code === undefined) { try { fs.unlinkSync(f); } catch (e2) { /* raced */ } i--; } }
+  }
+  return null;
+};
+let slot = null;
+for (let waited = 0; !(slot = takeSlot()); waited += 3) {
+  if (waited === 0) console.error('waiting for a browser slot…');
+  if (waited > 1800) { console.error('no browser slot after 30 min'); process.exit(2); }
+  await new Promise((r) => setTimeout(r, 3000));
+}
+process.on('exit', () => { try { fs.unlinkSync(slot); } catch (e) { /* gone */ } });
+for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => process.exit(1));
+
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const page = await browser.newPage({ serviceWorkers: 'block', viewport: { width: +(args.w || 960), height: +(args.h || 540) } });
 const errors = [];
@@ -52,6 +74,12 @@ await page.route(/cdn\.jsdelivr\.net\/npm\/three@[^/]+\/(.*)$/, (route) => {
 });
 await page.route(/fonts\.(googleapis|gstatic)\.com/, (route) => route.fulfill({ status: 200, contentType: 'text/css', body: '' }));
 
+// --low: low quality mode · --save file.json: boot with that save in localStorage (then --eval "G.loadSaved()")
+if (args.low || args.save) await page.addInitScript(([low, save]) => {
+  if (low) localStorage.setItem('solrojo.settings.v1', JSON.stringify({ quality: 'low' }));
+  if (save) localStorage.setItem('solrojo.save.v1', save);
+}, [!!args.low, args.save ? fs.readFileSync(args.save, 'utf8') : null]);
+
 const t0 = Date.now();
 await page.goto(`http://localhost:${port}/?steps=${+(args.steps || 1)}`, { waitUntil: 'domcontentloaded' });
 await page.waitForFunction(() => window.G && document.getElementById('loading')?.classList.contains('done'), null, { timeout: 120000 })
@@ -65,7 +93,10 @@ await page.evaluate(() => { try { G.audio?.unlock?.(); } catch (e) {} G.setPhase
 await page.waitForTimeout(800);
 
 const key = async (code, ms) => { await page.keyboard.down(code); await page.waitForTimeout(ms); await page.keyboard.up(code); };
-const shot = async (name) => { await page.screenshot({ path: path.join(out, name + '.png') }); };
+// A screenshot waits for about six frames: 7 s alone in software rendering, over 30 s with two browsers on 4 cores.
+// The limit is generous for that reason; slowestShotMs in the output keeps a real slowdown visible.
+let slowestShotMs = 0;
+const shot = async (name) => { const t = Date.now(); await page.screenshot({ path: path.join(out, name + '.png'), timeout: 120000 }); slowestShotMs = Math.max(slowestShotMs, Date.now() - t); };
 const state = () => page.evaluate(() => {
   const G = window.G;
   const v = (o) => o ? { x: +o.x.toFixed(1), y: +o.y.toFixed(1), z: +o.z.toFixed(1) } : null;
@@ -137,7 +168,7 @@ const scenarios = {
 };
 
 const results = {};
-const list = scenario === 'all' ? Object.keys(scenarios) : String(scenario).split(',');
+const list = scenario === 'all' ? Object.keys(scenarios) : String(scenario).split(',').filter((s) => s !== 'none');
 for (const s of list) {
   try { await scenarios[s](); } catch (e) { errors.push(`scenario ${s} threw: ${e.message}`); }
   results[s] = await state().catch((e) => ({ err: e.message }));
@@ -147,6 +178,6 @@ if (args.eval) {
   try { results.eval = await page.evaluate(args.eval); } catch (e) { results.eval = 'eval error: ' + e.message; }
 }
 await shot('99-final');
-console.log(JSON.stringify({ bootMs, results, errors: [...new Set(errors)].slice(0, 40), warnings: [...new Set(logs)].slice(0, 15), shots: out }, null, 2));
+console.log(JSON.stringify({ bootMs, slowestShotMs, results, errors: [...new Set(errors)].slice(0, 40), warnings: [...new Set(logs)].slice(0, 15), shots: out }, null, 2));
 await browser.close();
 server.close();

@@ -600,7 +600,7 @@ export class Combat {
   // compile every effect material once at load so the first shot/explosion doesn't hitch
   _warmup() {
     const G = this.G;
-    if (!G.renderer?.compile) return;
+    if (!G.renderer?.compile || G.post?.compile) return; // with a post chain main.js compiles the scene for its render target
     const hidden = [];
     this.root.traverse((o) => { if ((o.isMesh || o.isPoints) && !o.visible) { o.visible = true; hidden.push(o); } });
     const insts = [];
@@ -1046,7 +1046,7 @@ export class Combat {
   }
   // rotate the camera rig a fraction k of the way toward world point T.
   // The wanted yaw/pitch are absolute (from the lens to T, in the rig's convention: pitch > 0 looks
-  // down), never measured from the rendered view: on foot the rendered view is tilted toward Nico /
+  // down), never measured from the rendered view: on foot the rendered view is tilted toward Telmo /
   // over his shoulder when squeezed, and using it as the reference made the lock fling the pitch.
   _steerCamera(T, k) {
     const G = this.G, rig = G.cameraRig, cam = G.camera;
@@ -1209,7 +1209,8 @@ export class Combat {
     const inCar = !!P.vehicle;
 
     // ---- weapon switching (fixed digit slots, tap/hold wheel)
-    if (alive) this._updateWeaponInput(dt);
+    // in an aircraft Q / E are the pedals: no weapon switching, wheel or drive-by
+    if (alive && !P.vehicle?.air) this._updateWeaponInput(dt);
     else if (this._wheel?.open) this._closeWheel(false);
 
     // ---- timers
@@ -1221,7 +1222,7 @@ export class Combat {
     if (inp.action('reload')) this._startReload(this._activeGunId());
     if (this._throwT >= 0) { this._throwT -= dt; if (this._throwT < 0) this._releaseGrenade(); }
 
-    // ---- aim control (combat drives player aiming so hip-fire turns Nico toward the crosshair)
+    // ---- aim control (combat drives player aiming so hip-fire turns Telmo toward the crosshair)
     const onFoot = alive && !inCar && (P.state === undefined || P.state === 'foot') && !P.swimming;
     const aimHeld = inp.held('aim');
     const wantAim = onFoot && (aimHeld || (this._hipT > 0 && this.current !== 'fist'));
@@ -1251,7 +1252,7 @@ export class Combat {
     if (fireP) this._buf = 0.2;
     if (fireH) this._heldT += dt; else this._heldT = 0;
 
-    if (inCar) { this._driveBy(dt, fireH); return; }
+    if (inCar) { if (!P.vehicle.air) this._driveBy(dt, fireH); return; }
     if (!onFoot) return;
     const cur = this.current;
     if (cur === 'fist') {
@@ -1341,7 +1342,11 @@ export class Combat {
     const ray = cam?.getAimRay?.();
     const origin = this._org, dir = this._dir;
     const ignore = driveBy ? P.vehicle : null;
-    if (driveBy) this._windowOrigin(P.vehicle, ray ? ray.dir : null, origin);
+    if (driveBy) {
+      this._windowOrigin(P.vehicle, ray ? ray.dir : null, origin);
+      const g = this.guns[id]; // the gun is up in his hand: the shot leaves from its muzzle
+      if (P._drv?.gunOn && P._drv.v === P.vehicle && g?.mesh.parent) { g.muzzle.updateWorldMatrix(true, false); _v1.setFromMatrixPosition(g.muzzle.matrixWorld); if (_v1.distanceTo(P.vehicle.position) < 4) origin.copy(_v1); }
+    }
     else this._muzzleWorld(id, origin);
     if (ray) {
       if (driveBy) {
@@ -1401,12 +1406,13 @@ export class Combat {
     if (peds) for (let i = 0; i < peds.length; i++) {
       const n = peds[i]; if (!n || n.alive === false || !n.position) continue;
       const lim = n.kind === 'cop' ? 70 : 40;
+      if (Math.abs((n.position.y || 0) - pos.y) > 40) continue; // rooms and the street do not hear each other
       const dx = n.position.x - pos.x, dz = n.position.z - pos.z;
       if (dx * dx + dz * dz < lim * lim) { near = true; break; }
     }
     if (!near) {
       const units = G.police?.units;
-      if (units) for (const u of units) {
+      if (units && !G.world?.space) for (const u of units) {
         // police units are plain {x, z, kind} records (radar blips); accept objects too
         const px = u?.x ?? u?.position?.x ?? u?.object?.position?.x, pz = u?.z ?? u?.position?.z ?? u?.object?.position?.z;
         if (!Number.isFinite(px) || !Number.isFinite(pz)) continue;
@@ -1623,6 +1629,7 @@ export class Combat {
       const ped = hit.target;
       const dmg = damage * (hit.headshot ? (opts.headMul || 2.4) : 1);
       const wasAlive = ped.alive !== false;
+      if (ped.kind === 'gang' && shooter !== 'player' && (shooter?.kind === 'gang' || opts.ignore?.kind === 'gang')) { this._redPuff(p, dir, 0.4, true); return; }   // a gang does not thin itself out
       G.npcs?.damage?.(ped, dmg, shooter, p.clone(), dir.clone());
       hit.killed = wasAlive && ped.alive === false;
       this._redPuff(p, dir, hit.headshot ? 1.3 : 1, quiet);
@@ -1704,7 +1711,7 @@ export class Combat {
     if (!P || P.vehicle || this.current !== 'fist') return;
     this._melee(e?.heading ?? P.heading ?? 0, e?.combo || 0);
   }
-  // clear line between Nico's chest and a ped (no punching through walls)
+  // clear line between Telmo's chest and a ped (no punching through walls)
   _meleeLOS(n, d) {
     const W = this.G.world, P = this.G.player;
     if (!W?.raycast || d < 0.5) return true;
@@ -1754,7 +1761,7 @@ export class Combat {
     }
     return best;
   }
-  // during the wind-up: rotate Nico toward the target and close small gaps (magnetism)
+  // during the wind-up: rotate Telmo toward the target and close small gaps (magnetism)
   _updateMeleeAssist(dt) {
     const P = this.G.player, n = this._meleeTarget;
     if (!n) return;
@@ -1768,7 +1775,7 @@ export class Combat {
       if (d > 1.1) {
         const step = Math.min(d - 1.0, 3.2 * dt);
         const nx = P.position.x + dx / d * step, nz = P.position.z + dz / d * step;
-        const c = this.G.world?.collideCircle?.(nx, nz, P.radius || 0.4, P.position.y);
+        const c = this.G.world?.collideAt?.(nx, nz, P.radius || 0.4, P.position.y);
         if (c) { P.position.x = c.x; P.position.z = c.z; } else { P.position.x = nx; P.position.z = nz; }
       }
     }
@@ -1808,7 +1815,7 @@ export class Combat {
       const killed = wasAlive && best.alive === false;
       // knock back
       const push = combo === 2 ? 0.55 : 0.3;
-      const c = G.world?.collideCircle?.(best.position.x + fx * push, best.position.z + fz * push, 0.35);
+      const c = G.world?.collideAt?.(best.position.x + fx * push, best.position.z + fz * push, 0.35, best.position.y || 0);
       if (c) { best.position.x = c.x; best.position.z = c.z; } else { best.position.x += fx * push; best.position.z += fz * push; }
       G.audio?.play?.('punch', { position: hp, pitch: combo === 2 ? 0.85 : 1 });
       G.cameraRig?.shake?.(combo === 2 ? 0.22 : 0.12, 0.12);
@@ -1957,10 +1964,11 @@ export class Combat {
     const G = this.G, W = G.world;
     g.v.y -= 20 * h;
     g.p.addScaledVector(g.v, h);
-    // ground
-    const gy = (W?.groundHeight?.(g.p.x, g.p.z) ?? 0) + (W?.isSidewalk?.(g.p.x, g.p.z) ? 0.15 : 0) + 0.06;
+    // ground: street, water, or the roof / interior floor under it
+    const py = g.p.y - g.v.y * h; // height before this step (a fast grenade must not tunnel through a slab)
+    const gy = this._floorY(g.p.x, g.p.z, Math.max(py, g.p.y)) + 0.06;
     if (g.p.y < gy) {
-      if (W?.isWater?.(g.p.x, g.p.z)) {
+      if (gy < 0 && W?.isWater?.(g.p.x, g.p.z)) {
         if (!sim) this._splash(g.p, 0.6);
         g.t = Math.min(g.t, 0.6); g.v.multiplyScalar(0.2); g.p.y = gy; g.water = true;
       } else {
@@ -1990,7 +1998,7 @@ export class Combat {
       if (peds) for (let i = 0; i < peds.length; i++) {
         const n = peds[i]; if (!n || n.alive === false || !n.position) continue;
         const dx = n.position.x - g.p.x, dz = n.position.z - g.p.z;
-        if (dx * dx + dz * dz < 0.3 && g.p.y < (n.position.y || 0) + 1.8) return true;
+        if (dx * dx + dz * dz < 0.3 && g.p.y < (n.position.y || 0) + 1.8 && g.p.y > (n.position.y || 0) - 0.5) return true;
       }
       const vehs = G.vehicles?.list;
       if (vehs) for (let i = 0; i < vehs.length; i++) {
@@ -1999,12 +2007,12 @@ export class Combat {
         if (sx * sx + sz * sz > 16) continue;
         const hd = v.heading || 0;
         const lx = sx * Math.cos(hd) - sz * Math.sin(hd), lz = sx * Math.sin(hd) + sz * Math.cos(hd);
-        if (Math.abs(lx) < (v.width || 2) / 2 + 0.1 && Math.abs(lz) < (v.length || 4.4) / 2 + 0.1 && g.p.y < (v.position.y || 0) + (v.height || 1.5)) return true;
+        if (Math.abs(lx) < (v.width || 2) / 2 + 0.1 && Math.abs(lz) < (v.length || 4.4) / 2 + 0.1 && g.p.y < (v.position.y || 0) + (v.height || 1.5) && g.p.y > (v.position.y || 0) - 0.5) return true;
       }
       const P = G.player;
       if (g.owner !== 'player' && P && P.alive !== false && !P.vehicle) {
         const dx = P.position.x - g.p.x, dz = P.position.z - g.p.z;
-        if (dx * dx + dz * dz < 0.3 && g.p.y < P.position.y + 1.8) return true;
+        if (dx * dx + dz * dz < 0.3 && g.p.y < P.position.y + 1.8 && g.p.y > P.position.y - 0.5) return true;
       }
     }
     return false;
@@ -2117,6 +2125,13 @@ export class Combat {
     if (source === 'player') G.events.emit('crime', { type: 'explosion', position: pos.clone(), severity: 1 });
   }
 
+  // visible floor under a point at height y (street + kerb, roof, interior floor)
+  _floorY(x, z, y = 0) {
+    const W = this.G.world;
+    if (!W) return 0;
+    const gy = W.floorAt(x, z, y, 0.05);
+    return gy === 0 && W.isSidewalk(x, z) ? 0.15 : gy;
+  }
   _blocked(from, x, y, z, d) {
     const W = this.G.world;
     if (!W?.raycast || d < 0.8) return false;
@@ -2170,9 +2185,10 @@ export class Combat {
       sp.spawn(pos.x, pos.y + 0.5, pos.z, Math.cos(a) * s * (1 - u * 0.6), 3 + u * s * 0.9, Math.sin(a) * s * (1 - u * 0.6), 0.7 + R() * 1.1, 0.14 + R() * 0.12, 0.05, 1, 0.85, 0.5, 1, 1, 0.35, 0.05, 11, 0.7, 0);
     }
     // ground dust ring
-    for (let i = 0; i < 26 * k; i++) {
+    const fy0 = this._floorY(pos.x, pos.z, pos.y);
+    for (let i = 0; i < (pos.y - fy0 < 5 ? 26 * k : 0); i++) {
       const a = R() * TAU, s = (6 + R() * 6) * k;
-      sm.spawn(pos.x, 0.25, pos.z, Math.cos(a) * s, 0.4 + R(), Math.sin(a) * s, 1.4 + R() * 1.2, 0.8 * k, 3.2 * k, 0.55, 0.5, 0.44, 0.5, 0.42, 0.4, 0.38, 0, 2.2, (R() - 0.5));
+      sm.spawn(pos.x, fy0 + 0.25, pos.z, Math.cos(a) * s, 0.4 + R(), Math.sin(a) * s, 1.4 + R() * 1.2, 0.8 * k, 3.2 * k, 0.55, 0.5, 0.44, 0.5, 0.42, 0.4, 0.38, 0, 2.2, (R() - 0.5));
     }
     // initial dark smoke burst
     const dk = night ? 0.35 : 1;
@@ -2198,9 +2214,8 @@ export class Combat {
       });
     }
     // scorch decal
-    if (pos.y < 2.5) {
-      const W = this.G.world;
-      const gy = (W?.isSidewalk?.(pos.x, pos.z) ? 0.15 : 0) + 0.03;
+    if (pos.y - fy0 < 2.5) {
+      const gy = fy0 + 0.03;
       const s = radius * 1.1;
       _q1.setFromAxisAngle(_UP, R() * TAU);
       _m1.compose(_v1.set(pos.x, gy, pos.z), _q1, _s1.set(s, 1, s));
@@ -2223,7 +2238,7 @@ export class Combat {
       const cam = this.G.camera.position;
       const d2 = (cam.x - pos.x) ** 2 + (cam.z - pos.z) ** 2;
       if (isPlayer || d2 < 45 * 45) {
-        this.flashLight(_v5.set(pos.x + dir.x * 0.3, pos.y + dir.y * 0.3 + 0.05, pos.z + dir.z * 0.3), 0xffb45a, (this._night ? 14 : 8) * scale, 0.06, LIGHT_PRI.muzzle, 14);
+        this.flashLight(_v5.set(pos.x + dir.x * 0.3, pos.y + dir.y * 0.3 + 0.05, pos.z + dir.z * 0.3), 0xffb45a, (this._night ? 14 : 8) * scale * (isPlayer && this.G.cameraRig?.inCabin ? 0.22 : 1), 0.06, LIGHT_PRI.muzzle, 14);
       }
     }
   }
@@ -2335,8 +2350,9 @@ export class Combat {
           d.v.y -= 18 * dt;
           d.p.addScaledVector(d.v, dt);
           d.r.x += d.w.x * dt; d.r.y += d.w.y * dt; d.r.z += d.w.z * dt;
-          if (d.p.y < 0.06 * d.s) {
-            d.p.y = 0.06 * d.s; d.v.y = -d.v.y * 0.35; d.v.x *= 0.55; d.v.z *= 0.55; d.w.multiplyScalar(0.5);
+          const fy = (d.fy ?? (d.fy = this._floorY(d.p.x, d.p.z, d.p.y))) + 0.06 * d.s; // floor under the blast
+          if (d.p.y < fy) {
+            d.p.y = fy; d.v.y = -d.v.y * 0.35; d.v.x *= 0.55; d.v.z *= 0.55; d.w.multiplyScalar(0.5);
             if (Math.abs(d.v.y) < 0.8 && Math.hypot(d.v.x, d.v.z) < 0.6) d.rest = true;
           }
           if (d.trail && d.t < 1.4) {
@@ -2366,11 +2382,12 @@ export class Combat {
         const c = list[i];
         c.t += dt;
         if (c.t > 2.5) { list.splice(i, 1); continue; }
-        if (c.p.y > 0.01 || c.v.y > 0) {
+        if (c.p.y > (c.fy || 0) + 0.01 || c.v.y > 0) {
           c.v.y -= 14 * dt;
           c.p.addScaledVector(c.v, dt);
           c.r.x += c.w * dt; c.r.y += c.w * 0.5 * dt;
-          const gy = this.G.world?.isSidewalk?.(c.p.x, c.p.z) ? 0.155 : 0.01;
+          if (c.fy === undefined) c.fy = this._floorY(c.p.x, c.p.z, c.p.y);
+          const gy = c.fy + 0.005;
           if (c.p.y < gy) {
             c.p.y = gy;
             if (c.v.y < -1.5 && Math.random() < 0.5) this.G.audio?.play?.('tick', { position: c.p, volume: 0.12, pitch: 2.2 + Math.random() * 0.5 });
@@ -2411,10 +2428,10 @@ export class Combat {
       }
       const rt = clamp(t / 0.5, 0, 1);
       const rs = r * (0.3 + 2.1 * easeOut(rt));
-      b.ring.position.set(b.x, (b.water ? -0.5 : (this.G.world?.isSidewalk?.(b.x, b.z) ? 0.2 : 0.08)), b.z);
+      b.ring.position.set(b.x, (b.water ? -0.5 : (b.fy ?? (b.fy = this._floorY(b.x, b.z, b.y) + 0.06))), b.z);
       b.ring.scale.set(rs, 1, rs);
       b.ring.material.opacity = Math.max(0, 0.9 * (1 - rt));
-      b.ring.visible = rt < 1;
+      b.ring.visible = rt < 1 && (b.water || b.y - b.fy < 5); // no ground ring under an air burst
     }
   }
 
@@ -2505,9 +2522,10 @@ export class Combat {
     let show = !inCar && P.alive !== false && this.current !== 'fist' && !P.swimming;
     if (P.model && P.model.visible === false) show = false;
     if (this.current === 'grenade') show = show && this._throwT < 0 && this._cool < WEAPONS.grenade.rate - 0.35 && (this.weapons.grenade?.clip || 0) > 0;
+    const seat = inCar && P.alive !== false && P._drv?.gunOn && P.model?.visible !== false ? this._driveByWeapon() : null; // firing from the car
     for (const id in this.guns) {
       const g = this.guns[id];
-      const vis = show && id === this.current;
+      const vis = seat ? id === seat : show && id === this.current;
       if (g.mesh.visible !== vis) g.mesh.visible = vis;
       if (!vis) continue;
       const kk = this._kick * this._kick;
@@ -2529,7 +2547,7 @@ export class Combat {
     const dyn = this.pickups.filter((p) => !p.fixed);
     if (dyn.length >= 48) this.removePickup(dyn[0]);
     const W = this.G.world;
-    const y = position.y !== undefined && position.y > 0.3 ? position.y - 0.0 : ((W?.isSidewalk?.(position.x, position.z) ? 0.15 : 0) + (W?.groundHeight?.(position.x, position.z) || 0));
+    const y = position.y !== undefined && position.y > 0.3 ? position.y : this._floorY(position.x, position.z, 0);
     const p = {
       kind, amount: amount ?? def.amount ?? (kind === 'cash' ? 50 : 1),
       position: new THREE.Vector3(position.x, Math.max(0, y), position.z),

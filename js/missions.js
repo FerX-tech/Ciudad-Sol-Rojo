@@ -1,16 +1,16 @@
 // SOL ROJO — Puerto Palmera · missions.js
 // Story missions, side activities (Conchas Doradas, saltos, carrera, repartos),
-// shops (Armería Plomo, Pintura Exprés), safehouse save, money & progress data.
+// shops (Armería Plomo, La Espuma), safehouse save, money & progress data.
 // Talks to other modules only through G / G.events (every call guarded).
 import * as THREE from 'three';
 import { clamp, lerp, damp, TAU, canvasTexture, formatMoney } from './util.js';
 
 // ----------------------------------------------------------------------------- constants
-const COL = {
-  mission: '#ffd23f', shop: '#3ddc84', spray: '#3d9bff', safe: '#7fe0ff',
+export const COL = {
+  air: '#2de2e6', mission: '#ffd23f', extra: '#2de2e6', shop: '#3ddc84', spray: '#3d9bff', safe: '#7fe0ff',
   race: '#ff9f1c', delivery: '#ff3b3b', check: '#ffd23f', enemy: '#ff3048', pickup: '#2de2e6',
 };
-const ICON = { mission: 'M', shop: '$', spray: 'P', safe: 'H', race: 'C', delivery: 'R' };
+const ICON = { mission: 'M', extra: 'E', shop: '$', spray: 'P', safe: 'H', race: 'C', delivery: 'R' };
 const MARKER_SHOW_DIST = 260;
 const SHELL_COUNT = 20;
 const SHELL_DRAW_DIST = 150;
@@ -22,7 +22,13 @@ const CONTACT_NAMES = { marisol: 'Marisol', marisol_safe: 'Marisol', tito: 'Tito
 // who physically stands at each story marker (giver key -> contact id) and the name used in subtitles
 const GIVER_CONTACT = { marisol: 'marisol', marisol_safe: 'marisol', tito: 'tito', ramos: 'ramos' };
 const CONTACT_SPEAKER = { marisol: 'Marisol', tito: 'Tito', ramos: 'Ramos', plomo: 'Plomo' };
-const baseLook = (o) => ({
+// control names in texts: keyboard, controller, touch (see _k)
+const KEYNAMES = {
+  gas: ['Espacio', 'RT', 'SUBIR'], menos: ['Mayús', 'LT', 'BAJAR'], pedales: ['Q y E', 'LB y RB', 'las flechas curvas'], tirar: ['S', 'el stick hacia atrás', 'el joystick hacia abajo'], sprint: ['Mayús', 'L3', 'CORRER'],
+  golpe: ['clic izquierdo', 'RT', 'el botón de disparo'], claxon: ['H', 'R3', 'CLAXON'], humo: ['H', 'R3', 'HUMO'], caja: ['H', 'R3', 'CAJA'], saltar: ['F', 'Y', 'SALTAR'], usar: ['G', 'B', 'USAR'], coche: ['F', 'Y', 'COCHE'],
+};
+const CONTACT_IDLE = {};       // contact id -> pose while waiting, set by addGiver({ idle })
+export const baseLook = (o) => ({
   female: false, scale: 1, gT: 1, gH: 1, skin: '#c98e62', hair: '#1a110b', hairStyle: 'S', shirt: '#ffffff', sleeve: true, longSleeve: false,
   pants: '#2b2d42', shorts: false, dress: false, dressCol: '#ff7aa2', shoe: '#1c1c1c', hat: null, hatCol: '#222222', glasses: false, bandana: false,
   bag: false, bagCol: '#2a1e16', towel: false, towelCol: '#ffffff', walk: 1.3, face: '#24160f', glassCol: '#101114', ...o,
@@ -46,7 +52,10 @@ const STORY = [
   { id: 'puerto', title: 'Fuego en el puerto', giver: 'marisol', reward: 4000 },
   { id: 'calor', title: 'Calor azul', giver: 'ramos', reward: 3000 },
   { id: 'golpe', title: 'El gran golpe', giver: 'marisol', reward: 25000 },
+  // later missions are appended by missions.addStory() (js/story2.js). Never insert, reorder or remove: saves store the index.
 ];
+// stunt jumps are saved as 'j' + index in world.ramps: this list is frozen, new ramps opt in with their own jumpId string
+const JUMP_RAMPS = [4, 6, 0, 2, 5];
 
 const SHOP_ITEMS = [
   { id: 'pistol', label: 'Pistola Palmera 9 + 48 balas', price: 300, weapon: 'pistol', ammo: 48, desc: 'Fiable, ligera y discreta. La favorita de los taxistas nerviosos.' },
@@ -203,7 +212,7 @@ class MarkerFX {
   // cam: camera position (fades the beam/disc when the camera is inside or right next to it,
   // so a marker never blows the screen out to white); noBeam hides the beam entirely
   animMarker(g, t, cam, noBeam = false) {
-    const u = g.userData;
+    const u = g.userData; let face = t * 1.8 + u.phase;
     if (cam) {
       const dc = hyp(cam.x - g.position.x, cam.z - g.position.z);
       const k = smooth01(u.r + 1, u.r + 16, dc);
@@ -211,6 +220,8 @@ class MarkerFX {
       u.discMat.opacity = u.discBase * (0.3 + 0.7 * smooth01(0.5, u.r + 4, dc));
       if (u.icon) u.icon.visible = dc > u.r + 2.5; // never let the badge fill the screen
     }
+    // the letter swings within 60 degrees of the camera: it is never read from behind
+    if (cam) face = Math.atan2(cam.x - g.position.x, cam.z - g.position.z) + Math.sin(t * 1.8 + u.phase) * 0.95;
     u.beam.visible = !noBeam;
     const k = (t * 0.8 + u.phase) % 1;
     u.ring2.scale.setScalar(u.r * (0.35 + k * 0.9));
@@ -218,7 +229,7 @@ class MarkerFX {
     u.ring.rotation.y = t * 0.6;
     u.disc.scale.setScalar(u.r * (1.5 + Math.sin(t * 3 + u.phase) * 0.12));
     if (u.icon) {
-      u.icon.rotation.y = t * 1.8 + u.phase;
+      u.icon.rotation.y = face;
       u.icon.position.y = u.h * 0.42 + 1.4 + Math.sin(t * 2.2 + u.phase) * 0.18;
     }
   }
@@ -362,6 +373,7 @@ export class Missions {
     this.shellsFound = new Set();
     this.jumps = [];             // [{id, ramp, done}]
     this.jumpsDone = new Set();
+    this.extras = []; this.extraDone = new Set(); this.extraBest = {};
     this.raceBest = null;        // seconds
     this.deliveryBest = 0;       // best chain
     this.data = { missions: 0, earned: 0, deliveries: 0, racesWon: 0, fails: 0, bestJump: 0, kills: 0 };
@@ -374,8 +386,10 @@ export class Missions {
     this._idleObj = '';
     this._seq = null;            // scripted presentation (spray garage, sleep, finale): {update(dt) -> done}
     this._retry = null;          // {index, until} offer to retry a failed story mission
+    this._kept = new Map();      // mission id -> last checkpoint of a failed try: its giver offers to go on from there (until the game is closed)
     this.contacts = {};          // id -> {ped, home, face, deadUntil}
     this._shopGuard = false;
+    this.choice = null;          // open question panel, see _ask()
   }
 
   // --------------------------------------------------------------------------- init
@@ -394,7 +408,7 @@ export class Missions {
     ev?.on?.('player:busted', () => this._onPlayerDown('busted'));
     ev?.on?.('player:respawned', (e) => this._onRespawned(e));
     ev?.on?.('npc:killed', (e) => { if (e?.fromPlayer) this.data.kills++; });
-    ev?.on?.('phase', (e) => { if (e?.phase === 'title') { this._abortAll(true); this._removeContacts(); } });
+    ev?.on?.('phase', (e) => { const C = this.choice, off = e?.phase !== 'playing'; if (C) { C.el.classList.toggle('hid', off); C.note?.classList.toggle('hid', off); } if (e?.phase === 'title') { this._abortAll(true); this._removeContacts(); } });
     this._buildOverlay();
     this._ready = true;
     this._refreshMarkers();
@@ -469,7 +483,7 @@ export class Missions {
     const safehouse = def('safehouse', 248, 114, 'Apartamentos Miramar', -Math.PI / 2);
     const garage = def('garage', -200, -331, 'Taller de Tito Brava');
     const gunShop = def('gunShop', -48, -248, 'Armería Plomo');
-    const spray = def('sprayShop', 120, -356, 'Pintura Exprés', Math.PI);
+    const spray = def('sprayShop', 120, -356, 'La Espuma', Math.PI);
     const hospital = def('hospital', 120, 248, 'Hospital San Rafael', Math.PI);
     const police = def('policeStation', -120, -88, 'Comisaría Central');
     const cinema = def('cinema', 311.8, 278.5, 'Cine Coral', Math.PI / 2);
@@ -480,40 +494,46 @@ export class Missions {
     this.places = {
       safehouse, garage, gunShop, spray, hospital, police, cinema, park, port, downtown, beach,
       // marker spots
-      safeMarker: this._along(safehouse, -4.5),
+      // beside the bed, indoors; the sign stays at the street door
+      safeMarker: (W?.doorById?.('safehouse') && this.G.interiors?.spot?.('safehouse', 2.55, 6.75, 0)) || this._along(safehouse, -4.5),
       m_marisol_safe: this._along(safehouse, 9),
       m_tito: this._along(garage, 6),
       m_marisol: this._along(cinema, -7),
       m_ramos: this._along(park, 8),
-      gunMarker: this._along(gunShop, 0),
+      // at the counter, indoors; the sign stays at the street door
+      gunMarker: (() => { const I = this.G.interiors, c = W?.doorById?.('gunShop') && I?.spot?.('gunShop', -1.45, 3.9, -Math.PI / 2); if (!c) return this._along(gunShop, 0); c.ped = I.spot('gunShop', -3.45, 3.9, Math.PI / 2); return c; })(),
       sprayMarker: { x: spray.x, z: spray.z, heading: spray.heading }, // centre of the drive-in bay
     };
     // fried chicken shop for deliveries: a sidewalk near the art-deco strip
     const pl = this._findSpot(170, 40, (x, z) => this._walkable(x, z), 80, 2);
-    this.places.pollo = { x: pl.x, z: pl.z, name: 'Pollo Loco Loco' };
+    this.places.pollo = { x: pl.x, z: pl.z, name: 'Pollo Sin Frenos' };
     // beach boathouse (heist finale)
     const bh = this._findSpot(452, 10, (x, z) => (W?.isBeach ? W.isBeach(x, z) : true) && this._free(x, z, 1.5), 90, 2);
     this.places.boathouse = { x: bh.x, z: bh.z, name: 'Cobertizo de la playa' };
   }
 
-  _buildTriggers() {
-    const P = this.places, fx = this.fx;
-    const mk = (id, kind, spot, opts = {}) => {
+  // spot: { x, z, y?, space?, door? } (y / space / door come from interiors.spot(): markers inside a building).
+  _mkTrigger(id, kind, spot, opts = {}) {
+      const fx = this.fx;
       const t = {
+        y: spot.y || 0, space: spot.space || null, spot,
         id, kind, x: spot.x, z: spot.z, r: opts.r || 2.0, needCar: !!opts.needCar, foot: !!opts.foot,
         label: opts.label || '', color: COL[kind] || COL.mission, icon: ICON[kind] || 'M',
-        armed: false, visible: true, obj: null, sign: null, onEnter: opts.onEnter, onInside: opts.onInside,
+        confirm: opts.confirm || null, armed: false, visible: true, obj: null, sign: null, onEnter: opts.onEnter, onInside: opts.onInside,
       };
       t.obj = fx.marker(t.x, t.z, t.color, t.icon, { radius: opts.radius || 1.4, height: opts.height ?? 5.5, beamOpacity: opts.beamOpacity });
       if (opts.sign) { t.sign = fx.sign(opts.sign[0], opts.sign[1], t.color, opts.signW || 7); t.sign.position.set(t.x, opts.signY || 7.6, t.z); }
       this.triggers.push(t);
       return t;
-    };
-    this.tGun = mk('gun', 'shop', P.gunMarker, { label: 'Armería Plomo', foot: true, sign: ['ARMERÍA PLOMO', 'Armas · Munición · Chalecos'], onEnter: () => this._openGunShop() });
-    this.tSpray = mk('spray', 'spray', P.sprayMarker, { label: 'Pintura Exprés', needCar: true, r: 5.5, radius: 3.6, height: 4, beamOpacity: 0.4, sign: ['PINTURA EXPRÉS', 'Coche nuevo en 30 segundos'], signY: 10.8, onInside: (tr) => this._sprayInside(tr) });
-    this.tSafe = mk('safe', 'safe', P.safeMarker, { label: 'Piso franco', foot: true, r: 1.7, beamOpacity: 0.35, height: 4.2, onEnter: () => this._saveAtSafehouse(), onInside: () => this._safehouseInside() });
+  }
+  _buildTriggers() {
+    const P = this.places, mk = (...a) => this._mkTrigger(...a);
+    this.tGun = mk('gun', 'shop', P.gunMarker, { label: 'Armería Plomo', foot: true, r: P.gunMarker.space ? 1.0 : 2.0, radius: P.gunMarker.space ? 0.7 : 1.4, height: P.gunMarker.space ? 1.6 : 5.5, sign: ['ARMERÍA PLOMO', 'Armas · Munición · Chalecos'], onEnter: () => this._openGunShop() });
+    this.tSpray = mk('spray', 'spray', P.sprayMarker, { label: 'La Espuma', needCar: true, r: 5.5, radius: 3.6, height: 4, beamOpacity: 0.4, sign: ['TÚNEL LA ESPUMA', 'Lavado · Cera de color · Discreción'], signY: 10.8, onInside: (tr) => this._sprayInside(tr) });
+    this.tSafe = mk('safe', 'safe', P.safeMarker, { label: 'Piso franco', foot: true, r: P.safeMarker.space ? 1.0 : 1.7, radius: P.safeMarker.space ? 0.7 : 1.4, beamOpacity: 0.35, height: P.safeMarker.space ? 1.5 : 4.2, sign: ['PISO DE TELMO', 'Dormir · Guardar'], signW: 3.4, signY: 4.3, onEnter: () => this._saveAtSafehouse(), onInside: () => this._safehouseInside() });
+    if (P.safeMarker.door) { const d = P.safeMarker.door; this.tSafe.sign.position.set(d.ox + Math.sin(d.heading) * 0.3, 4.3, d.oz + Math.cos(d.heading) * 0.3); }
     this.tRace = mk('race', 'race', this.raceStart || P.beach, { label: 'Carrera del Malecón', needCar: true, r: 6, radius: 3.8, height: 5, sign: ['CARRERA DEL MALECÓN', 'Entra con un coche'], signY: 7.5, onEnter: () => this._startRace() });
-    this.tPollo = mk('pollo', 'delivery', P.pollo, { label: 'Repartos Pollo Loco Loco', r: 2.2, sign: ['POLLO LOCO LOCO', 'Se buscan repartidores'], signY: 6.5, onEnter: () => this._startDelivery() });
+    this.tPollo = mk('pollo', 'delivery', P.pollo, { label: 'Repartos Pollo Sin Frenos', r: 2.2, sign: ['POLLO SIN FRENOS', 'Se buscan repartidores'], signY: 6.5, onEnter: () => this._startDelivery() });
     // story mission marker (moves between contacts)
     this.tStory = mk('story', 'mission', P.m_marisol_safe, { label: 'Misión', r: 2.2, radius: 1.5, height: 6.5, onEnter: () => this._tryStartStory() });
     this.tStory.obj.userData.icon.scale.setScalar(1.9);
@@ -524,8 +544,8 @@ export class Missions {
     const m = STORY[this.storyIndex];
     if (!m) { t.hidden = true; t.obj.visible = false; return; }
     const spot = this.places['m_' + m.giver] || this.places.m_marisol;
-    t.x = spot.x; t.z = spot.z;
-    t.obj.position.set(t.x, 0.06, t.z);
+    t.x = spot.x; t.z = spot.z; t.y = spot.y || 0; t.space = spot.space || null; t.spot = spot; t.r = spot.space ? 1.15 : 2.2;
+    t.obj.position.set(t.x, t.y + 0.06, t.z);
     t.label = (CONTACT_NAMES[m.giver] || 'Misión') + ': ' + m.title;
     t.hidden = false;
     t.armed = false;
@@ -611,7 +631,7 @@ export class Missions {
       // collect
       if (pp && this.G.state.phase === 'playing' && P.alive !== false) {
         const rad = P.vehicle ? 3.0 : 1.5;
-        if (d < rad) this._collectShell(s);
+        if (d < rad && Math.abs((pp.y || 0) - s.y) < 4) this._collectShell(s);
       }
     }
     M.count = k;
@@ -647,13 +667,7 @@ export class Missions {
   // --------------------------------------------------------------------------- stunt jumps
   _buildJumps() {
     const ramps = (this._W()?.ramps || []).map((r, i) => ({ ...r, idx: i }));
-    ramps.sort((a, b) => b.height - a.height || b.length - a.length);
-    const chosen = [];
-    for (const r of ramps) {
-      if (chosen.length >= 5) break;
-      if (chosen.some((c) => hyp(c.x - r.x, c.z - r.z) < 40)) continue;
-      chosen.push(r);
-    }
+    const chosen = JUMP_RAMPS.map((i) => ramps[i]).filter(Boolean).concat(ramps.filter((r) => r.jumpId));
     const tex = canvasTexture(64, 64, (c) => {
       c.fillStyle = '#ffd23f'; c.shadowColor = '#ff9f1c'; c.shadowBlur = 10;
       c.beginPath();
@@ -662,7 +676,7 @@ export class Missions {
     });
     const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, fog: false });
     this.jumps = chosen.map((r, i) => {
-      const id = 'j' + r.idx;
+      const id = r.jumpId || 'j' + r.idx;
       const sp = new THREE.Sprite(mat);
       const s = Math.sin(r.heading), c = Math.cos(r.heading);
       sp.position.set(r.x + s * r.length * 0.5, r.height + 2.4, r.z + c * r.length * 0.5);
@@ -680,7 +694,7 @@ export class Missions {
       j.sprite.visible = !done;
       if (!done) { j.sprite.position.y = j.ramp.height + 2.4 + Math.sin(t * 2 + j.n) * 0.25; j.sprite.material.rotation = 0; }
     }
-    if (!v || G.state.phase !== 'playing') { this.jumpState = null; return; }
+    if (!v || v.air || G.state.phase !== 'playing') { this.jumpState = null; return; }
     const st = this.jumpState;
     if (!st) {
       for (const j of this.jumps) {
@@ -806,6 +820,13 @@ export class Missions {
     this.ringB = new THREE.Mesh(fx.torusGeo, fx.mat('torus', '#ffffff'));
     for (const r of [this.ringA, this.ringB]) { r.visible = false; r.renderOrder = 5; fx.root.add(r); }
     this.ringA.scale.set(6.5, 6.5, 2.2); this.ringB.scale.set(4.5, 4.5, 1.6);
+    // air rings (3D gates for aircraft), see _ring()
+    this.airRings = [];
+    const rg = new THREE.TorusGeometry(1, 0.06, 10, 48);
+    for (let i = 0; i < 4; i++) {
+      const g = new THREE.Group(), t = new THREE.Mesh(rg, fx.mat('torus', COL.air)), d = new THREE.Mesh(fx.discGeo, fx.mat('disc', COL.air));
+      d.rotation.x = Math.PI / 2; d.scale.setScalar(0.96); t.renderOrder = 5; d.renderOrder = 4; g.add(t, d); g.visible = false; g.userData = { t, d }; fx.root.add(g); this.airRings.push(g);
+    }
     // overhead target arrows
     this.arrows = [];
     for (let i = 0; i < 8; i++) this.arrows.push(fx.arrow(COL.enemy));
@@ -892,34 +913,46 @@ export class Missions {
     }
     this._animCheckpoints(dt);
     this._updateArrows(dt);
+    if (this.choice) this._updateAsk(dt);
     if (!this.run && !this.side && !this.cut) this._idleObjective();
   }
 
   _updateTriggers(dt, playing) {
     const G = this.G, P = G.player;
     if (!P) return;
+    this._extraT = (this._extraT || 0) - dt;
+    if (this._extraT <= 0) { this._extraT = 0.5; this._refreshExtras(); }
     const pp = P.vehicle?.position || P.position;
     const busy = !!(this.run || this.side || this.cut || this._seq);
     const t = this._t;
     const cam = G.camera?.position;
     for (const tr of this.triggers) {
       let show = !tr.hidden;
-      if (busy && (tr.kind === 'mission' || tr.kind === 'race' || tr.kind === 'delivery')) show = false;
-      const d = hyp(pp.x - tr.x, pp.z - tr.z);
+      if (busy && (tr.kind === 'mission' || tr.kind === 'extra' || tr.kind === 'race' || tr.kind === 'delivery')) show = false;
+      // a marker inside a building shows at its door until the player is in that interior
+      const away = tr.space && this._W()?.space?.id !== tr.space, dr = away && tr.spot.door;
+      tr.mx = dr ? dr.ox : tr.x; tr.mz = dr ? dr.oz : tr.z;
+      const d = hyp(pp.x - tr.mx, pp.z - tr.mz);
+      tr.obj.position.set(tr.mx, (away ? 0 : tr.y) + 0.06, tr.mz);
       tr.visibleNow = show;
       tr.obj.visible = show && d < MARKER_SHOW_DIST;
       if (tr.sign) tr.sign.visible = show && d < 140;
       // foot-only places (safehouse, gun shop) keep only their ground ring + icon while driving
-      if (tr.obj.visible) this.fx.animMarker(tr.obj, t, cam, tr.foot && !!P.vehicle);
+      if (tr.obj.visible) this.fx.animMarker(tr.obj, t, cam, tr.foot && (!!P.vehicle || !!dr));   // (no column of light in front of a door)
       if (!show) { tr.armed = false; continue; }
-      const inside = d < tr.r;
-      if (!inside) { tr.armed = true; tr._hint = false; tr._h2 = 0; continue; }
+      const inside = d < tr.r && !away && !P.vehicle?.air && Math.abs((pp.y || 0) - tr.y) < 3;
+      if (!inside) { if (tr.foam) { tr.foam = null; if (G.police?.wanted > 0) G.hud?.notify?.('Sales de la espuma antes de tiempo', 1800); } tr.armed = true; tr._hint = false; tr._h2 = 0; continue; }
       if (!playing || P.alive === false || G.state.uiOpen || this._seq) continue;
       if (tr.onInside) tr.onInside(tr);
       if (!tr.armed) continue;
       if (tr.foot && P.vehicle) { if (!tr._hint) { tr._hint = true; G.hud?.help?.('Bájate del vehículo para entrar', 2500); } continue; }
       if (tr.needCar && !P.vehicle) { if (!tr._hint) { tr._hint = true; G.hud?.help?.('Necesitas un vehículo para esto', 2500); } continue; }
       if (P.vehicle && Math.abs(P.vehicle.speed || 0) > (tr.kind === 'spray' ? 14 : 9)) continue;
+      if (tr.confirm) { // asks first: G
+        if (!tr._hint) { tr._hint = true; G.hud?.help?.(`Pulsa [${this._k('usar')}] para {${tr.confirm}}`, 5000); }
+        if (!G.input?.action?.('interact')) continue;
+        G.input.consume?.('interact'); G.hud?.help?.('', 1);
+      }
       tr.armed = false;
       try { tr.onEnter?.(tr); } catch (e) { console.error('[missions trigger]', tr.id, e); }
     }
@@ -932,7 +965,7 @@ export class Missions {
       if (!tr.visibleNow && this._ready && tr.visibleNow !== undefined) continue;
       if (tr.hidden) continue;
       list.push(tr.radar || (tr.radar = { x: tr.x, z: tr.z, color: tr.color, icon: tr.icon, label: tr.label }));
-      const r = tr.radar; r.x = tr.x; r.z = tr.z; r.label = tr.label;
+      const r = tr.radar; r.x = tr.mx ?? tr.x; r.z = tr.mz ?? tr.z; r.label = tr.label;
     }
   }
 
@@ -943,13 +976,14 @@ export class Missions {
     if (m) {
       const who = CONTACT_NAMES[m.giver] || 'tu contacto';
       txt = `Visita a {${who}} (M) en el radar`;
-      this.target = { x: this.tStory.x, z: this.tStory.z };
+      this.target = { x: this.tStory.mx ?? this.tStory.x, z: this.tStory.mz ?? this.tStory.z };
     } else {
-      txt = `Historia completada · Conchas ${this.shellsFound.size}/${SHELL_COUNT} · Saltos ${this.jumpsDone.size}/${this.jumps.length}`;
+      const n = this.extras.filter((d) => this.extraDone.has(d.id)).length; // the story is told: what is left to enjoy
+      txt = `Puerto Palmera es {tuya} · Encargos ${n}/${this.extras.length} · Conchas ${this.shellsFound.size}/${SHELL_COUNT}`;
       this.target = null;
     }
     if (this.G.police?.wanted > 0) {
-      txt = 'Pierde a la policía · {Pintura Exprés} (P) borra tu rastro';
+      txt = 'Pierde a la policía · escóndete en la {espuma del lavadero} (P)';
       this.target = this.tSpray ? { x: this.tSpray.x, z: this.tSpray.z } : null;
     }
     this.objective = txt;
@@ -985,13 +1019,13 @@ export class Missions {
       sched.push({ who: l[0], t0, t1: t0 + ms / 1000 });
       t0 += ms / 1000 + 0.28;
     }
-    this.cut = { left: dur + 0.3, then, t: 0, sched, line: -1, contact: opts.contact || null };
+    this.cut = { left: dur + 0.3, then, t: 0, sched, line: -1, contact: opts.contact || null, cast: opts.cast || null, pair: opts.pair || false, last: null, at: opts.at || null };
     if (G.state.phase === 'playing') G.setPhase?.('cutscene');
     // a skip key pressed just before the scene started (buffered by input) must not skip it straight away
     G.input?.consume?.('mission');
     G.hud?.help?.('Pulsa Intro para saltar la escena', 3000);
-    // face Nico toward the contact for the conversation
-    const c = this._contactPed(opts.contact);
+    // face Telmo toward the contact for the conversation
+    const c = this._contactPed(opts.contact) || (opts.cast && Object.values(opts.cast).find((p) => p && !p.removed && p.alive));
     const P = G.player;
     if (c && P && !P.vehicle) {
       P.heading = Math.atan2(c.position.x - P.position.x, c.position.z - P.position.z);
@@ -1029,15 +1063,28 @@ export class Missions {
     c.line = li;
     const P = G.player;
     if (!P) return;
-    const pv = P.vehicle;
-    const a = _v1.set(P.position.x, (pv ? 1.25 : 1.55), P.position.z);
-    const ped = this._contactPed(c.contact);
-    const who = c.sched[li]?.who || '';
-    const speaker = c.contact && CONTACT_SPEAKER[c.contact];
+    const pv = P.vehicle, base = P.position.y || 0; // rooftops, interiors
+    const a = _v1.set(P.position.x, base + (pv ? 1.25 : 1.55), P.position.z);
+    const who = c.sched[li]?.who || '', on = (p) => p && !p.removed && p.alive;
+    if (c.pair && c.cast) { // two others talking: over the shoulder of whoever listens, or both of them from the side
+      const s = c.cast[who], q = Object.values(c.cast).find((p) => p !== s && on(p)), h = (p) => (p.ai?.seatH ? 1.08 : 1.5) * (p.scale || 1);
+      if (on(s) && q) {
+        const A = s.position, B = q.position, l = hyp(A.x - B.x, A.z - B.z) || 1, ux = (A.x - B.x) / l, uz = (A.z - B.z) / l, sd = 1;
+        if (li === 0) rig.setCinematic(new THREE.Vector3((A.x + B.x) / 2 + uz * 5.2, A.y + 1.5, (A.z + B.z) / 2 - ux * 5.2), new THREE.Vector3((A.x + B.x) / 2, A.y + 1.0, (A.z + B.z) / 2), 40, true);
+        else rig.setCinematic(new THREE.Vector3(B.x - ux * 1.1 + uz * 1.0 * sd, B.y + h(q) + 0.22, B.z - uz * 1.1 - ux * 1.0 * sd), new THREE.Vector3(A.x - uz * 0.18, A.y + h(s) - 0.06, A.z + ux * 0.18), 40, true);
+        return;
+      }
+    }
+    let ped = this._contactPed(c.contact), speaker = c.contact && CONTACT_SPEAKER[c.contact];
+    if (c.cast) { // scene with several people: the shot follows whoever speaks, Telmo answers the last one
+      const p = c.cast[who];
+      if (on(p)) { ped = p; speaker = who; } else if (on(c.last)) ped = c.last; else ped = Object.values(c.cast).find(on) || ped;
+      c.last = ped;
+    }
     let b;
-    if (ped) b = _v2.set(ped.position.x, 1.5 * (ped.scale || 1), ped.position.z);
+    if (ped) b = _v2.set(ped.position.x, (ped.position.y || 0) + ((ped.ai?.seatH ? 1.15 : 1.5) * (ped.scale || 1)), ped.position.z);
     else {
-      // nobody to talk to: Nico on his phone, frame him from the front
+      // nobody to talk to: Telmo on his phone, frame him from the front
       const h = pv ? pv.heading : (P.heading || 0);
       b = _v2.set(a.x + Math.sin(h) * 3, a.y, a.z + Math.cos(h) * 3);
     }
@@ -1046,25 +1093,30 @@ export class Missions {
       const dx = focus.x - shoulder.x, dz = focus.z - shoulder.z, l = hyp(dx, dz) || 1;
       const ux = dx / l, uz = dz / l, sx = uz * side, sz = -ux * side;
       const back = pv && shoulder === a ? 3.2 : 1.45;
-      return { pos: new THREE.Vector3(shoulder.x - ux * back + sx * 0.8, shoulder.y + 0.22, shoulder.z - uz * back + sz * 0.8), look: new THREE.Vector3(focus.x, focus.y - 0.05, focus.z), fov: 40 };
+      return { pos: new THREE.Vector3(shoulder.x - ux * back * 1.25 + sx * 1.15, shoulder.y + 0.2, shoulder.z - uz * back * 1.25 + sz * 1.15), look: new THREE.Vector3(focus.x - sx * 0.22, focus.y - 0.05, focus.z - sz * 0.22), fov: 38 };   // wide of the shoulder: whoever listens frames the shot, never covers the speaker
     };
     const wide = (side, dist = 4.6, hgt = 1.9) => {
       const mx = (a.x + b.x) / 2, mz = (a.z + b.z) / 2;
       const dx = b.x - a.x, dz = b.z - a.z, l = hyp(dx, dz) || 1;
-      return { pos: new THREE.Vector3(mx + dz / l * dist * side, hgt, mz - dx / l * dist * side), look: new THREE.Vector3(mx, 1.35, mz), fov: 46 };
+      return { pos: new THREE.Vector3(mx + dz / l * dist * side, base + hgt, mz - dx / l * dist * side), look: new THREE.Vector3(mx, base + 1.35, mz), fov: 46 };
     };
-    if (ped && who === 'Nico') shots.push(ots(a, b, 1), ots(a, b, -1));
-    else if (ped && speaker && who === speaker) shots.push(ots(b, a, -1), ots(b, a, 1));
-    else if (!ped) shots.push({ pos: new THREE.Vector3(b.x, 1.7, b.z), look: new THREE.Vector3(a.x, a.y, a.z), fov: 42 });
+    // alone in the frame, from the side of whoever listens: fits in rooms and doorways where the shoulder shot does not
+    const solo = (f, o) => { const h0 = Math.atan2(o.x - f.x, o.z - f.z); for (const [k, d] of [[0.45, 2.1], [-0.45, 2.1], [0.9, 2.0], [-0.9, 2.0], [0.35, 1.45], [-0.35, 1.45], [1.3, 1.8], [-1.3, 1.8]]) shots.push({ pos: new THREE.Vector3(f.x + Math.sin(h0 + k) * d, f.y + 0.06, f.z + Math.cos(h0 + k) * d), look: new THREE.Vector3(f.x, f.y - 0.08, f.z), fov: d < 1.6 ? 46 : 38 }); };
+    if (ped && who === 'Telmo') { shots.push(ots(a, b, 1), ots(a, b, -1)); if (!pv) solo(a, b); }
+    else if (ped && speaker && who === speaker) { shots.push(ots(b, a, -1), ots(b, a, 1)); solo(b, a); }
+    else if (!ped) shots.push({ pos: new THREE.Vector3(b.x, base + 1.7, b.z), look: new THREE.Vector3(a.x, a.y, a.z), fov: 42 });
     const ws = li % 2 ? -1 : 1;
-    shots.push(wide(ws), wide(-ws), wide(ws, 6.5, 3.4), { pos: new THREE.Vector3(a.x + 2, 6, a.z + 6), look: new THREE.Vector3(a.x, 1.2, a.z), fov: 48 });
+    shots.push(wide(ws), wide(-ws), wide(ws, 6.5, 3.4), { pos: new THREE.Vector3(a.x + 2, base + (G.world?.space ? 2.3 : 6), a.z + (G.world?.space ? 2.5 : 6)), look: new THREE.Vector3(a.x, base + 1.2, a.z), fov: 48 });
     const W = G.world;
     for (const s of shots) {
-      if (W?.collideCircle) { const h = W.collideCircle(s.pos.x, s.pos.z, 0.35); if (h?.hit) continue; }
+      if (W?.collideCircle) { const h = W.collideAt(s.pos.x, s.pos.z, 0.35, s.pos.y - 1); if (h?.hit) continue; }
       if (W?.raycast) {
         const d = _v1b.subVectors(s.pos, s.look); const len = d.length();
         const hit = len > 0.1 ? W.raycast(s.look, d.normalize(), len) : null;
-        if (hit && hit.dist < len - 0.3 && hit.point?.y > 0.15) continue;
+        if (hit && hit.dist < len - 0.3 && hit.point?.y > base + 0.15) continue;
+        if (W.awningBetween?.(s.look, s.pos)) continue;
+        // the listener's head must not hide the speaker, nor a passer-by
+        if (this._inFrame(s, ped)) continue;
       }
       rig.setCinematic(s.pos, s.look, s.fov, true);
       return;
@@ -1072,10 +1124,16 @@ export class Missions {
     const s = shots[shots.length - 1];
     rig.setCinematic(s.pos, s.look, s.fov, true);
   }
+  // somebody who is not in the conversation between the lens and what it looks at
+  _inFrame(s, ped) {
+    const N = this.G.npcs?.list; if (!N) return false; const dx = s.look.x - s.pos.x, dz = s.look.z - s.pos.z, l = hyp(dx, dz) || 1, ux = dx / l, uz = dz / l;
+    for (const p of N) { if (!p || p === ped || p.removed || !p.position || Math.abs((p.position.y || 0) + 1 - s.pos.y) > 2) continue; if (this.cut?.cast && Object.values(this.cut.cast).includes(p)) continue; const x = p.position.x - s.pos.x, z = p.position.z - s.pos.z, f = x * ux + z * uz; if (f > 0 && f < l - 0.4 && Math.abs(x * uz - z * ux) < 0.42) return true; }
+    return false;
+  }
   _missionPressed() {
     const I = this.G.input;
     const hit = !!(I?.action?.('mission') || I?.padPressed?.has?.(14));
-    // during a cutscene A (= jump) also counts as the skip key: the press is used up here, so it cannot make Nico
+    // during a cutscene A (= jump) also counts as the skip key: the press is used up here, so it cannot make Telmo
     // jump the moment the scene hands control back
     if (hit && this.G.state.phase === 'cutscene') I?.consume?.('jump');
     return hit;
@@ -1129,6 +1187,7 @@ export class Missions {
     this._fade(0, 0.7);
     this._overlayText('', '');
     if (this.G.state.phase === 'cutscene' && !this.cut) this.G.setPhase?.('playing');
+    if (!abort) { try { s.then?.(); } catch (e) { console.error('[missions seq then]', e); } }
   }
 
   // ------------------------------------------------------------------ contacts standing at their markers
@@ -1140,13 +1199,26 @@ export class Missions {
     const P = this.places;
     if (id === 'plomo') {
       const g = P.gunMarker;
+      if (g.space) return this._W()?.space?.id === g.space ? { x: g.ped.x, z: g.ped.z, y: g.y, fx: g.x, fz: g.z } : null;
       return this._contactSpot(g.x, g.z, 2.6, g);
     }
-    const m = STORY[this.storyIndex];
-    const giver = this.run ? this.run.def.giver : m?.giver;
+    const giver = this._giverFor(id);
     const spot = giver ? (P['m_' + giver] || P.m_marisol) : null;
     if (!spot) return null;
+    if (spot.space) { // indoor contact: exact spot, only while the player is in that interior
+      if (this._W()?.space?.id !== spot.space) return null;
+      const h = spot.heading || 0, q = spot.ped || { x: spot.x + Math.sin(h) * 1.8, z: spot.z + Math.cos(h) * 1.8 };
+      return { x: q.x, z: q.z, y: spot.y, fx: spot.x, fz: spot.z };
+    }
     return this._contactSpot(spot.x, spot.z, 2.4, spot);
+  }
+  // giver key whose place contact `id` keeps now: the running mission, the next story mission, or an open extra
+  _giverFor(id) {
+    if (this.run) return GIVER_CONTACT[this.run.def.giver] === id ? this.run.def.giver : null;
+    const m = STORY[this.storyIndex];
+    if (m && GIVER_CONTACT[m.giver] === id) return m.giver;
+    const d = this.extras.find((q) => GIVER_CONTACT[q.giver] === id && !q.trigger.hidden);
+    return d ? d.giver : null;
   }
   _contactSpot(x, z, r, face) {
     const key = x.toFixed(1) + ',' + z.toFixed(1);
@@ -1174,7 +1246,10 @@ export class Missions {
     if (this.run) {
       const id = GIVER_CONTACT[this.run.def.giver];
       if (id && (this.cut || this.contacts[id]?.ped)) want[id] = true;
-    } else if (m && !this.side) want[GIVER_CONTACT[m.giver]] = true;
+    } else if (!this.side) {
+      if (m && GIVER_CONTACT[m.giver]) want[GIVER_CONTACT[m.giver]] = true;
+      for (const d of this.extras) if (d.giver && !d.trigger.hidden && GIVER_CONTACT[d.giver]) want[GIVER_CONTACT[d.giver]] = true;
+    }
     want.plomo = true;
     for (const id of Object.keys(CONTACT_LOOKS)) {
       let c = this.contacts[id];
@@ -1183,10 +1258,10 @@ export class Missions {
       if (c?.ped) {
         const p = c.ped;
         const gone = p.removed || !p.alive;
-        const far = !home || (c.home && (hyp(c.home.x - home.x, c.home.z - home.z) > 1)) || d > 190 || (this.run && !this.cut && d > 70);
+        const far = !home || (c.home && ((c.home.y || 0) !== (home.y || 0))) || (c.home && (hyp(c.home.x - home.x, c.home.z - home.z) > 1)) || d > 190 || (this.run && !this.cut && d > 70);
         if (gone || far) {
           if (!p.removed) { p.controller = null; p.persistent = false; if (p.alive) N.remove?.(p); }
-          if (gone) c.deadUntilFar = true;
+          if (!p.alive) c.deadUntilFar = true; // (removed alive = he left the room: he is back next time)
           c.ped = null;
         }
         continue;
@@ -1197,11 +1272,11 @@ export class Missions {
       if (G.state.phase !== 'playing' && G.state.phase !== 'cutscene') continue;
       let ped = null;
       try {
-        ped = N.spawnPed(home.x, home.z, { kind: 'ped', look: CONTACT_LOOKS[id](), persistent: true, idle: 'hang', state: 'idle', heading: Math.atan2(home.fx - home.x, home.fz - home.z) });
+        ped = N.spawnPed(home.x, home.z, { y: home.y || 0, kind: 'ped', look: CONTACT_LOOKS[id](), persistent: true, idle: CONTACT_IDLE[id] || 'hang', state: 'idle', heading: Math.atan2(home.fx - home.x, home.fz - home.z) });
       } catch (e) { console.error('[missions contact]', e); }
       if (!ped) continue;
       ped.persistent = true; ped.contact = id; ped.name = CONTACT_SPEAKER[id];
-      const H = { x: home.x, z: home.z, fx: home.fx, fz: home.fz };
+      const H = { x: home.x, z: home.z, y: home.y || 0, fx: home.fx, fz: home.fz };
       ped.controller = (p2) => {
         const P = this.G.player, q = P?.vehicle?.position || P?.position;
         const dh = hyp(p2.position.x - H.x, p2.position.z - H.z);
@@ -1237,33 +1312,42 @@ export class Missions {
   }
 
   // ------------------------------------------------------------------ retry after a failed story mission
-  _offerRetry(index) {
-    if (!STORY[index]) return;
-    this._retry = { index, until: this._t + 9 };
-    this._later2(1.4, () => { if (this._retry && this._retry.index === index) this.G.hud?.help?.('Pulsa Intro para reintentar la misión', 7500); });
+  _offerRetry(index, def = STORY[index], cp = null) {
+    if (!def) return;
+    this._retry = { index, def, cp, until: this._t + 20 };
+    this._later2(1.4, () => { if (this._retry && this._retry.def === def) this.G.hud?.help?.(cp ? `Pulsa Intro para reintentar desde: ${cp.name}` : 'Pulsa Intro para reintentar la misión', 12000); });
   }
   _updateRetry() {
     const G = this.G, R = this._retry;
-    if (this._t > R.until || this.run || this.side || this._seq || this.storyIndex !== R.index) { this._retry = null; return; }
+    if (this._t > R.until || this.run || this.side || this._seq || (R.index >= 0 && this.storyIndex !== R.index)) { this._retry = null; return; }
     if (G.state.phase !== 'playing' || G.player?.alive === false) return;
     if (!this._missionPressed()) return;
     this._retry = null;
     G.hud?.help?.('', 0);
-    this._retryStory(R.index);
+    this._retryStory(R.index, R.def, R.cp);
   }
-  _retryStory(index) {
-    const G = this.G, P = G.player, def = STORY[index];
+  _retryStory(index, def = STORY[index], cp = null) {
+    const G = this.G, P = G.player;
     if (!def) return;
+    G.interiors?.forceExit?.();
     G.police?.clear?.(true);
-    const spot = this.places['m_' + def.giver] || this.places.m_marisol;
-    // drop Nico back at the contact (with a car for the missions that start with a drive)
-    const needCar = def.id === 'vuelta' || def.id === 'colas';
+    if (cp || def.places) { // the mission puts Telmo in his place itself (run.from = the checkpoint)
+      this._fade(1, 0.01);
+      this._later2(0.15, () => { if (!this._seq) this._fade(0, 0.8); });
+      if (P && P.health < 60) P.heal?.(60 - P.health);
+      this._launch(def, index, true, cp);
+      return;
+    }
+    const at = def.spot || this.places['m_' + def.giver] || this.places.m_marisol;
+    const spot = at.space && at.door ? { x: at.door.ox, z: at.door.oz } : at; // indoor givers: back at the door
+    // drop Telmo back at the contact (with a car for the missions that start with a drive)
+    const needCar = def.needCar || def.id === 'vuelta' || def.id === 'colas';
     const v = P?.vehicle;
-    if (v && this._vehOk(v)) {
+    if (v && this._vehOk(v) && !v.air) {
       const rp = this._roadNear(spot.x, spot.z, 40);
       v.position.x = rp.x; v.position.z = rp.z; v.heading = rp.heading || 0;
       if (v.object) v.object.rotation.y = v.heading;
-      v.velocity?.set?.(0, 0, 0); v.speed = 0;
+      v.velocity?.set?.(0, 0, 0); v.speed = 0; v.y = 0; v.airborne = false;
     } else {
       if (v) P.exitVehicle?.(true);
       const s = this._findSpot(spot.x + 1.5, spot.z + 1.5, (x, z) => this._walkable(x, z), 20, 1);
@@ -1278,14 +1362,15 @@ export class Missions {
     G.cameraRig?.snapBehind?.();
     this._fade(1, 0.01);
     this._later2(0.15, () => this._fade(0, 0.8));
-    this._startStory(index, true);
+    this._launch(def, index, true);
   }
   _later2(sec, fn) { this._later.push({ t: sec, fn }); }
 
-  _cp(i, x, z, color = COL.check, radius = 2.6) {
+  // y: height of the disc (roofs, helipads); air rings are the business of the mission that draws them
+  _cp(i, x, z, color = COL.check, radius = 2.6, y = 0) {
     const g = this.cpPool[i];
     if (!g) return null;
-    g.position.set(x, 0.07, z);
+    g.position.set(x, y + 0.07, z);
     g.visible = true;
     const u = g.userData;
     if (u.color !== color) {
@@ -1316,6 +1401,7 @@ export class Missions {
       a.visible = true;
       a.position.set(pos.x, (pos.y || 0) + h + Math.sin(t * 4 + i) * 0.2, pos.z);
       a.rotation.y = t * 2.5;
+      const cam = this.G.camera?.position; if (cam) a.scale.setScalar(clamp(a.position.distanceTo(cam) / 13, 0.35, 1)); // small when he is next to it
     }
     const ga = this.goldArrow, gt = this._goldTarget;
     if (gt) {
@@ -1355,6 +1441,7 @@ export class Missions {
   _vehOk(v) { return !!v && !v.wrecked && !v.exploded && !v.removed && !v.sinking && (v.health ?? 1) > 0; }
   _playerIn(v) { return !!v && this.G.player?.vehicle === v; }
   _ppos() { const P = this.G.player; return P?.vehicle?.position || P?.position || { x: 0, z: 0 }; }
+  _dist3(a, b) { return hyp(a.x - b.x, (a.y || 0) - (b.y || 0), a.z - b.z); }
   _dist(a, b) { return hyp(a.x - b.x, a.z - b.z); }
   _spawnVeh(type, x, z, heading, opts = {}) {
     const V = this.G.vehicles;
@@ -1413,40 +1500,376 @@ export class Missions {
     return { x: cx, z: cz, heading: side > 0 ? Math.atan2(dx, dz) : Math.atan2(-dx, -dz) };
   }
 
+  // =========================================================================== toolbox for the missions of story2.js
+  // Everything here is undone by _cleanupRun, whatever way the mission ends.
+  //
+  // CHECKPOINTS. this._checkpoint('La caza', data): from now on a failure offers to go on from there. The retry launches the
+  // mission again with run.from = { name, data }; its start() must look at run.from and place Telmo itself (_goto).
+  _checkpoint(name, data = {}) {
+    if (!this.run || this.run.cp?.name === name) return;
+    this.run.cp = { name, data };
+    this.G.hud?.notify?.(`Punto de control: {${name}}`, 2200);
+  }
+  /** Puts Telmo at a place at once: { x, z, y?, heading? } outdoors or an interiors.spot() / club.spot(). Use it under a fade. */
+  _goto(s) {
+    const G = this.G, P = G.player, I = G.interiors, W = this._W();
+    if (!P || !s) return;
+    if (P.vehicle) P.exitVehicle?.(true);
+    P._enter = null; P.motion = null;
+    if (s.space) {
+      if (W.space?.id !== s.space) {
+        I.forceExit(); P.state = 'foot';
+        const [id, floor] = s.space.split('@');
+        if (!I.enter(id, { instant: true, floor: floor ?? null })) return;
+      }
+      P.teleport(s.x, s.y, s.z, s.heading ?? 0);
+    } else { I?.forceExit?.(); P.teleport(s.x, s.y || 0, s.z, s.heading ?? 0); }
+    G.cameraRig?.snapBehind?.();
+  }
+  /** Black, fn() (move people, change the hour with { hour }), picture back, then(). { title, sub, hold } writes on the black. */
+  _fadeTo(fn, o = {}) {
+    const G = this.G, run = this.run, hold = o.hold ?? (o.title ? 2.2 : 0.35);
+    const swap = () => { if (seq.b) return; seq.b = 1; if (o.hour !== undefined) G.time.hour = o.hour; try { fn?.(); } catch (e) { console.error('[missions fade]', e); } };
+    const seq = {
+      t: 0, skipTo: o.title ? 0.5 + hold : undefined,
+      update: (dt) => {
+        seq.t += dt;
+        if (!seq.a) { seq.a = 1; this._fade(1, 0.4); }
+        if (seq.t > 0.5 && !seq.b) { swap(); if (o.title) this._overlayText(o.title, o.sub || ''); }
+        return seq.t > 0.5 + hold;
+      },
+      finish: (abort) => { if (!abort) swap(); },
+      then: () => { if (this.run === run) o.then?.(); },
+    };
+    this._startSeq(seq);
+  }
+  /** Conversation in the middle of a mission. cast: { Perla: ped, 'Gordo Ruiz': ped2 }: the camera follows who speaks. Without
+   *  cast Telmo is on the phone. then() runs when it ends or is skipped. o.pair: the cast talks among itself, Telmo only watches. */
+  _scene(lines, then, cast = null, o = {}) {
+    const run = this.run;
+    this.G.hud?.clearSubtitles?.();
+    this._cutscene(lines, () => { if (this.run === run) then?.(); }, { cast, pair: o.pair });
+  }
+  /** Objective place: draws disc i, sets the radar target (the door while the place is inside another building, the lift while it
+   *  is on another floor or, with spot.lift, on the roof) and says whether Telmo is there. spot = { x, z, y?, space?, door?, lift? }. o: { r, color, i, foot, disc } */
+  _goal(s, o = {}) {
+    const W = this._W(), sp = W?.space?.id || null, want = s.space || null, pp = this._ppos(), r = o.r ?? (want ? 1.0 : 2.2), i = o.i || 0;
+    let q = s;
+    if (sp !== want) {
+      const R = sp && this.G.interiors.room;
+      if (R?.arrive && (want ? want.split('@')[0] === sp.split('@')[0] : s.lift)) { const w = this.G.interiors.toWorld(R.door, R.arrive[0], 0, R.arrive[1]); q = { x: w.x, z: w.z, y: w.y }; } // another floor of this building: the lift
+      else { const d = sp ? W.space.door : s.door; if (d) q = { x: d.ox, z: d.oz, y: 0 }; }
+    }
+    this.target = q;
+    if (o.disc !== false) {
+      const g = this._cp(i, q.x, q.z, o.color || COL.check, want ? Math.max(0.6, r * 0.8) : r, q.y || 0), u = g?.userData;
+      if (u) { u.beam.visible = true; u.beam.scale.y = want ? 2.2 : u.h; }
+    }
+    return sp === want && this._dist(pp, s) < r + 0.3 && Math.abs((pp.y || 0) - (s.y || 0)) < 2.2 && !(o.foot && this.G.player?.vehicle);
+  }
+  /** Seats Telmo at the controls of v at once (car or aircraft). Use it under a fade. */
+  _board(v) {
+    const P = this.G.player; if (!P || !v) return false;
+    if (P.vehicle) P.exitVehicle?.(true);
+    this.G.interiors?.forceExit?.(); P._exit = null; P._enter = null; P.motion = null; P.state = 'foot';
+    P.position.set(v.position.x, v.position.y, v.position.z); v.locked = false; v.driver = null; P._finishEnter(v);
+    this.G.cameraRig?.snapBehind?.(); return P.vehicle === v;
+  }
+  /** Text gauge for objectives: ●●●○○ */
+  _bar(k, n = 8) { const m = clamp(Math.round(k * n), 0, n); return '●'.repeat(m) + '○'.repeat(n - m); }
+  /** Says each line group once per mission. */
+  _sayOnce(key, lines) {
+    const d = this.run?.data; if (!d) return 0;
+    const s = d._said || (d._said = new Set());
+    if (s.has(key)) return 0;
+    s.add(key); return this._say(lines);
+  }
+  /** Says it at once: what is still waiting to be said about the previous stage is dropped. */
+  _sayNow(lines) { this.G.hud?.clearSubtitles?.(); return this._say(lines); }
+  /** A fresh aircraft on a stand ('P1', 'H2', 'valcarcel'...), with nothing else on it. Use it under a fade. */
+  _aircraftAt(id, type) {
+    const G = this.G, A = G.aircraft, s = A?.standInfo?.(id); if (!s) return null;
+    if (G.player.vehicle?.air) G.player.exitVehicle?.(true);
+    for (const v of [...A.list]) if (hyp(v.position.x - s.x, v.position.z - s.z) < 11 && Math.abs((v.y || 0) - (s.y || 0)) < 6) G.vehicles.remove(v);
+    return this._spawnVeh(type, s.x, s.z, s.heading || 0, { y: s.y || 0, heading: s.heading || 0 });
+  }
+  /** Name of a control on the device in use, for texts: gas, menos, pedales, tirar, sprint, golpe, claxon, humo, caja, usar, coche, saltar. */
+  _k(name) { const d = this.G.input?.device, K = KEYNAMES[name]; return K ? K[d === 'pad' ? 1 : d === 'touch' ? 2 : 0] : name; }
+  /** Look of a contact of the first act ('marisol', 'tito', 'ramos', 'plomo'), for scenes away from his marker. */
+  _looks(id) { return CONTACT_LOOKS[id]?.(); }
+  /** Bare hands: Telmo puts his guns away. */
+  _fists() { this.G.combat?.select?.('fist', true); }
+
+  // PEOPLE. All of these go through ped.controller (cleared by the cleanup).
+  /** Runs along points [{ x, z, pause?, line? }]. o: { speed(dist, i) or number, onPoint(i), onEnd() }. Returns { i, done, stop() }. */
+  _runPath(ped, pts, o = {}) {
+    const R = { i: 0, done: false, wait: 0, stop: () => { if (ped.controller === fn) ped.controller = null; ped.ai.move = null; R.done = true; } };
+    const fn = (p, dt = 1 / 60) => {
+      if (R.done) { p.ai.move = null; return; }
+      if (R.wait > 0) { R.wait -= dt; p.ai.move = null; return; }
+      const q = pts[R.i], d = hyp(q.x - p.position.x, q.z - p.position.z);
+      if (d < (q.r || 1.1)) {
+        o.onPoint?.(R.i, q);
+        if (q.pause) R.wait = q.pause;
+        if (++R.i >= pts.length) { R.done = true; p.ai.move = null; o.onEnd?.(); }
+        return;
+      }
+      const P = this.G.player.position, sp = typeof o.speed === 'function' ? o.speed(hyp(P.x - p.position.x, P.z - p.position.z), R.i) : o.speed || 1.5;
+      const m = p.ai.move || (p.ai.move = {}); m.x = q.x; m.z = q.z; m.speed = sp; p.ai.aim = null;
+    };
+    ped.controller = fn;
+    return R;
+  }
+  /** Walks next to Telmo. o: { near = 1.8, speed = 7 } */
+  _follow(ped, o = {}) {
+    const near = o.near || 1.8;
+    ped.controller = (p) => {
+      const q = this.G.player.position, d = hyp(q.x - p.position.x, q.z - p.position.z);
+      if (Math.abs(q.y - p.position.y) < 3 && d > near) { const m = p.ai.move || (p.ai.move = {}); m.x = q.x; m.z = q.z; m.speed = clamp(d * 1.5, 1.4, o.speed || 7); p.ai.aim = null; } else { p.ai.move = null; p.ai.aim = q; }
+    };
+  }
+  /** Stays where he is, looking at Telmo (or at a point), with a pose of npcs.js ('chat', 'handsUp', 'argue'...). */
+  _pose(ped, idle, look = null) {
+    if (!ped || ped.removed) return;
+    this.G.npcs?.setIdle?.(ped, idle);
+    if (look) this.G.npcs?.faceTo?.(ped, look.x, look.z);
+  }
+  /** Takes a mission person out of the scene. */
+  _drop(ped) { if (ped && !ped.removed) { ped.controller = null; if (ped.seat) this.G.npcs?.unseatPed?.(ped); this.G.npcs?.remove?.(ped); } }
+
+  // AIR RINGS. _ring(i, { x, y, z, h }, { r, color }) shows gate i facing heading h; _through(p, r, near) says whether the aircraft of
+  // Telmo has just passed it (also at high speed: it tests the path since the last call): 1 = through, 2 = missed it by less than
+  // `near` metres (only if near is given), 0 = no.
+  _ring(i, p, o = {}) {
+    const g = this.airRings[i]; if (!g) return;
+    if (!p) { g.visible = false; return; }
+    const r = o.r || 14, c = o.color || COL.air, u = g.userData;
+    g.visible = true; g.position.set(p.x, p.y, p.z); g.rotation.y = p.h || 0;
+    const k = o.pulse === false ? 1 : 1 + Math.sin(this._t * 4) * 0.02; g.scale.set(r * k, r * k, r);
+    if (u.c !== c) { u.c = c; u.t.material = this.fx.mat('torus', c); u.d.material = this.fx.mat('disc', c); }
+    u.d.visible = o.fill !== false;
+  }
+  _hideRings() { if (this.airRings) for (const g of this.airRings) g.visible = false; if (this.run) this.run.data._rp = null; }
+  _through(p, r = 14, near = 0) {
+    const q = this._ppos(), D = this.run?.data || {}, a = D._rp, b = { x: q.x, y: (q.y || 0) + 1, z: q.z };
+    D._rp = b;
+    if (this._dist3(b, p) < r * 0.9) return 1;
+    if (!a || this._dist3(a, b) > 60) return 0;
+    const nx = Math.sin(p.h || 0), nz = Math.cos(p.h || 0), da = (a.x - p.x) * nx + (a.z - p.z) * nz, db = (b.x - p.x) * nx + (b.z - p.z) * nz;
+    if (da * db > 0 || da === db) return 0;
+    const t = da / (da - db), x = lerp(a.x, b.x, t), y = lerp(a.y, b.y, t), z = lerp(a.z, b.z, t);
+    const d = hyp(x - p.x, y - p.y, z - p.z); return d < r ? 1 : d < near ? 2 : 0;
+  }
+
+  // QUESTIONS. A panel with 2 to 4 answers; Telmo stands still, the world goes on.
+  // _ask({ who, text, options: [{ id, label, sub? }], time?, note?: html, onPick(id) }): id is null when the time runs out.
+  // Two answers: left / right (A D, arrows, d-pad, tap). Three or four: up / down + Enter, or 1-4, or tap.
+  _ask(o) {
+    this._askClose();
+    const G = this.G, two = o.options.length === 2, dev = G.input?.device, el = document.createElement('div');
+    if (!document.getElementById('sr-ask-css')) {
+      const s = document.createElement('style'); s.id = 'sr-ask-css';
+      s.textContent = `#sr-ask{position:fixed;z-index:8;left:50%;bottom:max(5vh,env(safe-area-inset-bottom));transform:translateX(-50%);width:min(720px,94vw);font-family:"Barlow Condensed","Arial Narrow",Arial,sans-serif;color:#fff;user-select:none;-webkit-user-select:none}
+#sr-ask.hid{visibility:hidden}#sr-ask .bx{background:rgba(20,8,30,.93);border:1px solid rgba(255,61,139,.55);border-radius:14px;padding:12px 18px;box-shadow:0 14px 40px #0008}
+#sr-ask .w{color:#ffd23f;font:700 17px/1.1 "Barlow Condensed",Arial,sans-serif;letter-spacing:.08em;text-transform:uppercase}#sr-ask .q{font:600 clamp(16px,1.9vw,22px)/1.2 Barlow,"Barlow Condensed",Arial,sans-serif;margin:3px 0 0}
+#sr-ask .op{display:flex;gap:10px;margin-top:10px}#sr-ask .op.v{flex-direction:column;gap:6px}#sr-ask button{flex:1;min-height:48px;border-radius:12px;border:2px solid #ffffff33;background:rgba(20,8,30,.93);color:#fff;font:700 clamp(18px,2.2vw,24px)/1.05 "Barlow Condensed",Arial,sans-serif;letter-spacing:.03em;padding:7px 14px;cursor:pointer;pointer-events:auto;touch-action:manipulation}
+#sr-ask button small{display:block;font:500 15px/1.15 Barlow,"Barlow Condensed",Arial,sans-serif;letter-spacing:0;opacity:.8;margin-top:1px}#sr-ask button kbd{font:700 15px/1 "Barlow Condensed",Arial,sans-serif;color:#2de2e6;margin:0 8px}#sr-ask.v{width:min(500px,60vw)}#sr-ask .op.v button{text-align:left;min-height:42px}
+body.sr-asking #sr-obj,body.sr-asking #sr-fly,body.sr-asking #sr-timer,body.sr-asking #sr-help,body.sr-asking #sr-weapon,body.sr-asking #touch{visibility:hidden}body.sr-asking #sr-radar,body.sr-asking #sr-purse,body.sr-asking #sr-loc{visibility:hidden}body.sr-asking #sr-sub{left:max(18px,env(safe-area-inset-left))!important;right:auto;bottom:auto!important;top:17vh!important;transform:none!important;width:30vw!important;text-align:left!important;font-size:clamp(15px,1.8vw,21px)!important}
+#sr-ask .no{border-color:#ff5a5a99}#sr-ask .yes{border-color:#3ddc8499}#sr-ask button.on{background:#ff3d8b;border-color:#fff}#sr-ask button.on kbd{color:#fff}
+#sr-ask .tb{height:5px;border-radius:3px;background:#ffffff22;margin-top:9px;overflow:hidden}#sr-ask .tb i{display:block;height:100%;background:#2de2e6;transform-origin:0 50%}#sr-ask .tb i.lo{background:#ff5a5a}
+#sr-ask-note{position:fixed;z-index:8;right:max(18px,env(safe-area-inset-right));top:max(8vh,54px);width:min(280px,34vw);background:#f3e8cf;color:#2b2118;border-radius:4px;padding:14px 16px 16px;transform:rotate(1.2deg);box-shadow:0 12px 34px #000a;font:600 clamp(14px,1.55vw,18px)/1.28 Barlow,"Barlow Condensed",Arial,sans-serif}
+#sr-ask-note h4{margin:0 0 6px;font:400 clamp(17px,2vw,23px)/1 Anton,Impact,sans-serif;color:#b0174f;letter-spacing:.03em}#sr-ask-note p{margin:0 0 5px}#sr-ask-note s{opacity:.55}#sr-ask-note.hid{visibility:hidden}
+@media (max-height:430px){#sr-ask{bottom:6px;width:min(560px,62vw)}#sr-ask .bx{padding:7px 12px}#sr-ask .op{margin-top:6px}#sr-ask.v{left:3vw;transform:none;width:58vw}#sr-ask .op.v{gap:4px}#sr-ask-note{top:56px;padding:9px 11px;width:min(230px,31vw)}}`;
+      document.head.append(s);
+    }
+    el.id = 'sr-ask'; if (!two) el.className = 'v'; document.body.classList.add('sr-asking');
+    const esc = (t) => String(t).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+    const kb = (i) => dev === 'touch' ? '' : two ? `<kbd>${i ? '▶' : '◀'}</kbd>` : dev === 'pad' ? '' : `<kbd>${i + 1}</kbd>`;
+    el.innerHTML = `<div class="bx">${o.who ? `<div class="w">${esc(o.who)}</div>` : ''}<div class="q">${esc(o.text)}</div>${o.time ? '<div class="tb"><i></i></div>' : ''}</div><div class="op ${two ? '' : 'v'}">` +
+      o.options.map((p, i) => `<button type="button" data-i="${i}" class="${two ? (i ? 'yes' : 'no') : ''}">${two && i ? '' : kb(i)}${esc(p.label)}${two && i ? kb(i) : ''}${p.sub ? `<small>${esc(p.sub)}</small>` : ''}</button>`).join('') + '</div>';
+    const C = this.choice = { o, el, two, sel: 0, left: o.time || 0, total: o.time || 0, note: null, pf: -1, st: 0, bar: el.querySelector('.tb i'), t: 0 };
+    if (o.note) { const n = C.note = document.createElement('div'); n.id = 'sr-ask-note'; n.innerHTML = o.note; document.body.append(n); }
+    el.querySelectorAll('button').forEach((b) => b.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); this._askPick(+b.dataset.i); }));
+    C.key = (e) => {
+      if (this.choice !== C || G.state.phase !== 'playing') return;
+      const k = e.code, eat = () => { e.preventDefault(); e.stopImmediatePropagation(); };
+      if (k === 'Escape' || k === 'KeyP') return;                                   // pause works
+      if (!/^(Arrow|Key[WASDGFMQERTCVH]|Digit|Numpad|Enter|Space|Tab)/.test(k)) return;
+      eat(); if (e.repeat) return;
+      if (two) { if (k === 'ArrowLeft' || k === 'KeyA') this._askPick(0); else if (k === 'ArrowRight' || k === 'KeyD') this._askPick(1); return; }
+      const n = /^(Digit|Numpad)[1-4]$/.test(k) ? +k.slice(-1) - 1 : -1;
+      if (n >= 0 && n < o.options.length) this._askPick(n);
+      else if (k === 'ArrowUp' || k === 'KeyW') this._askSel(-1); else if (k === 'ArrowDown' || k === 'KeyS') this._askSel(1);
+      else if (k === 'Enter' || k === 'NumpadEnter' || k === 'Space') this._askPick(C.sel);
+    };
+    addEventListener('keydown', C.key, true);
+    document.body.append(el);
+    G.state.uiOpen = true; G.input?.unlock?.(); G.input?.clearBuffer?.();
+    this._askSel(0);
+  }
+  _askSel(d) {
+    const C = this.choice; if (!C || C.two) return;
+    const n = C.o.options.length; C.sel = (C.sel + d + n) % n;
+    C.el.querySelectorAll('button').forEach((b, i) => b.classList.toggle('on', i === C.sel));
+    if (d) this.G.audio?.play?.('tick');
+  }
+  _askPick(i) {
+    const C = this.choice; if (!C || C.t < 0.25 && i !== null) return;            // the press that opened it does not answer it
+    const id = i === null ? null : C.o.options[i]?.id;
+    this._askClose(); this.G.audio?.play?.('ui', { volume: 0.7 });
+    try { C.o.onPick?.(id); } catch (e) { console.error('[missions ask]', e); }
+  }
+  _askClose() {
+    const C = this.choice; if (!C) return;
+    this.choice = null; removeEventListener('keydown', C.key, true); C.el.remove(); C.note?.remove(); document.body.classList.remove('sr-asking');
+    this.G.state.uiOpen = false; this.G.input?.clearBuffer?.();
+    if (this.G.state.phase === 'playing') this.G.input?.lock?.();
+  }
+  _updateAsk(dt) {
+    const C = this.choice, G = this.G, play = G.state.phase === 'playing', In = G.input;
+    C.el.classList.toggle('hid', !play); C.note?.classList.toggle('hid', !play);
+    if (!play) return;
+    G.state.uiOpen = true; C.t += dt;
+    if (In && C.pf !== In._frame) { // controller: once per drawn frame
+      C.pf = In._frame;
+      const ax = In.padRaw?.axes?.[0] || 0, s = Math.abs(ax) > 0.6 ? Math.sign(ax) : 0, B = In.padMenu;
+      if (C.two) { if (B?.has(14) || s < 0 && C.st !== s) { C.st = s; this._askPick(0); return; } if (B?.has(15) || s > 0 && C.st !== s) { C.st = s; this._askPick(1); return; } }
+      else { if (B?.has(12)) this._askSel(-1); if (B?.has(13)) this._askSel(1); if (B?.has(0)) { this._askPick(C.sel); return; } }
+      C.st = s;
+    }
+    if (C.total) {
+      C.left -= dt; const k = Math.max(0, C.left / C.total);
+      if (C.bar) { C.bar.style.transform = `scaleX(${k.toFixed(3)})`; C.bar.classList.toggle('lo', k < 0.3); }
+      if (C.left <= 0) this._askPick(null);
+    }
+  }
+
+  /** Credits over live pictures. cards: [{ title, sub, dur?, enter(), shot(t, dt) }]: enter() builds the scene while the screen is
+   *  black (move Telmo there too: the world streams around him), shot() moves the camera every frame. then() when they end or are
+   *  skipped. A card without enter() goes on with the picture of the one before. */
+  _credits(cards, then = null) {
+    const G = this.G, el = this._ov; let n = -1, t = 0, black = 0.5;
+    if (el) { el.style.transition = 'none'; el.style.background = 'rgba(0,0,0,0)'; el.style.opacity = '1'; el.style.justifyContent = 'flex-end'; el.style.paddingBottom = '7.5vh'; el.firstChild.style.fontSize = 'clamp(30px,4.6vw,66px)'; el.lastChild.style.marginTop = '1vh'; el.lastChild.style.fontSize = 'clamp(16px,1.9vw,25px)'; void el.offsetWidth; el.style.boxSizing = 'border-box'; }
+    const dim = (k) => { if (el) { el.style.transition = 'background-color .45s ease'; el.style.background = `rgba(0,0,0,${k})`; } }; // the texts stay, only the picture goes dark
+    const text = (c) => { this._overlayText(c?.title || '', c?.sub || ''); if (el) for (const q of el.children) q.style.textShadow = c ? '0 2px 14px #000c, 0 0 30px #0009' : ''; };
+    const seq = {
+      t: 0,
+      update: (dt) => {
+        seq.t += dt; t += dt;
+        if (!seq.a) { seq.a = 1; dim(1); G.hud?.clearSubtitles?.(); }
+        if (seq.t > 1.5 && this._missionPressed()) return true;
+        const c = cards[n];
+        if (black > 0) {
+          if ((black -= dt) > 0) return false;
+          const q = cards[++n]; if (!q) return true; t = 0;
+          try { q.enter?.(); } catch (e) { console.error('[credits]', e); } q.shot?.(0, 0, true); dim(0); this._later2(0.35, () => { if (this._seq === seq && cards[n] === q) text(q); });
+          return false;
+        }
+        c.shot?.(t, dt, false); const dur = c.dur || 5, nx = cards[n + 1];
+        if (t > dur - 0.55 && !c.out) { c.out = 1; text(null); if (nx?.enter || !nx) dim(1); }
+        if (t > dur) { c.out = 0; black = nx?.enter || !nx ? 0.12 : 0.001; }
+        return false;
+      },
+      finish: () => { for (const c of cards) c.out = 0; text(null); if (el) { el.style.justifyContent = 'center'; el.style.paddingBottom = '0'; el.style.transition = 'none'; el.style.background = '#000'; el.firstChild.style.fontSize = 'clamp(40px,7vw,96px)'; el.lastChild.style.marginTop = '2.2vh'; el.lastChild.style.fontSize = 'clamp(18px,2.4vw,30px)'; } }, then,
+    };
+    this._startSeq(seq);
+  }
+
   // --------------------------------------------------------------------------- story flow
   _tryStartStory() {
     const G = this.G;
     if (this.run || this.side || this.cut) return;
+    if (G.intro?.active) { this.tStory.armed = true; return; }
     if (G.police?.wanted > 0) { G.hud?.help?.('Pierde a la policía antes de empezar una misión', 3000); this.tStory.armed = true; return; }
-    this._startStory(this.storyIndex);
+    this._offerKept(STORY[this.storyIndex], this.storyIndex);
   }
-  _startStory(index, skipIntro = false) {
+  // a mission left half way: from the beginning, or from where it went wrong
+  _offerKept(def, index) {
+    const cp = def && this._kept.get(def.id);
+    if (!cp) { this._launch(def, index, false); return; }
+    this._ask({ who: def.title, text: 'Esto ya lo dejaste a medias. ¿Por dónde seguimos?', options: [{ id: 'new', label: 'Desde el principio' }, { id: 'cp', label: 'Seguir', sub: cp.name }], onPick: (id) => {
+      if (this.run || this.side) return;
+      if (id === 'cp') this._retryStory(index, def, cp); else { this._kept.delete(def.id); this._launch(def, index, false); }
+    } });
+  }
+  // ---- registry for missions that live in other modules (js/story2.js, called from its init)
+  // def: { id, title, giver, reward, needCar?, spot? } · impl(M, run) -> { intro: [[speaker, text, ms?]], start(), update(dt),
+  // cleanup?() }, exactly like the _m_* methods here (M = this module: use its helpers, finish with M._passStory(reward,
+  // lines) / M._failStory(reason)). Giver places: M.addGiver(key, spot, { name, speaker, look }).
+  addStory(def, impl) {
+    if (STORY.some((m) => m.id === def.id)) return;
+    def.impl = impl; STORY.push(def);
+    if (this._ready) this._placeStoryMarker();
+  }
+  // Optional jobs, playable in any order: own marker, saved by id in `extra`. Extra def fields: spot (interiors.spot() or
+  // { x, z }), label, when?() -> bool (unlock condition), foot?, needCar?, repeat? (stays after being completed).
+  addExtra(def, impl) {
+    if (this.extras.some((m) => m.id === def.id)) return;
+    def.impl = impl; this.extras.push(def);
+    const spot = def.spot || this.places['m_' + def.giver];
+    def.trigger = this._mkTrigger('x_' + def.id, 'extra', spot, { label: def.label || def.title, foot: def.foot, confirm: def.confirm, r: 2.2, radius: 1.5, height: 5.5, onEnter: (t) => this._startExtra(def, t) });
+  }
+  addGiver(key, spot, o = {}) {
+    this.places['m_' + key] = spot;
+    CONTACT_NAMES[key] = o.name || key;
+    if (o.look) { CONTACT_LOOKS[key] = typeof o.look === 'function' ? o.look : () => baseLook(o.look); GIVER_CONTACT[key] = key; CONTACT_SPEAKER[key] = o.speaker || o.name; if (o.idle) CONTACT_IDLE[key] = o.idle; }
+    else if (o.contact) GIVER_CONTACT[key] = o.contact;
+  }
+  _startExtra(def, t) {
+    if (this.run || this.side || this.cut || this.G.intro?.active) { if (t) t.armed = true; return; }
+    if (this.G.police?.wanted > 0) { this.G.hud?.help?.('Pierde a la policía antes de empezar un encargo', 3000); if (t) t.armed = true; return; }
+    this._offerKept(def, -1);
+  }
+  _refreshExtras() {
+    for (const d of this.extras) {
+      let ok = !(this.extraDone.has(d.id) && !d.repeat);
+      try { if (ok && d.when) ok = !!d.when(); } catch (e) { ok = false; }
+      d.trigger.hidden = !ok;
+    }
+  }
+  _startStory(index, skipIntro = false) { return this._launch(STORY[index], index, skipIntro); }
+  // index -1 = extra job
+  _launch(def, index, skipIntro = false, from = null) {
     const G = this.G;
-    const def = STORY[index];
     if (!def) return false;
     this._abortAll(true);
-    const impl = this['_m_' + def.id];
+    const impl = def.impl ? (run) => def.impl(this, run) : this['_m_' + def.id];
     if (!impl) return false;
-    this.run = { index, def, t: 0, stage: '', vehicles: [], peds: [], data: {}, update: null, cleanup: null };
-    const spec = impl.call(this, this.run);
+    if (index < 0) this._fists();
+    const run = this.run = { index, extra: index < 0, def, t: 0, stage: '', vehicles: [], peds: [], data: {}, update: null, cleanup: null, from, cp: from, quiet: false, clock: index >= 7 ? { rate: 0.4 } : null };
+    const spec = impl.call(this, run);
     this.run.update = spec.update;
     this.run.cleanup = spec.cleanup;
     this.objective = '';
     this.target = null;
     G.hud?.clearSubtitles?.();
-    G.hud?.bigMessage?.(def.title.toUpperCase(), `Misión ${index + 1} de ${STORY.length}`, 2600, { noDesat: true, noBars: true, color: COL.mission });
+    G.hud?.bigMessage?.(def.title.toUpperCase(), index < 0 ? 'Encargo especial' : `Misión ${index + 1} de ${STORY.length}`, 2600, { noDesat: true, noBars: true, color: COL.mission });
     G.audio?.play?.('ui', { volume: 0.6 });
     G.events?.emit?.('mission:start', { index, id: def.id, title: def.title });
-    const go = () => { if (this.run && this.run.index === index) { try { spec.start(); } catch (e) { console.error('[missions start]', e); } } };
+    const go = () => { if (this.run === run) { const g = run.data.guests; if (g) this._later2(0.55, () => { for (const p of g) this._drop(p); }); try { spec.start(); } catch (e) { console.error('[missions start]', e); } } };
     this._retry = null;
     if (skipIntro || !spec.intro?.length) go();
-    else this._cutscene(spec.intro, go, { contact: GIVER_CONTACT[def.giver] });
+    else this._cutscene(spec.intro, go, { contact: GIVER_CONTACT[def.giver], cast: spec.guests ? this._introCast(def, spec.guests, run) : null });
     return true;
+  }
+  // people who come to the briefing with the giver: beside him, on the free side. They leave under the first fade of the mission
+  _introCast(def, guests, run) {
+    const c = this._contactPed(GIVER_CONTACT[def.giver]); if (!c) return null;
+    const cast = { [CONTACT_SPEAKER[GIVER_CONTACT[def.giver]] || def.giver]: c }, P = this._ppos(), W = this._W(), l = hyp(P.x - c.position.x, P.z - c.position.z) || 1, ux = (P.x - c.position.x) / l, uz = (P.z - c.position.z) / l; let i = 0;
+    for (const name in guests) {
+      let s = null; for (const k of [1.25, -1.25, 1.7, -1.7, 2.2, -2.2]) { const x = c.position.x + uz * k * (1 + i * 0.6) + ux * 0.35, z = c.position.z - ux * k * (1 + i * 0.6) + uz * 0.35; if (!W?.collideAt?.(x, z, 0.4, c.position.y).hit) { s = { x, z }; break; } }
+      if (!s) continue; i++;
+      const p = this._spawnPed(s.x, s.z, { y: c.position.y, heading: Math.atan2(P.x - s.x, P.z - s.z), ...guests[name]() }); if (p) { cast[name] = p; this.G.npcs.faceTo?.(p, P.x, P.z); }
+    }
+    const drop = run.data.guests = Object.keys(guests).map((n) => cast[n]).filter(Boolean); void drop; return cast;
   }
   _runUpdate(dt) {
     const r = this.run;
     r.t += dt;
+    if (r.quiet) { const Q = this.G.police; if (Q?.calls?.length) Q.calls.length = 0; if (Q?.wanted > 0) Q.clear?.(true); } // fights that belong to the mission call nobody
     r.update?.(dt);
+    // missions with a sky of their own hold the clock: run.clock = { rate, to } (rate 1 = the usual hour every 30 s, never past `to`)
+    const K = this.run === r && r.clock; if (K) { const T = this.G.time; T.hour -= dt * T.daySpeed * (1 - K.rate); if (K.to !== undefined && T.hour > K.to) T.hour = K.to; if (T.hour < 0) T.hour += 24; }
   }
   _cleanupRun() {
     const r = this.run;
@@ -1459,23 +1882,29 @@ export class Missions {
     this._showPackage(0, 0, false);
     this._arrowTargets = null;
     this._goldTarget = null;
+    this._hideRings();
+    this._askClose();
+    if (r.cam) this.G.cameraRig?.clearCinematic?.();
     this.boat.visible = false;
     this.target = null;
     this.objective = '';
     this.run = null;
     if (this.cut) { this.cut = null; this.G.cameraRig?.clearCinematic?.(); if (this.G.state.phase === 'cutscene') this.G.setPhase?.('playing'); }
   }
-  _passStory(reward, lines = [], sub) {
+  // opts: { done: false } leaves a repeatable extra open (no tick in the progress), { title }
+  _passStory(reward, lines = [], sub, opts = {}) {
     const G = this.G, r = this.run;
     if (!r) return;
     const def = r.def;
     this._cleanupRun();
+    this._kept.delete(def.id);
     this.storyIndex = Math.max(this.storyIndex, r.index + 1);
     this.data.missions = Math.max(this.data.missions, this.storyIndex);
+    if (r.extra && opts.done !== false) this.extraDone.add(def.id);
     this._earn(reward, false);
     this._retry = null;
     G.hud?.clearSubtitles?.();
-    G.hud?.bigMessage?.('TRABAJO HECHO', sub || `${def.title} · +${money(reward)}`, 4200, { noDesat: true });
+    G.hud?.bigMessage?.(opts.title || 'TRABAJO HECHO', (sub || def.title) + (reward > 0 && !/\+\$/.test(sub || '') ? ` · +${money(reward)}` : ''), 4200, { noDesat: true });
     G.audio?.play?.('mission');
     if (lines.length) this._later2(1.2, () => this._say(lines));
     this._placeStoryMarker();
@@ -1488,7 +1917,7 @@ export class Missions {
       if (G.state.phase !== 'playing') return;
       if (saved) G.hud?.notify?.('Progreso guardado automáticamente', 2200);
       // stale if the player already started the next job
-      if (this.run || this.cut || this._seq || this.storyIndex !== expect) return;
+      if (r.extra || this.run || this.cut || this._seq || this.storyIndex !== expect) return;
       const nxt = STORY[this.storyIndex];
       if (nxt) G.hud?.notify?.(`Nuevo encargo disponible: {${nxt.title}} (${CONTACT_NAMES[nxt.giver]})`, 4200);
     });
@@ -1496,22 +1925,26 @@ export class Missions {
   _failStory(reason, deferred = false) {
     const G = this.G, r = this.run;
     if (!r) return;
+    const def0 = r.def;
     this._cleanupRun();
+    if (r.cp) this._kept.set(def0.id, r.cp);
+    G.hud?.clearSubtitles?.();
     this.data.fails++;
     this._placeStoryMarker();
     G.events?.emit?.('mission:failed', { index: r.index, id: r.def.id, reason });
-    if (deferred) { this._pendingFail = reason; this._pendingRetry = r.index; return; }
+    if (deferred) { this._pendingFail = reason; this._pendingRetry = r; return; }
     G.hud?.bigMessage?.('ENCARGO FALLIDO', reason, 4000);
     G.audio?.play?.('fail');
-    this._offerRetry(r.index);
+    this._offerRetry(r.index, def0, r.cp);
   }
   _onPlayerDown(kind) {
     const reason = kind === 'busted' ? 'Te han arrestado' : 'Has caído';
     if (this.cut) { this.cut = null; this.G.hud?.clearSubtitles?.(); }
     this.G.cameraRig?.clearCinematic?.();
     if (this._seq) this._endSeq(true);
-    this._retry = null;
+    const kept = this._retry; this._retry = null;
     if (this.run) this._failStory(reason, true);
+    else if (kept) { this._pendingFail = reason; this._pendingRetry = kept; }   // the job had failed a moment before: the offer waits for him to wake up
     if (this.side) { const s = this.side; this._endSide(); this._pendingFail = this._pendingFail || (s.name + ': ' + (kind === 'busted' ? 'arrestado' : 'has caído')); }
     this.jumpState = null;
   }
@@ -1524,12 +1957,12 @@ export class Missions {
       this._pendingFail = null; this._pendingRetry = undefined;
       this._later2(0.6, () => {
         G.hud?.bigMessage?.('ENCARGO FALLIDO', r, 3800); G.audio?.play?.('fail', { volume: 0.6 });
-        if (idx !== undefined) this._offerRetry(idx);
+        if (idx !== undefined) this._offerRetry(idx.index, idx.def, idx.cp);
       });
     }
   }
   _abortAll(silent) {
-    if (this.run) this._cleanupRun();
+    if (this.run) this._cleanupRun(); else this._askClose();
     if (this.side) this._endSide();
     if (this._seq) this._endSeq(true);
     this._retry = null;
@@ -1545,10 +1978,10 @@ export class Missions {
     let stage = 'car';
     return {
       intro: [
-        ['Marisol', 'Nico Varela. Cinco años fuera y vuelves con la misma camisa de flores.'],
-        ['Nico', 'Es mi camisa de la suerte. Sobrevivió a una cárcel en Panamá y a un crucero de jubilados.'],
+        ['Marisol', 'Telmo Varela. Veinte meses en un barco congelador y vuelves con la misma camisa.'],
+        ['Telmo', 'Es mi camisa de la suerte. Sobrevivió a dos temporales y a tres mil toneladas de merluza.'],
         ['Marisol', 'La suerte no paga el alquiler. Tito Brava necesita un conductor, y tú eras el mejor.'],
-        ['Nico', '¿Eras?'],
+        ['Telmo', '¿Eras?'],
         ['Marisol', 'Demuéstrame que lo sigues siendo. Pilla un coche y planta el culo en su taller antes de que cierre.'],
       ],
       start: () => {
@@ -1568,8 +2001,8 @@ export class Missions {
         this.target = dest;
         if (this._dist(v.position, dest) < 5.5 && Math.abs(v.speed || 0) < 6) {
           this._passStory(STORY[0].reward, [
-            ['Tito', '¡Nico! Pensé que te habían comido los caimanes.'],
-            ['Nico', 'Lo intentaron, Tito. Tenían muy mal gusto.'],
+            ['Tito', '¡Telmo! Pensé que te habían comido los caimanes.'],
+            ['Telmo', 'Lo intentaron, Tito. Tenían muy mal gusto.'],
             ['Tito', 'Pásate cuando quieras. Tengo un encargo con ruedas para ti.'],
           ]);
         }
@@ -1586,9 +2019,9 @@ export class Missions {
     return {
       intro: [
         ['Tito', 'Un cliente del puerto quiere un Relámpago GT. Rojo. Sin un rasguño.'],
-        ['Nico', '¿Y de dónde saco yo un Relámpago rojo sin un rasguño?'],
+        ['Telmo', '¿Y de dónde saco yo un Relámpago rojo sin un rasguño?'],
         ['Tito', 'Del paseo de la playa. Es del sobrino del alcalde. Aparca como si la acera fuera suya.'],
-        ['Nico', 'Es que la acera es suya. Su tío la mandó asfaltar.'],
+        ['Telmo', 'Es que la acera es suya. Su tío la mandó asfaltar.'],
         ['Tito', 'Pues hoy es nuestra. Llévalo al Puerto de Carga. Cada rayón te lo descuento, ¿eh?'],
       ],
       start: () => {
@@ -1616,7 +2049,7 @@ export class Missions {
               alarm = true;
               G.police?.setWanted?.(1);
               G.hud?.notify?.('¡Ha saltado la alarma del coche!', 2600);
-              this._say([['Nico', 'Alarma de serie. Qué detalle tan poco discreto.']]);
+              this._say([['Telmo', 'Alarma de serie. Qué detalle tan poco discreto.']]);
             }
           }
           return;
@@ -1644,8 +2077,8 @@ export class Missions {
             const reward = Math.round(STORY[1].reward * k / 10) * 10;
             car.persistent = false;
             this._passStory(reward, [
-              ['Tito', k > 0.95 ? '¡Ni un rasguño! Eres un artista, Nico.' : 'Bueno... el cliente dice que los arañazos le dan "carácter".'],
-              ['Nico', 'Dile al sobrino del alcalde que pruebe con el autobús.'],
+              ['Tito', k > 0.95 ? '¡Ni un rasguño! Eres un artista, Telmo.' : 'Bueno... el cliente dice que los arañazos le dan "carácter".'],
+              ['Telmo', 'Dile al sobrino del alcalde que pruebe con el autobús.'],
             ], `Relámpago GT entregado (${Math.round(k * 100)}%) · +${money(reward)}`);
             G.player?.exitVehicle?.();
           }
@@ -1663,16 +2096,16 @@ export class Missions {
       { name: 'al Doctor Peña', who: 'Dr. Peña', ...this._findSpot(P.hospital.x + 16, P.hospital.z, walk, 40), amount: 400,
         lines: [['Dr. Peña', '¡Tenga, tenga! Y dígale a Marisol que la limpieza dental de este año va por mi cuenta.']] },
       { name: 'a Chucho el heladero', who: 'Chucho', ...this._findSpot(398, 200, walk, 50), amount: 300,
-        lines: [['Chucho', 'Todo en billetes de cinco. Huelen a vainilla, pero valen igual.'], ['Nico', 'Y dame uno de mango, ya que estamos.']] },
+        lines: [['Chucho', 'Todo en billetes de cinco. Huelen a vainilla, pero valen igual.'], ['Telmo', 'Y dame uno de mango, ya que estamos.']] },
       { name: 'a Lázaro el poeta', who: 'Lázaro', ...this._findSpot(P.park.x + 10, P.park.z + 12, walk, 40), amount: 500, runner: true,
-        lines: [['Lázaro', '¡La deuda es una construcción burguesa!'], ['Nico', 'Y las piernas rotas, una construcción mía. Vuelve aquí.']] },
+        lines: [['Lázaro', '¡La deuda es una construcción burguesa!'], ['Telmo', 'Y las piernas rotas, una construcción mía. Vuelve aquí.']] },
     ];
     let peds = [], done = [false, false, false], chase = null, chaseT = 0, collected = 0;
     const archs = ['business', 'worker', 'casual'];
     return {
       intro: [
         ['Marisol', 'Tres tipos me deben dinero. Uno es dentista, otro vende helados y el tercero... el tercero es poeta.'],
-        ['Nico', '¿Le prestaste dinero a un poeta?'],
+        ['Telmo', '¿Le prestaste dinero a un poeta?'],
         ['Marisol', 'Me escribió un soneto. Tuve un momento de debilidad.'],
         ['Marisol', 'Cobra a los tres. Sin sangre, si puede ser: mancha la contabilidad.'],
       ],
@@ -1698,10 +2131,10 @@ export class Missions {
             collected++;
             if (p.alive) {
               this._earn(spots[2].amount);
-              this._say([['Lázaro', 'Vale, vale... aquí tienes. Y un haiku de regalo: "Nico me pega / la luna se ríe / ya no debo nada".'], ['Nico', 'Guárdatelo para la próxima deuda.']]);
+              this._say([['Lázaro', 'Vale, vale... aquí tienes. Y un haiku de regalo: "Telmo me pega / la luna se ríe / ya no debo nada".'], ['Telmo', 'Guárdatelo para la próxima deuda.']]);
             } else {
               this._earn(150);
-              this._say([['Nico', 'Marisol no va a estar contenta. Al menos llevaba algo en la cartera.']]);
+              this._say([['Telmo', 'Marisol no va a estar contenta. Al menos llevaba algo en la cartera.']]);
             }
             return;
           }
@@ -1720,7 +2153,7 @@ export class Missions {
           const bonus = STORY[2].reward;
           this._passStory(bonus, [
             ['Marisol', 'Tres de tres. Y el poeta te ha dedicado un verso, me dicen.'],
-            ['Nico', 'Rimaba "Nico" con "rico". Le perdoné los intereses.'],
+            ['Telmo', 'Rimaba "Telmo" con "yelmo". Le perdoné los intereses.'],
           ], `Deudas cobradas · +${money(bonus)}`);
           return;
         }
@@ -1784,14 +2217,14 @@ export class Missions {
     return {
       intro: [
         ['Tito', 'Los Tiburones me han robado un motor entero. Lo llevan en una furgoneta turquesa con aletas pintadas.'],
-        ['Nico', 'Muy discretos.'],
-        ['Tito', 'Son tiburones, Nico, no ingenieros. Si llegan a su nave del puerto, adiós motor.'],
+        ['Telmo', 'Muy discretos.'],
+        ['Tito', 'Son tiburones, Telmo, no ingenieros. Si llegan a su nave del puerto, adiós motor.'],
         ['Tito', 'Toma esta Palmera 9. Que no quede ni la matrícula.'],
       ],
       start: () => {
         if (!G.combat?.has?.('pistol')) G.combat?.give?.('pistol', 72); else G.combat?.give?.('pistol', 36);
         G.combat?.select?.('pistol');
-        G.hud?.notify?.('Has recibido una {Palmera 9}. Dispara desde el coche con clic izquierdo.', 3800);
+        G.hud?.notify?.('Has recibido una {Palmera 9}. Para disparar desde el coche, pulsa Clic izq.', 3800);
         this._weaponTip();
         const pp = this._ppos();
         let best = null;
@@ -1821,7 +2254,7 @@ export class Missions {
           this._arrowTargets = null;
           this._passStory(STORY[3].reward, [
             ['Tito', 'Mi motor... Bueno, era un motor feo. ¡Pero era MI motor feo!'],
-            ['Nico', 'Te consigo otro. Uno que no haga ruido de lavadora.'],
+            ['Telmo', 'Te consigo otro. Uno que no haga ruido de lavadora.'],
           ]);
           return;
         }
@@ -1856,7 +2289,7 @@ export class Missions {
     return {
       intro: [
         ['Marisol', 'Los Tiburones me han robado un paquete. Lo guardan en el puerto, con seis de sus chicos.'],
-        ['Nico', '¿Qué hay en el paquete?'],
+        ['Telmo', '¿Qué hay en el paquete?'],
         ['Marisol', 'Lo de siempre: documentos, dinero y la receta de croquetas de mi abuela. No necesariamente en ese orden.'],
         ['Marisol', 'Te he dejado una Avispa y un chaleco. Tráeme mi paquete... y mis croquetas.'],
       ],
@@ -1906,7 +2339,7 @@ export class Missions {
             stage = 'grab';
             this._arrowTargets = null;
             this._showPackage(center.x, center.z, true);
-            this._say([['Nico', 'Seis tiburones menos. El paquete tiene que estar por aquí.']]);
+            this._say([['Telmo', 'Seis tiburones menos. El paquete tiene que estar por aquí.']]);
           }
           return;
         }
@@ -1918,7 +2351,7 @@ export class Missions {
             G.audio?.play?.('pickup');
             this._passStory(STORY[4].reward, [
               ['Marisol', '¿Has abierto el paquete?'],
-              ['Nico', 'No. Pero huele a croqueta.'],
+              ['Telmo', 'No. Pero huele a croqueta.'],
               ['Marisol', 'Buen chico. Los Tiburones no olvidarán esto. Nosotros tampoco.'],
             ]);
           }
@@ -1928,7 +2361,7 @@ export class Missions {
     };
   }
 
-  // 6 · Calor azul — Ramos frames Nico: lose 3 stars, reach the safehouse
+  // 6 · Calor azul — Ramos frames Telmo: lose 3 stars, reach the safehouse
   _m_calor(run) {
     const G = this.G, P = this.places;
     const env = this._findSpot(P.hospital.x - 26, P.hospital.z - 4, (x, z) => this._walkable(x, z), 50);
@@ -1939,7 +2372,7 @@ export class Missions {
       intro: [
         ['Ramos', 'Varela. Siéntate. No, ahí no, que es mi banco de pensar.'],
         ['Ramos', 'Hay un sobre esperando junto al Hospital San Rafael. Recógelo. Un favor entre amigos.'],
-        ['Nico', 'Usted y yo no somos amigos, inspector.'],
+        ['Telmo', 'Usted y yo no somos amigos, inspector.'],
         ['Ramos', 'Precisamente por eso te pago yo a ti, y no al revés. Andando.'],
       ],
       start: () => { stage = 'env'; },
@@ -1956,8 +2389,8 @@ export class Missions {
             stage = 'heat';
             G.police?.setWanted?.(3);
             this._say([
-              ['Radio', 'A todas las unidades: sospechoso armado junto al Hospital San Rafael. Camisa de flores.'],
-              ['Nico', '¡Ramos, maldito chupatintas!'],
+              ['Radio', 'A todas las unidades: sospechoso armado junto al Hospital San Rafael. Camisa azul con un sol en la espalda.'],
+              ['Telmo', '¡Ramos, maldito chupatintas!'],
               ['Ramos', 'Nada personal, Varela. Necesitaba un titular para el periódico. Si sobrevives, hablamos.'],
             ]);
           }
@@ -1966,7 +2399,7 @@ export class Missions {
         if (stage === 'heat') {
           this.objective = 'Te han tendido una trampa: {pierde a la policía}';
           this.target = null;
-          if (W === 0 && G.police) { stage = 'home'; lost = true; this._say([['Nico', 'Los he despistado. Ahora, a casa antes de que Ramos cambie de idea.']]); }
+          if (W === 0 && G.police) { stage = 'home'; lost = true; this._say([['Telmo', 'Los he despistado. Ahora, a casa antes de que Ramos cambie de idea.']]); }
           return;
         }
         if (stage === 'home') {
@@ -1977,7 +2410,7 @@ export class Missions {
           if (this._dist(pp, safe) < 3.2 && Math.abs(G.player?.vehicle?.speed || 0) < 5) {
             this._passStory(STORY[5].reward, [
               ['Ramos', 'Impresionante, Varela. Te he dejado en el sobre tu parte. Sin rencores.'],
-              ['Nico', 'El sobre tenía tres mil y una multa de aparcamiento.'],
+              ['Telmo', 'El sobre tenía tres mil y una multa de aparcamiento.'],
               ['Ramos', 'La multa también es tuya. Aparcaste en zona azul.'],
             ]);
           }
@@ -2000,15 +2433,15 @@ export class Missions {
     return {
       intro: [
         ['Marisol', 'Banco Palmera. Cámara acorazada nueva, guardias viejos y un director que me debe un favor.'],
-        ['Nico', '¿Hay alguien en esta ciudad que no te deba un favor?'],
-        ['Marisol', 'Ramos. Por eso hoy le vamos a dejar en ridículo. Tito te ha preparado un Toro Bravo.'],
+        ['Telmo', '¿Hay alguien en esta ciudad que no te deba un favor?'],
+        ['Marisol', 'Ramos. Por eso hoy le vamos a dejar en ridículo. Tito te ha preparado un Tronador.'],
         ['Tito', 'Motor nuevo. Bueno, el feo. Pero tira que da gusto.'],
         ['Marisol', 'Recoge a Chispa y al Gordo Ruiz, aparca en la puerta del banco y aguanta veinte segundos.'],
         ['Marisol', 'Después, a la playa. Hay una lancha esperando en el cobertizo. Que no te sigan.'],
       ],
       start: () => {
         car = this._spawnVeh('muscle', carSpot.x, carSpot.z, carSpot.heading || 0, { parked: true, locked: false, color: '#ff3d8b' });
-        if (car) { car.locked = false; car.arrowY = 2.4; car.name = car.model = 'Toro Bravo'; }
+        if (car) { car.locked = false; car.arrowY = 2.4; car.name = car.model = 'Tronador'; }
         crew = [
           this._spawnPed(crewSpot.x, crewSpot.z, { kind: 'ped', arch: 'party', idle: 'stand', state: 'idle' }),
           this._spawnPed(crewSpot.x + 1.2, crewSpot.z + 0.6, { kind: 'ped', arch: 'worker', idle: 'stand', state: 'idle' }),
@@ -2020,7 +2453,7 @@ export class Missions {
         const inCar = this._playerIn(car);
         const pp = this._ppos();
         if (stage !== 'car' && !inCar) {
-          this.objective = 'Vuelve al {Toro Bravo}';
+          this.objective = 'Vuelve al {Tronador}';
           this.target = car.position; this._goldTarget = car;
           this._hideCps();
           if (this._dist(pp, car.position) > 120) this._failStory(stage === 'escape' || stage === 'hold' ? 'Has abandonado a la banda' : 'Has abandonado el coche de la huida');
@@ -2028,9 +2461,9 @@ export class Missions {
         }
         this._goldTarget = null;
         if (stage === 'car') {
-          this.objective = 'Sube al {Toro Bravo} que ha preparado Tito';
+          this.objective = 'Sube al {Tronador} que ha preparado Tito';
           this.target = car.position; this._goldTarget = car;
-          if (inCar) { stage = 'crew'; this._goldTarget = null; this._say([['Nico', 'Huele a gasolina y a ambientador de coco. Perfecto.']]); }
+          if (inCar) { stage = 'crew'; this._goldTarget = null; this._say([['Telmo', 'Huele a gasolina y a ambientador de coco. Perfecto.']]); }
           return;
         }
         if (stage === 'crew') {
@@ -2105,7 +2538,7 @@ export class Missions {
           this._cp(0, boat.x, boat.z, wanted > 0 ? COL.enemy : COL.check, 4);
           if (d < 8) {
             if (wanted > 0) {
-              if (!warned) { warned = true; this._say([['Marisol', '¡Que no te sigan, Nico! Si la poli ve la lancha, estamos todos fritos.']]); G.hud?.help?.('Pierde a la policía antes de subir a la lancha', 3500); }
+              if (!warned) { warned = true; this._say([['Marisol', '¡Que no te sigan, Telmo! Si la poli ve la lancha, estamos todos fritos.']]); G.hud?.help?.('Pierde a la policía antes de subir a la lancha', 3500); }
               return;
             }
             if (Math.abs(car.speed || 0) < 7) { stage = 'finale'; this._hideCps(); this._finale(car, crew); }
@@ -2132,20 +2565,15 @@ export class Missions {
     this.objective = ''; this.target = null; this._arrowTargets = null; this._goldTarget = null;
     this._say([
       ['Gordo Ruiz', '¡A la lancha! ¡Las bolsas primero, luego los bocadillos!'],
-      ['Chispa', 'Nico, guapo, conduces hasta el agua. Me tienes enamorada.'],
-      ['Marisol', 'Lo has hecho, Nico. Ramos sale mañana en el periódico... en la sección de humor.'],
+      ['Chispa', 'Telmo, guapo, conduces hasta el agua. Me tienes enamorada.'],
+      ['Marisol', 'Lo has hecho, Telmo. Ramos sale mañana en el periódico... en la sección de humor.'],
     ]);
     let hidden = false, wakeT = 0, credits = 0, ended = false;
+    // end of Act 1: a short title card. The full credits belong to the end of the story (_credits)
     const lines = [
-      ['SOL ROJO', 'Puerto Palmera'],
-      ['NICO VARELA', 'Conductor · Protagonista'],
-      ['MARISOL «LA JEFA» DUARTE', 'La que manda'],
-      ['TITO BRAVA', 'Mecánico, filósofo, dueño de un motor feo'],
-      ['INSPECTOR RAMOS', 'Con la participación (involuntaria) de la Comisaría Central'],
-      ['LOS TIBURONES', 'Que nadie les preste dinero'],
-      ['GRACIAS POR JUGAR', 'La ciudad sigue abierta: conchas, saltos, carreras y repartos te esperan'],
+      ['FIN DEL PRIMER ACTO', 'El dinero duerme en una lancha. Telmo, ni eso.'],
     ];
-    const T_FADE = 8.2, T_CRED = 9.6, PER = 3.6;
+    const T_FADE = 8.2, T_CRED = 9.6, PER = 4.4;
     const T_END = T_CRED + lines.length * PER + 0.4;
     const seq = {
       t: 0,
@@ -2185,7 +2613,7 @@ export class Missions {
         }
         if (t >= T_END && !ended) {
           ended = true;
-          // back home: Nico wakes up at the safehouse, story completed
+          // back home: Telmo wakes up at the safehouse, story completed
           boat.visible = false;
           const home = this._along(this.places.safehouse, 2.5, 0);
           if (P) { P.position?.set?.(home.x, 0, home.z); P.velocity?.set?.(0, 0, 0); P.setModelVisible?.(true); }
@@ -2204,8 +2632,12 @@ export class Missions {
         if (!ended && P && !abort) { const home = this._along(this.places.safehouse, 2.5, 0); P.position?.set?.(home.x, 0, home.z); }
         if (this.run && this.run.def.id === 'golpe') {
           if (abort) { this._cleanupRun(); return; }
-          this._passStory(reward, [], `El gran golpe · +${money(reward)} · Historia completada`);
-          this._later2(5, () => G.hud?.bigMessage?.('SOL ROJO', 'Historia completada · Gracias por jugar', 5000, { noDesat: true, color: '#ff3d8b' }));
+          const more = !!STORY[this.run.index + 1];
+          this._passStory(reward, more ? [
+            ['Marisol', 'Buenos días, millonario de nada. Esos billetes huelen a banco desde aquí.'],
+            ['Telmo', '¿Y cómo se le quita el olor a un billete?'],
+            ['Marisol', 'Con perfume caro. Perla Montiel, en La Medusa Eléctrica. Entra por la puerta de artistas y no le digas que canta bien: lo sabe.'],
+          ] : [], `El gran golpe · +${money(reward)} · Fin del primer acto`);
         }
       },
     };
@@ -2215,7 +2647,7 @@ export class Missions {
   // =========================================================================== SIDE: race
   _startRace() {
     const G = this.G, v = G.player?.vehicle;
-    if (!v || this.run || this.side || !this.raceCps.length) return;
+    if (!v || v.air || this.run || this.side || !this.raceCps.length) return;
     if (G.police?.wanted > 0) { G.hud?.help?.('No puedes correr con la policía detrás', 2500); this.tRace.armed = true; return; }
     const cps = this.raceCps;
     const start = this.raceStart;
@@ -2267,7 +2699,7 @@ export class Missions {
     const G = this.G, cps = this.raceCps, v = G.player?.vehicle;
     // countdown
     if (S.count > 0) {
-      const before = Math.ceil(S.count);
+      S.count = Math.min(S.count, 3); const before = Math.ceil(S.count);
       S.count -= Math.max(dt, this._rdt || 0); // real-time countdown
       const after = Math.ceil(S.count);
       if (S.car && S.car.ctrl) { S.car.velocity?.multiplyScalar?.(0.8); }
@@ -2341,10 +2773,10 @@ export class Missions {
   _startDelivery() {
     const G = this.G;
     if (this.run || this.side) return;
-    if (G.police?.wanted > 0) { G.hud?.help?.('Pollo Loco Loco no contrata a fugitivos', 2500); this.tPollo.armed = true; return; }
+    if (G.police?.wanted > 0) { G.hud?.help?.('Pollo Sin Frenos no contrata a fugitivos', 2500); this.tPollo.armed = true; return; }
     const shop = this.places.pollo;
     const S = {
-      name: 'Repartos Pollo Loco Loco', kind: 'delivery', vehicles: [], chain: 0, stage: 'go', dest: null, bike: null, idle: 0, earned: 0, cust: null,
+      name: 'Repartos Pollo Sin Frenos', kind: 'delivery', vehicles: [], chain: 0, stage: 'go', dest: null, bike: null, idle: 0, earned: 0, cust: null,
       update: (dt) => this._deliveryUpdate(S, dt),
       cleanup: () => { if (S.bike) { S.bike.persistent = false; S.bike.missionCar = false; } this._releaseCustomer(S, false); },
     };
@@ -2355,7 +2787,7 @@ export class Missions {
       if (S.bike) { S.bike.locked = false; S.vehicles.push(S.bike); }
     }
     this._say([
-      ['Encargado', '¡Bienvenido a Pollo Loco Loco! Aquí el pollo vuela y tú también.'],
+      ['Encargado', '¡Bienvenido a Pollo Sin Frenos! Aquí el pollo vuela y tú también.'],
       ['Encargado', 'Entrega cada pedido antes de que se enfríe. Cuantos más seguidos, más propina.'],
     ]);
     G.hud?.notify?.('Usa la {moto de reparto} o cualquier vehículo', 3000);
@@ -2512,34 +2944,47 @@ export class Missions {
     }, { title: 'ARMERÍA PLOMO', subtitle: 'Género de calidad · sin preguntas', onClose: () => { this._inShop = false; } });
   }
 
-  // Pintura Exprés: stop inside the bay -> shutter closes, fade, new paint, reveal
+  // Túnel La Espuma, car wash. In peace: wash, repair and coloured wax. With the police behind: a hiding place. He pays, stands still in
+  // a cloud of foam and the patrols pass by; the search cools down one star at a time while nobody has seen him go in and he keeps calm.
   _sprayInside(tr) {
     const G = this.G, v = G.player?.vehicle, Po = G.police;
     if (!v || this._seq || this.cut) return;
     const wanted = Po?.wanted || 0;
     const sp = Math.abs(v.speed || 0);
     if (sp > 1.5) {
-      if (!(tr._h2 & 1)) { tr._h2 |= 1; G.hud?.help?.('Pintura Exprés · Detén el coche dentro del taller', 2200); }
+      if (tr.foam) tr.foam.last = this._t;
+      if (!(tr._h2 & 1)) { tr._h2 |= 1; G.hud?.help?.('La Espuma · Detén el coche dentro del túnel', 2200); }
       return;
     }
-    if (wanted > 0) {
+    if (tr.foam || wanted > 0) {
+      if (tr.foam) { this._foam(tr, v, Po, wanted); return; }
       if (Po && !Po.evading && (Po.t - Po.seenT) < 1.5) {
-        if (!(tr._h2 & 2)) { tr._h2 |= 2; G.hud?.help?.('¡Te están viendo! Despista a la policía antes de entrar en Pintura Exprés.', 3200); }
+        if (!(tr._h2 & 2)) { tr._h2 |= 2; G.hud?.help?.('¡Te están viendo! La espuma no tapa eso: dobla un par de esquinas y vuelve.', 3200); }
         return;
       }
-      if ((G.state.money || 0) < 250) { if (!(tr._h2 & 4)) { tr._h2 |= 4; G.hud?.help?.(`Pintura Exprés: necesitas ${money(250)}`, 2500); } return; }
-      this._spraySequence(v, 250, wanted);
+      if ((G.state.money || 0) < 80) { if (!(tr._h2 & 4)) { tr._h2 |= 4; G.hud?.help?.(`La Espuma: necesitas ${money(80)}`, 2500); } return; }
+      G.state.money -= 80; tr.foam = { t: 0, last: this._t, step: 0, puff: 0 }; G.hud?.notify?.(`Programa largo, sin preguntas · −${money(80)}`, 2600); G.hud?.help?.('Quieto dentro de la espuma: la búsqueda se enfría', 5000);
       return;
     }
     const price = 100;
-    if (!(tr._h2 & 8)) { tr._h2 |= 8; G.hud?.help?.(`Pintura Exprés · Pulsa Intro para pintar el coche (${money(price)})`, 6000); }
+    if (!(tr._h2 & 8)) { tr._h2 |= 8; G.hud?.help?.(`La Espuma · Pulsa Intro para lavar, reparar y encerar en otro color (${money(price)})`, 6000); }
     if (this._missionPressed()) {
-      if ((G.state.money || 0) < price) { G.hud?.help?.(`Pintura Exprés: necesitas ${money(price)}`, 2500); return; }
-      this._spraySequence(v, price, 0);
+      if ((G.state.money || 0) < price) { G.hud?.help?.(`La Espuma: necesitas ${money(price)}`, 2500); return; }
+      this._spraySequence(v, price);
     }
   }
-  _spraySequence(v, price, wanted) {
-    const G = this.G, Po = G.police, rig = G.cameraRig;
+  _foam(tr, v, Po, wanted) {
+    const F = tr.foam, G = this.G, dt = clamp(this._t - F.last, 0, 0.2); F.last = this._t; F.t += dt; F.step += dt; F.puff -= dt;
+    if (Po) Po.foamT = Po.t;                                                    // patrols cannot make him out in there (police._know)
+    const x = v.position.x, z = v.position.z;
+    if (F.puff <= 0) { F.puff = 0.1; const S = G.vehicles?.smoke; for (let i = 0; S && i < 5; i++) { const q = Math.random() * TAU, e = 0.9 + Math.random() * 1.9, w = i % 2 ? 1 : 0.94; S.spawn(x + Math.cos(q) * e, 0.3 + Math.random() * 1.5, z + Math.sin(q) * e, (Math.random() - 0.5) * 0.5, 0.15 + Math.random() * 0.3, (Math.random() - 0.5) * 0.5, 1.9, 0.7, 1.7, w, 0.98, 1, 0.62, 0.96, 0.99, 1, -0.05, 1.2); } const a = Math.random() * TAU, r = 0.8 + Math.random() * 2; this.burst.emit(x + Math.cos(a) * r, 0.7 + Math.random() * 1.4, z + Math.sin(a) * r, 9, ['#ffffff', '#dff6ff', '#ffd9ec'][(Math.random() * 3) | 0], 1.1, 1.4); if (Math.random() < 0.2) G.audio?.play?.('splash', { position: v.position, volume: 0.25, pitch: 2.2 }); }
+    if (F.step > 4 && wanted > 0) { F.step = 0; if (wanted > 1) { Po.setWanted(wanted - 1); G.hud?.notify?.('Pasan de largo…', 1400); } else Po.clear(); }
+    if ((Po?.wanted || 0) > 0) return;
+    tr.foam = null; tr.armed = false; tr._h2 = 15; G.vehicles?.repair?.(v); this.burst.emit(x, 1.4, z, 40, '#ffffff', 4, 3); G.audio?.play?.('cash', { volume: 0.6 });
+    G.hud?.notify?.('Coche limpio, conciencia más o menos: ya nadie te busca', 3400); G.events?.emit?.('missions:spray', { v, color: null });
+  }
+  _spraySequence(v, price) {
+    const G = this.G, rig = G.cameraRig;
     G.state.money -= price;
     G.hud?.help?.('', 0);
     const pal = ['#e3122d', '#2de2e6', '#ff3d8b', '#ffd23f', '#1b1b1f', '#f4f6f8', '#3ddc84', '#7a3cff', '#ff9f1c', '#2a5fd8'];
@@ -2554,7 +2999,6 @@ export class Missions {
       if (G.vehicles?.respray) G.vehicles.respray(v, col); else v.color?.set?.(col);
       G.vehicles?.repair?.(v);
       if (v.plate !== undefined) v.plate = 'PP-' + String(1000 + ((Math.random() * 9000) | 0));
-      if (wanted > 0) Po?.clear?.();
     };
     const seq = {
       t: 0, skipTo: 3.0,
@@ -2577,7 +3021,7 @@ export class Missions {
       finish: () => {
         paint();
         G.cameraRig?.snapBehind?.();
-        G.hud?.notify?.(wanted > 0 ? `Pintura Exprés: coche nuevo, nadie te busca · −${money(price)}` : `Pintura Exprés: capa nueva y motor revisado · −${money(price)}`, 3600);
+        G.hud?.notify?.(`La Espuma: limpio, reparado y con cera de color · −${money(price)}`, 3600);
         G.events?.emit?.('missions:spray', { v, color: col });
         this.tSpray.armed = false;
       },
@@ -2591,7 +3035,7 @@ export class Missions {
     if (G.police?.wanted > 0) { G.hud?.help?.('No puedes guardar con la policía detrás', 2200); return; }
     try { G.save?.(); } catch (e) { console.error('[missions save]', e); }
     G.hud?.notify?.('Partida guardada', 2200);
-    G.hud?.help?.('Piso franco · Pulsa Intro para dormir 6 horas', 4000);
+    G.hud?.help?.('Tu piso · Pulsa Intro para dormir 6 horas', 4000);
     G.audio?.play?.('ui');
     this._sleepOk = true;
   }
@@ -2640,11 +3084,12 @@ export class Missions {
       raceBest: this.raceBest,
       deliveryBest: this.deliveryBest,
       stats: { ...this.data },
+      extra: { done: [...this.extraDone], best: { ...this.extraBest } },
     };
   }
   deserialize(o) {
     if (!o || typeof o !== 'object') return;
-    this._abortAll(true);
+    this._abortAll(true); this._kept.clear();
     this.storyIndex = clamp(o.storyIndex | 0, 0, STORY.length);
     this.shellsFound = new Set((o.shells || []).filter((n) => Number.isInteger(n) && n >= 0 && n < SHELL_COUNT));
     for (const s of this.shells) s.found = this.shellsFound.has(s.id);
@@ -2652,6 +3097,8 @@ export class Missions {
     this.raceBest = Number.isFinite(o.raceBest) ? o.raceBest : null;
     this.deliveryBest = o.deliveryBest | 0;
     if (o.stats && typeof o.stats === 'object') for (const k of Object.keys(this.data)) if (Number.isFinite(o.stats[k])) this.data[k] = o.stats[k];
+    this.extraDone = new Set((o.extra?.done || []).filter((x) => typeof x === 'string')); // absent in v1 saves
+    this.extraBest = { ...(o.extra?.best || {}) };
     if (this._ready) this._placeStoryMarker();
   }
   stats() {
@@ -2666,17 +3113,28 @@ export class Missions {
       'Salto más largo': this.data.bestJump ? this.data.bestJump.toFixed(1).replace('.', ',') + ' m' : '—',
     };
   }
+  get story() { return STORY; }
   get completion() {
-    const tot = STORY.length + SHELL_COUNT + this.jumps.length + 2;
-    const got = this.storyIndex + this.shellsFound.size + this.jumpsDone.size + (this.raceBest !== null ? 1 : 0) + (this.deliveryBest >= 10 ? 1 : 0);
+    const tot = STORY.length + this.extras.length + SHELL_COUNT + this.jumps.length + 2;
+    const got = this.storyIndex + this.extras.filter((d) => this.extraDone.has(d.id)).length + this.shellsFound.size + this.jumpsDone.size + (this.raceBest !== null ? 1 : 0) + (this.deliveryBest >= 10 ? 1 : 0);
     return Math.round(got / tot * 100);
   }
   // debug helpers (console / tests)
-  debugStart(index = this.storyIndex, skipIntro = true) {
+  // index or mission id; from = { name, data } starts at a checkpoint
+  debugStart(index = this.storyIndex, skipIntro = true, from = null) {
     const G = this.G;
+    if (typeof index === 'string') index = STORY.findIndex((m) => m.id === index);
     G.police?.clear?.(true);
     if (G.state.phase !== 'playing' && G.state.phase !== 'cutscene') G.setPhase?.('playing');
-    return this._startStory(clamp(index | 0, 0, STORY.length - 1), skipIntro);
+    index = clamp(index | 0, 0, STORY.length - 1);
+    return this._launch(STORY[index], index, skipIntro, from);
+  }
+  debugExtra(id, skipIntro = true, from = null) {
+    const def = this.extras.find((d) => d.id === id);
+    if (!def) return false;
+    this.G.police?.clear?.(true);
+    if (this.G.state.phase !== 'playing' && this.G.state.phase !== 'cutscene') this.G.setPhase?.('playing');
+    return this._launch(def, -1, skipIntro, from);
   }
   debugComplete() {
     const r = this.run;

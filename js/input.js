@@ -23,6 +23,9 @@ const ACTIONS = {
   mission: { keys: ['Enter', 'NumpadEnter'], pad: [14] }, // D-pad left (A also skips cutscenes)
 };
 
+// At the wheel the triggers are the pedals: shooting from the car is X, and LT does not aim.
+const PAD_DRIVING = { fire: [2], aim: [], reload: [] };
+
 // Discrete actions whose presses are buffered: a press that nobody could act on yet (e.g. F in the last frames of a
 // cutscene, or Space a moment before landing) stays available for BUFFER_S and fires once, on the first frame a
 // consumer reads it. Every reader of that frame sees it (same semantics as a live press), later frames do not.
@@ -40,8 +43,14 @@ export class Input {
     this.justUp = new Set();
     this.mouse = { dx: 0, dy: 0, wheel: 0, left: false, right: false, leftPressed: false, rightPressed: false, locked: false };
     this._acc = { dx: 0, dy: 0, wheel: 0, lp: false, rp: false };
+    // pad: what gameplay reads; null while a shop or another in-game menu is open (G.state.uiOpen), so moving through a list
+    // never drives, shoots or changes station. padRaw / padMenu / nav: the same controller for menus, always alive.
     this.pad = null; this.padPrev = [];
     this.padPressed = new Set();
+    this.padRaw = null; this.padMenu = new Set();   // button indices pressed this frame
+    this.nav = null; this._navDir = null; this._navT = 0; // 'up' | 'down' | 'left' | 'right' this frame (d-pad or left stick, repeats)
+    this.device = 'kb';                              // last used: 'kb' | 'pad' | 'touch' (event 'input:device')
+    this._touchMs = -1e9;
     this.touch = { active: false, stick: { x: 0, y: 0 }, look: { x: 0, y: 0 }, buttons: new Set(), pressed: new Set() };
     this._touchAccPressed = new Set();
     this._digit = 0; this._digitAcc = 0;
@@ -59,6 +68,11 @@ export class Input {
 
   async init() {
     const canvas = this.G.renderer.domElement;
+    addEventListener('gamepadconnected', () => this.G.events?.emit?.('input:pad', { on: true }));
+    addEventListener('gamepaddisconnected', () => this.G.events?.emit?.('input:pad', { on: false, used: this.device === 'pad' }));
+    // capture: menus stop the events they use. Browsers send fake mouse events after a touch: they do not count.
+    const seen = (d) => () => { if (d === 'touch') this._touchMs = performance.now(); else if (performance.now() - this._touchMs < 900) return; this._setDevice(d); };
+    addEventListener('keydown', seen('kb'), true); addEventListener('mousedown', seen('kb'), true); addEventListener('touchstart', seen('touch'), { capture: true, passive: true });
     addEventListener('keydown', (e) => {
       if (e.target && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
       if (!this.keys.has(e.code)) this.justDown.add(e.code);
@@ -150,7 +164,39 @@ export class Input {
       b.forEach((v, i) => { if (v && !this.padPrev[i]) this.padPressed.add(i); });
       this.padPrev = b;
     }
+    this.padRaw = this.pad;
+    this.padMenu = new Set(this.padPressed);
+    this._updateNav();
+    if (this.G.state?.uiOpen) { this.pad = null; this.padPressed.clear(); }
     this._recordPresses();
+    const ctl = this.context();
+    if (ctl !== this._ctl) { this._ctl = ctl; document.body.dataset.ctl = ctl; }
+  }
+
+  // menu direction from the d-pad or the left stick, with key-like repeat
+  _updateNav() {
+    const p = this.padRaw;
+    this.nav = null;
+    if (!p) { this._navDir = null; return; }
+    const on = (i) => !!p.buttons[i]?.pressed, x = p.axes?.[0] || 0, y = p.axes?.[1] || 0;
+    let d = on(12) ? 'up' : on(13) ? 'down' : on(14) ? 'left' : on(15) ? 'right' : null;
+    // hysteresis: a stick resting near the threshold must not chatter
+    const th = this._navDir ? 0.4 : 0.6;
+    if (!d && Math.max(Math.abs(x), Math.abs(y)) > th) d = Math.abs(y) >= Math.abs(x) ? (y < 0 ? 'up' : 'down') : (x < 0 ? 'left' : 'right');
+    if (d !== this._navDir) { this._navDir = d; this._navT = this._clock + 0.38; this.nav = d; }
+    else if (d && this._clock >= this._navT) { this._navT = this._clock + 0.11; this.nav = d; }
+    if (this.padPressed.size || d || Math.hypot(p.axes?.[2] || 0, p.axes?.[3] || 0) > 0.5) this._setDevice('pad');
+  }
+  _setDevice(d) {
+    if (d === this.device) return;
+    this.device = d;
+    document.body.dataset.dev = d;
+    this.G.events?.emit?.('input:device', { device: d });
+  }
+  // short controller vibration: k 0..1. Only when the controller is the device in use and the setting is on.
+  rumble(k = 0.5, ms = 160) {
+    if (this.device !== 'pad' || this.G.settings.rumble === false) return;
+    try { this.padRaw?.vibrationActuator?.playEffect?.('dual-rumble', { duration: ms, strongMagnitude: Math.min(1, k), weakMagnitude: Math.min(1, k * 0.7) })?.catch?.(() => {}); } catch (e) { /* unsupported */ }
   }
 
   // store this frame's discrete presses in the buffer (keyboard, gamepad, touch buttons, digit slots)
@@ -216,6 +262,7 @@ export class Input {
   pressed(code) { return !this._muted && !!this._pressedNow?.has(code); }
   released(code) { return !this._muted && !!this._releasedNow?.has(code); }
 
+  _padOf(name) { return (this.G.player?.vehicle && PAD_DRIVING[name]) || ACTIONS[name].pad; }
   _padAxis(i) { const v = this.pad?.axes?.[i] || 0; return Math.abs(v) < 0.15 ? 0 : v; }
   _padBtn(i) { return !!this.pad?.buttons?.[i]?.pressed || (this.pad?.buttons?.[i]?.value || 0) > 0.5; }
 
@@ -252,7 +299,7 @@ export class Input {
     if (a.keys.some((k) => this.pressed(k))) return true;
     if (a.mouse === 'left' && this.mouse.leftPressed) return true;
     if (a.mouse === 'right' && this.mouse.rightPressed) return true;
-    if (a.pad?.some((i) => this.padPressed.has(i))) return true;
+    if (this._padOf(name)?.some((i) => this.padPressed.has(i))) return true;
     // contextual: A also skips a cutscene on a controller
     if (name === 'mission' && this.G.state.phase === 'cutscene' && this.padPressed.has(0)) return true;
     if (name === 'weaponNext' && this.mouse.wheel > 0) return true;
@@ -268,7 +315,7 @@ export class Input {
     if (a.keys.some((k) => this.down(k))) return true;
     if (a.mouse === 'left' && this.mouse.left) return true;
     if (a.mouse === 'right' && this.mouse.right) return true;
-    if (a.pad?.some((i) => this._padBtn(i))) return true;
+    if (this._padOf(name)?.some((i) => this._padBtn(i))) return true;
     if (name === 'accelerate' && this.pad && (this.pad.buttons[7]?.value || 0) > 0.2) return true;
     if (name === 'brake' && this.pad && (this.pad.buttons[6]?.value || 0) > 0.2) return true;
     if (name === 'accelerate' && this.touch.active && this.touch.stick.y > 0.3) return true;
@@ -291,6 +338,46 @@ export class Input {
     }
     if (this.touch.active) steer += this.touch.stick.x;
     return { throttle: Math.max(-1, Math.min(1, throttle)), steer: Math.max(-1, Math.min(1, steer)) };
+  }
+
+  // Flight controls for aircraft and parachute (raw keys: the car aliases of the arrows and the weapon keys Q / E do not
+  // apply here). pitch +1 = nose up, roll +1 = right, yaw +1 = right, power +1 = up / more, all -1..1. See DESIGN-V2.md, 8.
+  fly() {
+    const o = this._fly || (this._fly = { pitch: 0, roll: 0, yaw: 0, power: 0 });
+    let p = 0, r = 0, y = 0, w = 0;
+    if (this.down('KeyS') || this.down('ArrowDown')) p += 1;
+    if (this.down('KeyW') || this.down('ArrowUp')) p -= 1;
+    if (this.down('KeyD') || this.down('ArrowRight')) r += 1;
+    if (this.down('KeyA') || this.down('ArrowLeft')) r -= 1;
+    if (this.down('KeyE')) y += 1;
+    if (this.down('KeyQ')) y -= 1;
+    if (this.down('Space')) w += 1;
+    if (this.down('ShiftLeft') || this.down('ShiftRight') || this.down('KeyZ')) w -= 1; // Z: tapping Shift opens Sticky Keys on Windows
+    if (this.pad) {
+      p += this._padAxis(1); r += this._padAxis(0);
+      if (this._padBtn(5)) y += 1;
+      if (this._padBtn(4)) y -= 1;
+      w += (this.pad.buttons[7]?.value || 0) - (this.pad.buttons[6]?.value || 0);
+    }
+    if (this.touch.active) {
+      const T = this.touch, B = T.buttons;
+      p -= T.stick.y; r += T.stick.x;
+      if (B.has('yawR')) y += 1;
+      if (B.has('yawL')) y -= 1;
+      if (B.has('up')) w += 1;
+      if (B.has('down')) w -= 1;
+    }
+    if (this.G.settings.invertFly) p = -p;
+    const c = (v) => Math.max(-1, Math.min(1, v));
+    o.pitch = c(p); o.roll = c(r); o.yaw = c(y); o.power = c(w);
+    return o;
+  }
+  // what the player is controlling: 'foot' | 'car' | 'plane' | 'heli' | 'chute' | 'ride' (passenger) (body[data-ctl]: touch button sets, HUD hints)
+  context() {
+    const P = this.G.player, v = P?.vehicle;
+    if (P?.passenger) return 'ride';
+    if (v) return v.air ? (v.air.kind === 'heli' ? 'heli' : 'plane') : 'car';
+    return P?.motion?.kind === 'chute' ? 'chute' : 'foot';
   }
 
   weaponSlot() {
@@ -316,6 +403,7 @@ export class Input {
     const top = document.getElementById('touch-top');
     if (top) top.hidden = false;
     this.touch.active = true;
+    this._setDevice('touch');
     const stick = root.querySelector('.stick'), knob = root.querySelector('.knob');
     let stickId = null, lookId = null, lx = 0, ly = 0;
     const center = () => { const r = stick.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, r: r.width / 2 }; };
@@ -327,7 +415,7 @@ export class Input {
           let dx = (t.clientX - c.x) / c.r, dy = (t.clientY - c.y) / c.r;
           const l = Math.hypot(dx, dy); if (l > 1) { dx /= l; dy /= l; }
           this.touch.stick.x = dx; this.touch.stick.y = -dy;
-          knob.style.transform = `translate(${dx * 40}px, ${dy * 40}px)`;
+          knob.style.transform = `translate(${dx * 38}px, ${dy * 38}px)`;
         } else if (t.identifier === lookId) {
           this.touch.look.x += (t.clientX - lx) * 0.006; this.touch.look.y += (t.clientY - ly) * 0.006;
           lx = t.clientX; ly = t.clientY;
@@ -348,8 +436,8 @@ export class Input {
     const btns = [...root.querySelectorAll('[data-act]'), ...(top ? top.querySelectorAll('[data-act]') : [])];
     for (const b of btns) {
       const act = b.dataset.act;
-      b.addEventListener('touchstart', (e) => { e.preventDefault(); this.touch.buttons.add(act); this._touchAccPressed.add(act); }, { passive: false });
-      const up = (e) => { e.preventDefault(); this.touch.buttons.delete(act); };
+      b.addEventListener('touchstart', (e) => { e.preventDefault(); this.touch.buttons.add(act); this._touchAccPressed.add(act); b.classList.add('on'); }, { passive: false });
+      const up = (e) => { e.preventDefault(); this.touch.buttons.delete(act); b.classList.remove('on'); };
       b.addEventListener('touchend', up, { passive: false }); b.addEventListener('touchcancel', up, { passive: false });
     }
   }

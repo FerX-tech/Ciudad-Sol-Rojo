@@ -3,7 +3,7 @@
 // money / weapon / wanted / clock, speedometer, subtitles, notifications, help box,
 // big cinematic messages, shop modal, full-screen map, pause menu with settings.
 // Pure DOM + canvas, styles injected from here. Talks to other modules only through G.
-import { clamp, lerp, damp, formatMoney, TAU } from './util.js';
+import { clamp, damp, formatMoney, wrapAngle, TAU } from './util.js';
 
 // ------------------------------------------------------------------------------------------
 // constants / data
@@ -11,24 +11,35 @@ import { clamp, lerp, damp, formatMoney, TAU } from './util.js';
 const C = { sun: '#ff7a3d', pink: '#ff3d8b', cyan: '#2de2e6', gold: '#ffc94a', green: '#5df08a', blue: '#4aa8ff', red: '#ff3b4e' };
 
 const SPEAKER_COLORS = {
-  nico: C.cyan, marisol: C.pink, 'la jefa': C.pink, tito: C.sun, ramos: C.blue, inspector: C.blue,
+  telmo: C.cyan, marisol: C.pink, 'la jefa': C.pink, tito: C.sun, ramos: C.blue, inspector: C.blue,
   radio: '#c9a6ff', policía: C.blue, policia: C.blue, tiburón: '#3de8b0', tiburones: '#3de8b0',
 };
 const WEAPON_NAMES = { fist: 'Puños', pistol: 'Pistola', smg: 'Subfusil', shotgun: 'Escopeta', rifle: 'Fusil', grenade: 'Granadas', bat: 'Bate', knife: 'Navaja' };
 const VEHICLE_NAMES = {
-  compact: 'Gato Compacto', sedan: 'Corsario Sedán', sports: 'Relámpago GT', muscle: 'Toro Bravo', taxi: 'Taxi Palmera',
-  van: 'Furgón Mulo', police: 'Patrulla PPP', truck: 'Camión Atlas', bike: 'Moto Colibrí', suv: 'Jaguar SUV', bus: 'Autobús Línea 7',
+  compact: 'Gato Compacto', sedan: 'Corsario Sedán', sports: 'Relámpago GT', muscle: 'Tronador', taxi: 'Taxi Palmera',
+  van: 'Furgón Mulo', police: 'Patrulla PPP', truck: 'Camión Buey', bike: 'Moto Colibrí', suv: 'Terral 4x4', bus: 'Autobús Línea 7',
+  avioneta: 'Garza 2', acrobata: 'Libélula', reactor: 'Marabú R', heli: 'Tábano', heliPesado: 'Cachalote',
 };
 const PLACE_ICONS = {
   safehouse: { kind: 'safehouse', label: 'Piso franco' },
   hospital: { kind: 'hospital', label: 'Hospital' },
   policeStation: { kind: 'police', label: 'Comisaría' },
   gunShop: { kind: 'gun', label: 'Armería Plomo' },
-  sprayShop: { kind: 'spray', label: 'Pintura Exprés' },
+  sprayShop: { kind: 'spray', label: 'Túnel La Espuma' },
   garage: { kind: 'garage', label: 'Taller de Tito' },
+  airport: { kind: 'plane', label: 'Aeropuerto Punta Garza' },
+  club: { kind: 'club', label: 'La Medusa Eléctrica' },
+  aeroclub: { kind: 'prop', label: 'Aeroclub Garza' },
+  heliport: { kind: 'heli', label: 'Helipuerto' },
+  marina: { kind: 'boat', label: 'Embarcadero del Sol' },
 };
+// named places that only matter close up: small label on the big map from zoom 1.3 on
+const MINOR_PLACES = /^(terminal|tower|hangar[A-Z]|runway\d+|clubBack|salinas)$/;
+// glyph names that any marker may use as its `icon` (missions.markers[].icon), besides one or two letters
+const GLYPHS = new Set(['safehouse', 'hospital', 'police', 'gun', 'spray', 'garage', 'ramp', 'shell', 'flag', 'plane', 'prop', 'heli', 'club', 'chute', 'door', 'taxi', 'music', 'boat', 'camera', 'box']);
 // colours match the 3D activity markers (missions.js COL) so radar, map, legend and world agree
-const ICON_COLORS = { safehouse: '#7fe0ff', hospital: '#ffffff', police: '#3d7bff', gun: '#3ddc84', spray: '#3d9bff', garage: C.cyan, mission: '#ffd23f', target: C.gold, waypoint: '#c46bff', race: '#ff9f1c', delivery: '#ff3b3b' };
+const ICON_COLORS = { safehouse: '#7fe0ff', hospital: '#ffffff', police: '#3d7bff', gun: '#3ddc84', spray: '#3d9bff', garage: C.cyan, mission: '#ffd23f', extra: '#2de2e6', target: C.gold, waypoint: '#c46bff', race: '#ff9f1c', delivery: '#ff3b3b',
+  plane: '#e8642a', prop: '#e8642a', heli: '#e8642a', club: '#d8317f', door: '#8a2a4c', chute: '#e8642a', taxi: '#d99a14', music: '#d8317f', boat: '#1f7f9c', camera: '#6a5acd', box: '#a8703a' };
 // activity marker letters (missions.markers[].icon) that stand for an icon place: drawn with the place glyph instead
 const MARKER_PLACE = { '$': 'gun', P: 'spray', H: 'safehouse' };
 const MARKER_KIND = { '$': 'gun', P: 'spray', H: 'safehouse', C: 'race', R: 'delivery', M: 'mission' };
@@ -48,38 +59,68 @@ const WEAPON_SVG = {
   knife: '<path d="M14 24h36v6H14z"/><path d="M50 22l56 2c-8 6-30 8-56 8z"/>',
 };
 
-const STAR_PATH = 'M12 1.8l3.1 6.6 7.1.9-5.2 5 1.3 7.1L12 18l-6.3 3.4L7 14.3l-5.2-5 7.1-.9z';
 
-const CONTROLS_KB = [
-  ['W A S D', 'Moverse / conducir'], ['Ratón', 'Mirar / apuntar'], ['Mayús', 'Correr'], ['Espacio', 'Saltar / freno de mano'],
-  ['F', 'Entrar / salir del vehículo'], ['Clic izq.', 'Disparar / golpear'], ['Clic der.', 'Apuntar'], ['1–5 · Rueda · Q/E', 'Cambiar de arma'],
-  ['T', 'Recargar'], ['H', 'Claxon'], ['R', 'Cambiar de emisora'], ['C', 'Cámara del coche'], ['V', 'Mirar atrás'],
-  ['Intro', 'Saltar escena · Dormir en el piso franco'], ['M', 'Mapa (Tab: coleccionables)'], ['Esc / P', 'Pausa'],
+// controls by situation: [action, keyboard, controller, touch]. Keys are split at spaces, "_" stands for a space in a name.
+const CONTROLS = [
+  ['A pie', [
+    ['Moverse', 'W A S D', 'Stick_izq.', 'Joystick'], ['Mirar', 'Ratón', 'Stick_der.', 'Arrastrar'], ['Correr', 'Mayús', 'L3', 'CORRER'], ['Saltar', 'Espacio', 'A', 'SALTO'],
+    ['Subir a un vehículo', 'F', 'Y', 'COCHE'], ['Puertas, ascensores, gente', 'G', 'B', 'USAR'], ['Disparar o golpear', 'Clic_izq.', 'RT', 'DISP.'], ['Apuntar', 'Clic_der.', 'LT', 'APUNT.'],
+    ['Cambiar de arma', '1-6 Rueda Q E', 'LB RB', 'ARMA'], ['Rueda de armas', 'Tab', 'LB_(mantener)', ''], ['Recargar', 'T', 'X', 'Automático'], ['Abrir el paracaídas', 'Espacio', 'A', 'SALTO'],
+  ]],
+  ['Al volante', [
+    ['Acelerar y frenar', 'W S', 'RT LT', 'Joystick'], ['Girar', 'A D', 'Stick_izq.', 'Joystick'], ['Freno de mano', 'Espacio', 'A', 'FRENO_M.'], ['Salir', 'F', 'Y', 'COCHE'],
+    ['Cámara: cerca, lejos, capó, interior', 'C', 'Cruceta_↓', 'CÁMARA'], ['Mirar atrás', 'V', 'Cruceta_→', ''], ['Claxon', 'H', 'R3', 'CLAXON'], ['Emisora', 'R', 'Cruceta_↑', 'RADIO'], ['Disparar desde el coche', 'Clic_izq.', 'X', 'DISP.'],
+  ]],
+  ['En el aire', [
+    ['Morro abajo y arriba', 'W S', 'Stick_izq.', 'Joystick'], ['Alabeo', 'A D', 'Stick_izq.', 'Joystick'], ['Pedales', 'Q E', 'LB RB', '↶ ↷'], ['Más potencia o subir', 'Espacio', 'RT', 'SUBIR'],
+    ['Menos potencia, bajar, frenar', 'Mayús Z', 'LT', 'BAJAR'], ['Salir o saltar', 'F', 'Y', 'SALIR'], ['Cámara y cabina', 'C', 'Cruceta_↓', 'CÁMARA'], ['Humo o foco', 'H', 'R3', 'HUMO FOCO'], ['Emisora', 'R', 'Cruceta_↑', 'RADIO'],
+    ['Paracaídas: girar', 'A D', 'Stick_izq.', 'Joystick'], ['Paracaídas: frenar o picar', 'S W', 'Stick_izq.', 'Joystick'], ['Paracaídas: soltar', 'F', 'Y', 'SOLTAR'],
+  ]],
+  ['Menús', [
+    ['Mapa', 'M', 'Select', 'Botón_del_mapa'], ['Pausa', 'Esc P', 'Start', 'Botón_☰'], ['Elegir', 'Intro', 'A', 'Tocar'], ['Volver', 'Esc', 'B', '✕'],
+    ['Saltar escena, aceptar avisos', 'Intro', 'Cruceta_← A', 'Tocar_el_aviso'], ['Mapa: marcar destino', 'Clic_der.', 'A', 'Mantener_pulsado'], ['Mapa: acercar y alejar', 'Rueda', 'RT LT', 'Pellizcar'], ['Mapa: coleccionables', 'Tab', 'X', 'Leyenda'],
+  ]],
 ];
-const CONTROLS_PAD = [
-  ['Stick izq.', 'Moverse'], ['Stick der.', 'Cámara'], ['RT / LT', 'Acelerar / frenar · disparar / apuntar'], ['A', 'Saltar / freno de mano'],
-  ['Y', 'Entrar / salir'], ['X', 'Recargar'], ['LB / RB', 'Arma anterior / siguiente'], ['L3', 'Correr'],
-  ['R3', 'Claxon'], ['Cruceta ↑', 'Emisora'], ['Cruceta ↓', 'Cámara'], ['Select', 'Mapa'], ['Start', 'Pausa'],
-];
+// story titles by save index (missions.js / story2.js order, which never changes): shown next to "Continuar"
+const STORY_TITLES = ['Vuelta a casa', 'Entrega caliente', 'Cobros pendientes', 'Sin colas', 'Fuego en el puerto', 'Calor azul', 'El gran golpe',
+  'La luz del fondo', 'Noche en la puerta', 'Bajo continuo', 'Alas prestadas', 'Azotea con vistas', 'Fotos de familia', 'La silla de Ramos', 'Correo nocturno', 'Salida internacional', 'Sol rojo'];
 
 const INTRO_LINES = [
-  ['Nico', 'Cinco años fuera. Puerto Palmera sigue oliendo a salitre, gasolina y promesas rotas.', 4200],
-  ['Nico', 'Mismo sol rojo sobre la bahía. Distintos dueños en cada esquina.', 3800],
-  ['Marisol', '¿Nico? Cinco años sin saber de ti y me entero por la radio de que has vuelto.', 4200],
-  ['Nico', 'Las malas noticias corren rápido, Marisol.', 2600],
+  ['Telmo', 'Veinte meses contando merluzas a treinta bajo cero. Puerto Palmera sigue oliendo a salitre, gasolina y promesas rotas.', 4200],
+  ['Telmo', 'Mismo sol rojo sobre la bahía. Distintos dueños en cada esquina.', 3800],
+  ['Marisol', '¿Telmo? Casi dos años sin una postal y me entero por la radio de que has vuelto.', 4200],
+  ['Telmo', 'Las malas noticias corren rápido, Marisol.', 2600],
   ['Marisol', 'Y las buenas pagan bien. Instálate en el piso franco y pásate a verme.', 4200],
   ['Marisol', 'Y, por favor, no llames la atención el primer día. Los Tiburones tienen ojos en todas partes.', 4600],
 ];
 
-// touch screens: key caps in hints become the on-screen button that does the same thing; "Pulsa Intro" prompts become
-// tappable ("Toca aquí"). Keys with no touch equivalent keep their key cap.
-const TOUCH_KEYS = { F: 'COCHE', Espacio: 'SALTO', 'Mayús': 'CORRER', 'Clic izq.': 'DISP.', 'Clic der.': 'APUNT.', Rueda: 'ARMA', E: 'ARMA', Q: 'ARMA', M: 'MAPA', Esc: 'PAUSA', P: 'PAUSA', 'Esc / P': 'PAUSA' };
-let TOUCH = false;
-const CONTROLS_TOUCH = [
-  ['Joystick', 'Moverse · acelerar (arriba) / frenar (abajo) / girar'], ['Arrastrar a la derecha', 'Mirar / cámara'], ['CORRER', 'Correr (mantener)'],
-  ['SALTO', 'Saltar · freno de mano'], ['COCHE', 'Entrar / salir del vehículo'], ['DISP. · APUNT.', 'Disparar · apuntar'], ['ARMA', 'Cambiar de arma'],
-  ['Botón mapa', 'Mapa (arriba a la derecha)'], ['Botón ☰', 'Pausa'], ['Tocar la pantalla', 'Saltar escena · aceptar avisos «Toca aquí»'],
-];
+// Hints name keyboard keys ("Pulsa F", "[Espacio]"); fmt() shows what does the same thing on the device in use. Keys
+// without an equivalent keep their key cap. Aircraft and parachute use some keys differently (KEYS.*.air).
+const KEYS = {
+  touch: {
+    base: { F: 'COCHE', Espacio: 'SALTO', 'Mayús': 'CORRER', 'Clic izq.': 'DISP.', 'Clic der.': 'APUNT.', G: 'USAR', H: 'CLAXON', C: 'CÁMARA', R: 'RADIO', Rueda: 'ARMA', E: 'ARMA', Q: 'ARMA', M: 'MAPA', Esc: 'PAUSA', P: 'PAUSA', 'Esc / P': 'PAUSA',
+      W: 'Joystick', A: 'Joystick', S: 'Joystick', D: 'Joystick' },
+    car: { Espacio: 'FRENO M.' },
+    air: { F: 'SALIR', COCHE: 'SALIR', Espacio: 'SUBIR', 'Mayús': 'BAJAR', Z: 'BAJAR', Q: '↶', E: '↷' },
+    chute: { F: 'SOLTAR', COCHE: 'SOLTAR' },
+  },
+  pad: {
+    base: { F: 'Y', Espacio: 'A', 'Mayús': 'L3', 'Clic izq.': 'RT', 'Clic der.': 'LT', G: 'B', H: 'R3', C: 'Cruceta ↓', R: 'Cruceta ↑', V: 'Cruceta →', T: 'X', Rueda: 'RB', E: 'RB', Q: 'LB', M: 'Select', Esc: 'Start', P: 'Start', 'Esc / P': 'Start',
+      Intro: 'Cruceta ←', W: 'Stick izq.', A: 'Stick izq.', S: 'Stick izq.', D: 'Stick izq.', Tab: 'LB' },
+    car: { W: 'RT', S: 'LT' },
+    air: { Espacio: 'RT', 'Mayús': 'LT', Z: 'LT', W: 'Stick izq.', S: 'Stick izq.' },
+    chute: {},
+  },
+};
+let TOUCH = false;    // touch layout: the on-screen buttons exist
+let DEV = 'kb';       // device in use: 'kb' | 'pad' | 'touch' (input.device)
+let CTL = 'foot';     // input.context()
+const keyName = (k) => {
+  const K = KEYS[DEV]; if (!K) return k;
+  const c = CTL === 'plane' || CTL === 'heli' ? K.air : K[CTL];
+  return c?.[k] ?? K.base[k] ?? k;
+};
+const kbd = (k) => `<kbd${DEV === 'pad' ? ' class="pb"' : ''}>${k}</kbd>`;
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // "{texto}" -> highlighted, "[F]" -> key cap, "Pulsa F para" -> key cap
@@ -87,10 +128,14 @@ function fmt(text) {
   let s = esc(text);
   s = s.replace(/\[([^\]]{1,14})\]/g, '<kbd>$1</kbd>');
   s = s.replace(/\b(Pulsa|Mantén|pulsa|mantén|Usa|usa)\s+((?:[A-ZÑ0-9]{1,3}|Espacio|Mayús|Intro|Esc|Tab|Clic izq\.|Clic der\.|Rueda)(?:\/[A-Z0-9]{1,3})?)(?=[\s,.;:)]|$)/g, '$1 <kbd>$2</kbd>');
+  // lists of controls, "Espacio: subir · A/D: ladear": the names before each colon are keys too
+  s = s.replace(/(^|· )((?:Espacio|Mayús|Shift|Intro|Tab|Esc|RT|LT|LB|RB|L3|R3|Stick|Joystick|SUBIR|BAJAR|SALTO|[A-Z])(?:(?:\/| o | y )(?:Espacio|Mayús|Shift|Intro|RT|LT|LB|RB|BAJAR|[A-Z]))*)(?=:)/g, (m, a, k) => a + k.replace(/[^\s/]{2,}|[A-Z]/g, (q) => `<kbd>${q === 'Shift' ? 'Mayús' : q}</kbd>`));
   s = s.replace(/\{([^}]{1,60})\}/g, '<b class="hl">$1</b>');
-  if (TOUCH) {
-    s = s.replace(/\b(Pulsa|pulsa)\s+<kbd>Intro<\/kbd>/g, (m, w) => (w === 'Pulsa' ? 'Toca aquí' : 'toca aquí'));
-    s = s.replace(/<kbd>([^<]{1,14})<\/kbd>/g, (m, k) => (TOUCH_KEYS[k] ? `<kbd>${TOUCH_KEYS[k]}</kbd>` : m));
+  if (DEV !== 'kb') {
+    if (DEV === 'touch') s = s.replace(/\b(Pulsa|pulsa)\s+<kbd>Intro<\/kbd>/g, (m, w) => (w === 'Pulsa' ? 'Toca aquí' : 'toca aquí'));
+    s = s.replace(/<kbd>([^<]{1,14})<\/kbd>/g, (m, k) => kbd(keyName(k)));
+    // several keys that became the same button (W A S D -> stick) are shown once
+    s = s.replace(/(<kbd[^>]*>[^<]+<\/kbd>)(?:(?: o |[\s\/-]*)\1)+/g, '$1');
   }
   return s;
 }
@@ -143,11 +188,60 @@ function drawGlyph(ctx, kind, s) {
     case 'flag':
       ctx.lineWidth = 2 * u; ctx.moveTo(-5 * u, 8 * u); ctx.lineTo(-5 * u, -8 * u); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(-5 * u, -8 * u); ctx.lineTo(7 * u, -5 * u); ctx.lineTo(-5 * u, -1 * u); ctx.closePath(); ctx.fill(); break;
+    case 'plane': planePath(ctx, u); ctx.fill(); break;
+    case 'prop':
+      for (let i = 0; i < 3; i++) { ctx.save(); ctx.rotate(i * TAU / 3); ctx.beginPath(); ctx.ellipse(0, -5 * u, 1.9 * u, 4.6 * u, 0.25, 0, TAU); ctx.fill(); ctx.restore(); }
+      ctx.beginPath(); ctx.arc(0, 0, 2.4 * u, 0, TAU); ctx.fill(); break;
+    case 'heli':
+      ctx.lineWidth = 1.8 * u; ctx.moveTo(-8 * u, -6 * u); ctx.lineTo(8 * u, -6 * u); ctx.moveTo(1.5 * u, -6 * u); ctx.lineTo(1.5 * u, -3 * u); ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(2 * u, 0.6 * u, 5.4 * u, 3.8 * u, 0, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(-1 * u, -1.5 * u); ctx.lineTo(-8.5 * u, -2.4 * u); ctx.lineTo(-8.5 * u, 0); ctx.lineTo(-1 * u, 2 * u); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(-3 * u, 7 * u); ctx.lineTo(7 * u, 7 * u); ctx.stroke(); break;
+    case 'club':
+      ctx.arc(0, -1 * u, 6.8 * u, Math.PI, 0); ctx.quadraticCurveTo(5 * u, 1.4 * u, 3.4 * u, -0.6 * u); ctx.quadraticCurveTo(1.6 * u, 1.6 * u, 0, -0.6 * u);
+      ctx.quadraticCurveTo(-1.6 * u, 1.6 * u, -3.4 * u, -0.6 * u); ctx.quadraticCurveTo(-5 * u, 1.4 * u, -6.8 * u, -1 * u); ctx.fill();
+      ctx.lineWidth = 1.5 * u; ctx.beginPath();
+      for (const x of [-4.4, -1.5, 1.5, 4.4]) { ctx.moveTo(x * u, 1.6 * u); ctx.bezierCurveTo((x + 2) * u, 4 * u, (x - 2) * u, 5.4 * u, (x + 0.4) * u, 8 * u); }
+      ctx.stroke(); break;
+    case 'chute':
+      ctx.arc(0, -1.5 * u, 7.4 * u, Math.PI, 0); ctx.quadraticCurveTo(5 * u, -3.4 * u, 2.6 * u, -1.5 * u); ctx.quadraticCurveTo(0, -3.4 * u, -2.6 * u, -1.5 * u); ctx.quadraticCurveTo(-5 * u, -3.4 * u, -7.4 * u, -1.5 * u); ctx.fill();
+      ctx.lineWidth = 1.2 * u; ctx.beginPath(); for (const x of [-6.8, -2.4, 2.4, 6.8]) { ctx.moveTo(x * u, -1.4 * u); ctx.lineTo(0, 6 * u); } ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, 6.6 * u, 1.9 * u, 0, TAU); ctx.fill(); break;
+    case 'door':
+      ctx.rect(-5 * u, -8 * u, 10 * u, 16 * u); ctx.fill(); ctx.beginPath(); ctx.fillStyle = 'rgba(0,0,0,.5)'; ctx.arc(2.6 * u, 0.6 * u, 1.3 * u, 0, TAU); ctx.fill(); break;
+    case 'taxi':
+      ctx.moveTo(-8 * u, 5 * u); ctx.lineTo(-8 * u, 0.5 * u); ctx.lineTo(-5 * u, -0.6 * u); ctx.lineTo(-3 * u, -4 * u); ctx.lineTo(3.4 * u, -4 * u); ctx.lineTo(5.6 * u, -0.6 * u); ctx.lineTo(8 * u, 0.4 * u); ctx.lineTo(8 * u, 5 * u); ctx.closePath(); ctx.fill();
+      ctx.fillRect(-2 * u, -7 * u, 4 * u, 2.2 * u); ctx.beginPath(); ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.arc(-4.4 * u, 5 * u, 2 * u, 0, TAU); ctx.arc(4.4 * u, 5 * u, 2 * u, 0, TAU); ctx.fill(); break;
+    case 'music':
+      ctx.ellipse(-4 * u, 5 * u, 3 * u, 2.3 * u, -0.3, 0, TAU); ctx.fill(); ctx.beginPath(); ctx.ellipse(5 * u, 3.4 * u, 3 * u, 2.3 * u, -0.3, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.lineWidth = 2 * u; ctx.moveTo(-1.6 * u, 4.6 * u); ctx.lineTo(-1.6 * u, -6 * u); ctx.lineTo(7.2 * u, -7.6 * u); ctx.lineTo(7.2 * u, 3 * u); ctx.stroke(); break;
+    case 'boat':
+      ctx.moveTo(-8 * u, 2 * u); ctx.lineTo(8 * u, 2 * u); ctx.lineTo(5.4 * u, 7 * u); ctx.lineTo(-5.4 * u, 7 * u); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(-0.6 * u, 0.6 * u); ctx.lineTo(-0.6 * u, -8 * u); ctx.lineTo(6.4 * u, 0.6 * u); ctx.closePath(); ctx.fill(); break;
+    case 'camera':
+      ctx.fillRect(-8 * u, -4 * u, 16 * u, 10.5 * u); ctx.fillRect(-3 * u, -6.6 * u, 6 * u, 3 * u); ctx.fillStyle = 'rgba(0,0,0,.5)'; ctx.arc(0, 1.2 * u, 3.4 * u, 0, TAU); ctx.fill(); break;
+    case 'box':
+      ctx.fillRect(-7 * u, -6 * u, 14 * u, 13 * u); ctx.fillStyle = 'rgba(0,0,0,.4)'; ctx.fillRect(-1.4 * u, -6 * u, 2.8 * u, 13 * u); break;
     default:
       ctx.font = `700 ${Math.round(13 * u)}px "Barlow Condensed", Arial, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillText(String(kind).slice(0, 2).toUpperCase(), 0, 0.8 * u);
   }
   ctx.restore();
+}
+// aircraft seen from above, nose up, about 18 units long
+// helicopter seen from above: cabin, tail with its small rotor, two crossed blades
+function heliPath(ctx, u) {
+  ctx.beginPath(); ctx.ellipse(0, -1.5 * u, 2.7 * u, 4.4 * u, 0, 0, TAU);
+  ctx.rect(-0.7 * u, 2 * u, 1.4 * u, 7 * u); ctx.rect(-2.3 * u, 8 * u, 4.6 * u, 1.3 * u);
+  for (const a of [0.7, -0.87]) { const c = Math.cos(a) * 8 * u, s = Math.sin(a) * 8 * u, n = 0.6 * u, px = -Math.sin(a) * n, py = Math.cos(a) * n; ctx.moveTo(c + px, s + py - 1.5 * u); ctx.lineTo(c - px, s - py - 1.5 * u); ctx.lineTo(-c - px, -s - py - 1.5 * u); ctx.lineTo(-c + px, -s + py - 1.5 * u); ctx.closePath(); }
+}
+const airPath = (ctx, u, v) => (v?.air?.kind === 'heli' ? heliPath : planePath)(ctx, u);
+function planePath(ctx, u) {
+  const p = [0, -8.5, 1.3, -6.5, 1.4, -2.4, 8.5, 2.2, 8.5, 4, 1.3, 1.9, 1, 5.4, 3.3, 7.2, 3.3, 8.5, 0, 7.6];
+  ctx.beginPath(); ctx.moveTo(p[0], p[1] * u);
+  for (let i = 2; i < p.length; i += 2) ctx.lineTo(p[i] * u, p[i + 1] * u);
+  for (let i = p.length - 4; i > 0; i -= 2) ctx.lineTo(-p[i] * u, p[i + 1] * u);
+  ctx.closePath();
 }
 function drawBadge(ctx, kind, x, y, s, color) {
   const col = color || ICON_COLORS[kind] || C.gold;
@@ -160,6 +254,8 @@ function drawBadge(ctx, kind, x, y, s, color) {
   drawGlyph(ctx, kind, s * 0.8);
   ctx.restore();
 }
+// glyph of an activity marker: icon places ($ P H) and any glyph name; null = a letter
+const markerGlyph = (mk) => MARKER_PLACE[mk.icon] || (GLYPHS.has(mk.icon) ? mk.icon : null);
 // mission marker: coloured circle with letter
 function drawLetterBadge(ctx, letter, x, y, s, color) {
   ctx.save();
@@ -178,11 +274,12 @@ function iconDataURL(kind, size = 28, color) {
   if (kind === 'player') {
     x.translate(size / 2, size / 2); playerArrow(x, size * 0.75);
   } else if (kind === 'route') {
-    x.strokeStyle = C.pink; x.lineWidth = 4; x.lineCap = 'round'; x.beginPath(); x.moveTo(4, size - 6); x.quadraticCurveTo(size / 2, 2, size - 4, size / 2); x.stroke();
+    x.strokeStyle = C.gold; x.lineWidth = 4; x.lineCap = 'round'; x.beginPath(); x.moveTo(4, size - 6); x.quadraticCurveTo(size / 2, 2, size - 4, size / 2); x.stroke();
   } else if (kind === 'policeUnit') {
     x.fillStyle = '#ff2848'; x.beginPath(); x.arc(size * 0.35, size / 2, size * 0.2, 0, TAU); x.fill();
     x.fillStyle = '#2f6bff'; x.beginPath(); x.arc(size * 0.68, size / 2, size * 0.2, 0, TAU); x.fill();
   } else if (kind === 'mission') drawLetterBadge(x, 'M', size / 2, size / 2, size * 0.86, color || ICON_COLORS.mission);
+  else if (kind === 'extra') drawLetterBadge(x, 'E', size / 2, size / 2, size * 0.86, color || ICON_COLORS.extra);
   else if (kind === 'race') drawLetterBadge(x, 'C', size / 2, size / 2, size * 0.86, color || ICON_COLORS.race);
   else if (kind === 'delivery') drawLetterBadge(x, 'R', size / 2, size / 2, size * 0.86, color || ICON_COLORS.delivery);
   else if (kind === 'jump') drawBadge(x, 'ramp', size / 2, size / 2, size * 0.86, '#c46bff');
@@ -211,77 +308,15 @@ function targetBlip(ctx, s, color, t) {
 }
 
 // ------------------------------------------------------------------------------------------
-// palm tree svg generator (title logo)
-// ------------------------------------------------------------------------------------------
-function palmSVG(x, y, h, lean, cls) {
-  // trunk as a tapered curved band
-  const tx = x + lean * h * 0.35, ty = y - h;
-  const cx = x + lean * h * 0.05, cy = y - h * 0.55;
-  const w0 = h * 0.045, w1 = h * 0.02;
-  let d = `M${x - w0},${y} Q${cx - w0},${cy} ${tx - w1},${ty} L${tx + w1},${ty} Q${cx + w0},${cy} ${x + w0},${y} Z`;
-  // trunk rings
-  let rings = '';
-  for (let i = 1; i < 9; i++) {
-    const t = i / 9;
-    const px = (1 - t) * (1 - t) * x + 2 * (1 - t) * t * cx + t * t * tx;
-    const py = (1 - t) * (1 - t) * y + 2 * (1 - t) * t * cy + t * t * ty;
-    const ww = lerp(w0, w1, t) * 1.15;
-    rings += `M${(px - ww).toFixed(1)},${py.toFixed(1)} l${(ww * 2).toFixed(1)},${(-h * 0.008).toFixed(1)} `;
-  }
-  // fronds
-  let fr = '';
-  const N = 9;
-  for (let i = 0; i < N; i++) {
-    const a = -Math.PI + (i / (N - 1)) * Math.PI + (Math.sin(i * 7.3) * 0.12);
-    const L = h * (0.34 + 0.08 * Math.sin(i * 2.1));
-    const ex = tx + Math.cos(a) * L, ey = ty + Math.sin(a) * L * 0.55 + L * 0.35 * Math.abs(Math.cos(a));
-    const mx = tx + Math.cos(a) * L * 0.5, my = ty + Math.sin(a) * L * 0.5 - L * 0.12;
-    const nx = -Math.sin(a), ny = Math.cos(a), ww = L * 0.11;
-    fr += `M${tx.toFixed(1)},${ty.toFixed(1)} Q${(mx + nx * ww).toFixed(1)},${(my + ny * ww).toFixed(1)} ${ex.toFixed(1)},${ey.toFixed(1)} Q${(mx - nx * ww * 0.4).toFixed(1)},${(my - ny * ww * 0.4 + ww).toFixed(1)} ${tx.toFixed(1)},${ty.toFixed(1)} Z `;
-  }
-  return `<g class="${cls}" style="transform-origin:${x}px ${y}px"><path d="${d}"/><path d="${rings}" stroke="#000" stroke-opacity=".35" stroke-width="2" fill="none"/><path d="${fr}"/><circle cx="${tx}" cy="${ty + h * 0.02}" r="${h * 0.03}"/></g>`;
-}
-function logoSVG() {
-  // sunset disc sliced by horizontal bands, palms in front, wordmark
-  let bands = '';
-  for (let i = 0; i < 7; i++) {
-    const yy = 168 + i * 15, hh = 2 + i * 1.6;
-    bands += `<rect x="0" y="${yy}" width="600" height="${hh}" fill="#000"/>`;
-  }
-  return `
-<svg class="sr-logo-svg" viewBox="0 0 600 330" xmlns="http://www.w3.org/2000/svg" aria-label="SOL ROJO">
-  <defs>
-    <linearGradient id="srSun" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#ffe36e"/><stop offset=".45" stop-color="#ff9a3d"/><stop offset=".75" stop-color="#ff4f6e"/><stop offset="1" stop-color="#c8287a"/>
-    </linearGradient>
-    <mask id="srSunMask"><rect width="600" height="330" fill="#fff"/>${bands}</mask>
-    <linearGradient id="srWord" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#fff8e6"/><stop offset=".48" stop-color="#ffd27a"/><stop offset=".52" stop-color="#ff7a3d"/><stop offset="1" stop-color="#ff3d8b"/>
-    </linearGradient>
-    <filter id="srGlow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="14"/></filter>
-  </defs>
-  <circle cx="300" cy="150" r="125" fill="#ff5a5a" opacity=".55" filter="url(#srGlow)" class="sr-sun-glow"/>
-  <g class="sr-sun"><circle cx="300" cy="150" r="118" fill="url(#srSun)" mask="url(#srSunMask)"/></g>
-  <g fill="#1c0a2a" class="sr-palms">
-    ${palmSVG(130, 272, 190, -0.55, 'sr-palm a')}
-    ${palmSVG(172, 276, 135, -0.25, 'sr-palm b')}
-    ${palmSVG(478, 274, 170, 0.5, 'sr-palm c')}
-  </g>
-  <rect x="40" y="270" width="520" height="5" fill="#1c0a2a"/>
-  <g class="sr-word">
-    <text x="304" y="262" text-anchor="middle" font-family="Anton, Impact, sans-serif" font-size="132" fill="#ff3d8b" opacity=".9" textLength="470" lengthAdjust="spacingAndGlyphs">SOL ROJO</text>
-    <text x="300" y="256" text-anchor="middle" font-family="Anton, Impact, sans-serif" font-size="132" fill="url(#srWord)" stroke="#2a0b3d" stroke-width="3" paint-order="stroke" textLength="470" lengthAdjust="spacingAndGlyphs">SOL ROJO</text>
-  </g>
-</svg>`;
-}
-
-// ------------------------------------------------------------------------------------------
 // CSS
 // ------------------------------------------------------------------------------------------
 const CSS = `
-#hud{--rs:210px;--pad:22px;font-family:"Barlow Condensed","Arial Narrow",Arial,sans-serif;color:#fff;--panel:rgba(14,7,26,.66);--line:rgba(255,255,255,.1);--grad:linear-gradient(90deg,#ff7a3d,#ff3d8b)}
+#hud{--rs:210px;--pad:22px;font-family:"Barlow Condensed","Arial Narrow",Arial,sans-serif;color:#fff;--panel:rgba(28,10,32,.74);--line:rgba(255,240,214,.14);--grad:linear-gradient(90deg,#ff6a2f,#ff2d3e)}
+#hud.bigsub #sr-sub{font-size:30px}
 #hud *{box-sizing:border-box}
 #hud kbd{display:inline-block;min-width:1.55em;padding:0 .38em;margin:0 .08em;border-radius:5px;background:#fff;color:#1a0c22;font:700 .92em/1.45 "Barlow Condensed",Arial,sans-serif;text-align:center;box-shadow:0 2px 0 #b8a7c8,0 0 0 1px #0006;vertical-align:.05em;text-shadow:none}
+#hud kbd.pb{border-radius:1em;background:#1c0a20;color:#fff0d6;box-shadow:0 0 0 1.5px #fff0d6}
+.sr-item.sel kbd{box-shadow:none}
 #hud .hl{color:#ffb36b;font-weight:700}
 .sr-layer{position:absolute;inset:0;pointer-events:none}
 .sr-panel{background:var(--panel);border:1px solid var(--line);box-shadow:0 10px 30px #0005}
@@ -307,14 +342,16 @@ body.sr-shopon #sr-sub,body.sr-shopon #sr-obj,body.sr-shopon #sr-help,body.sr-sh
 @media (max-width:1280px){#hud.subon #sr-loc:not(.car){opacity:0}}
 /* ---------- radar ---------- */
 #sr-radar{position:absolute;left:var(--pad);bottom:var(--pad);width:var(--rs);transform-origin:left bottom;transition:opacity .3s,transform .3s cubic-bezier(.2,.8,.2,1)}
-/* over-the-shoulder aim: the radar shrinks into the corner and fades so it never covers Nico */
+/* over-the-shoulder aim: the radar shrinks into the corner and fades so it never covers Telmo */
 #hud.aiming #sr-radar{transform:scale(.7);opacity:.5}
 #hud.aiming #sr-radar .zone{opacity:0}
-#sr-radar .ring{position:relative;width:var(--rs);height:var(--rs);border-radius:50%;padding:4px;background:conic-gradient(from 210deg,#ff7a3d,#ff3d8b,#7b3dff,#2de2e6,#ff7a3d);box-shadow:0 8px 26px #000a,0 0 0 1px #0008}
+#sr-radar .ring{position:relative;width:var(--rs);height:var(--rs);border-radius:50%;padding:4px;background:conic-gradient(from 210deg,#ff6a2f,#ff3b33,#8a1238,#ffc46b,#ff6a2f);box-shadow:0 8px 26px #000a,0 0 0 1px #0008}
 #sr-radar canvas{display:block;width:100%;height:100%;border-radius:50%;background:#1a1426}
+#sr-purse>*{flex:none}
+#sr-purse{display:flex;width:max-content;align-items:baseline;gap:16px;margin:0 0 calc(var(--rs)*.085 + 4px) 2px;white-space:nowrap}
 #sr-radar .north{position:absolute;left:50%;top:50%;width:20px;height:20px;margin:-10px 0 0 -10px;border-radius:50%;background:#1a0c22;border:2px solid #fff;font:700 11px/16px "Barlow Condensed","Arial Narrow",Arial,sans-serif;text-align:center;color:#fff}
 #sr-radar .gloss{position:absolute;inset:4px;border-radius:50%;pointer-events:none;background:radial-gradient(circle at 50% 50%,transparent 62%,rgba(10,4,20,.55) 100%)}
-#sr-radar .bars{display:flex;gap:5px;margin-top:9px;padding:0 10px}
+#sr-radar .bars{display:flex;gap:5px;margin-top:11px;padding:0 10px}
 #sr-radar .bar{position:relative;height:9px;background:#0009;border:1px solid #0008;border-radius:2px;overflow:hidden;transform:skewX(-18deg);box-shadow:0 2px 6px #0007}
 #sr-radar .bar.hp{flex:2}#sr-radar .bar.ar{flex:1}
 #sr-radar .bar i{position:absolute;left:0;top:0;bottom:0;width:100%;transform-origin:left;transition:transform .25s}
@@ -328,8 +365,8 @@ body.sr-shopon #sr-sub,body.sr-shopon #sr-obj,body.sr-shopon #sr-help,body.sr-sh
 #sr-radar .zone i{font-size:11.5px;letter-spacing:.07em;color:#ffd0a8;opacity:.85;margin-top:1px}
 /* ---------- top right ---------- */
 #sr-tr{position:absolute;right:var(--pad);top:calc(var(--pad) - 6px);display:flex;flex-direction:column;align-items:flex-end;gap:4px;text-align:right}
-#sr-clock{font:600 22px "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.06em;display:flex;align-items:center;gap:6px;opacity:.95}
-#sr-clock svg{width:18px;height:18px}
+#sr-clock{font:600 19px "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.06em;display:flex;align-items:center;gap:6px;opacity:.95}
+#sr-clock svg{width:17px;height:17px;align-self:center}
 #sr-weapon{display:flex;align-items:center;gap:10px;padding:6px 12px 6px 10px;border-radius:4px;clip-path:polygon(10px 0,100% 0,100% 100%,0 100%,0 10px)}
 #sr-weapon svg{width:96px;height:38px;color:#fff;fill:#fff;filter:drop-shadow(0 2px 0 #000a)}
 #sr-weapon .ammo{font:400 26px/1 Anton,Impact,"Arial Black",sans-serif;letter-spacing:.02em;min-width:68px}
@@ -337,39 +374,41 @@ body.sr-shopon #sr-sub,body.sr-shopon #sr-obj,body.sr-shopon #sr-help,body.sr-sh
 #sr-weapon .ammo.empty{color:#ff5a6a}
 #sr-weapon .wname{font:600 12px "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.18em;text-transform:uppercase;opacity:.7;display:block;margin-top:3px}
 #sr-weapon.swap{animation:srPop .35s}
-#sr-money{position:relative;font:400 40px/1 Anton,Impact,sans-serif;letter-spacing:.02em;color:#fff}
+#sr-money{position:relative;font:400 30px/1 Anton,Impact,sans-serif;letter-spacing:.02em;color:#fff}
 #sr-money .cur{color:#7dffa8;margin-right:2px}
 #sr-money.up{animation:srMoneyUp .5s}
 #sr-money.down{animation:srMoneyDown .5s}
-.sr-delta{position:absolute;right:0;top:100%;font:400 26px Anton,Impact,"Arial Black",sans-serif;white-space:nowrap;animation:srDelta 1.8s forwards}
+.sr-delta{position:absolute;left:0;bottom:104%;font:400 22px Anton,Impact,"Arial Black",sans-serif;white-space:nowrap;animation:srDelta 1.8s forwards}
 .sr-delta.plus{color:#7dffa8}.sr-delta.minus{color:#ff5a6a}
-#sr-stars{display:flex;gap:3px;margin-top:2px}
-#sr-stars svg{width:30px;height:30px;transition:transform .2s}
-#sr-stars .s path{fill:#0000;stroke:#ffffff55;stroke-width:1.4}
-#sr-stars .s.on path{fill:url(#srStarGrad);stroke:#2a0b3d;stroke-width:1.2}
-#sr-stars .s.on{filter:drop-shadow(0 0 6px #ff5a6a)}
+#sr-stars{position:absolute;inset:-10%;pointer-events:none}
+#sr-stars svg{display:block;width:100%;height:100%;overflow:visible}
+#sr-stars .s path{fill:#1c0a20b0;stroke:#fff0d655;stroke-width:.5;stroke-linejoin:round}
+#sr-stars .s.on path{fill:#ff3b33;stroke:#fff0d6;stroke-width:.7}
+#sr-stars .s.on{filter:drop-shadow(0 0 3px #ff3b33)}
+#sr-stars .s{transform-origin:60px 60px}
 #sr-stars.flash .s.on{animation:srStarFlash .5s steps(2) infinite}
-#sr-stars .s.pop{animation:srStarPop .5s}
+#sr-stars .s.pop{animation:srRayPop .55s}
+@keyframes srRayPop{0%{transform:scale(.9)}45%{transform:scale(1.09)}100%{transform:none}}
 #sr-stars.none{opacity:0;transition:opacity .6s}
 #sr-chat{display:flex;align-items:flex-start;gap:7px;max-width:min(330px,40vw);margin-top:4px;padding:5px 10px 6px 9px;border-right:3px solid #3d7bff;border-radius:3px 0 0 3px;background:linear-gradient(270deg,rgba(14,26,64,.78),rgba(14,26,64,.38));font:500 15px/1.22 "Barlow Condensed","Arial Narrow",sans-serif;color:#dce6ff;text-align:right;opacity:0;transform:translateX(10px);transition:opacity .3s,transform .3s}
 #sr-chat.on{opacity:1;transform:none}
 #sr-chat .who{display:block;font-weight:700;font-size:11px;letter-spacing:.22em;text-transform:uppercase;color:#7fb0ff}
 #sr-chat svg{flex:none;width:15px;height:15px;margin-top:2px;fill:#7fb0ff}
-#sr-chat.amb{border-right-color:#ff7a3d;background:linear-gradient(270deg,rgba(40,14,26,.72),rgba(40,14,26,.3))}
+#sr-chat.amb{border-right-color:#ff6a2f;background:linear-gradient(270deg,rgba(40,14,26,.72),rgba(40,14,26,.3))}
 #sr-chat.amb .who{color:#ffb38a}#sr-chat.amb svg{display:none}
 #sr-slots{display:flex;gap:4px;margin-top:4px;transition:opacity .4s}
 #sr-slots.hide{opacity:0}
 #sr-slots div{width:52px;height:36px;display:grid;place-items:center;background:var(--panel);border:1px solid var(--line);border-radius:3px;position:relative;opacity:.55}
-#sr-slots div.cur{opacity:1;border-color:#ff7a3d;box-shadow:0 0 0 1px #ff7a3d inset}
+#sr-slots div.cur{opacity:1;border-color:#ff6a2f;box-shadow:0 0 0 1px #ff6a2f inset}
 #sr-slots svg{width:44px;height:18px;fill:#fff;color:#fff}
 #sr-slots b{position:absolute;left:3px;top:1px;font:700 10px "Barlow Condensed","Arial Narrow",Arial,sans-serif;opacity:.8}
 #sr-fps{position:absolute;right:8px;bottom:6px;font:600 12px monospace;opacity:.6;display:none}
 /* ---------- help / notify ---------- */
-#sr-help{position:absolute;left:var(--pad);top:var(--pad);max-width:min(380px,42vw);padding:12px 16px 12px 18px;font:500 19px/1.3 Barlow,"Barlow Condensed",sans-serif;border-left:4px solid #ff7a3d;border-radius:2px 6px 6px 2px;opacity:0;transform:translateX(-14px);transition:opacity .25s,transform .25s}
+#sr-help{position:absolute;left:var(--pad);top:var(--pad);max-width:min(380px,42vw);padding:12px 16px 12px 18px;font:500 19px/1.3 Barlow,"Barlow Condensed",sans-serif;border-left:4px solid #ff6a2f;border-radius:2px 6px 6px 2px;opacity:0;transform:translateX(-14px);transition:opacity .25s,transform .25s}
 #sr-help.on{opacity:1;transform:none}
 #sr-notes{position:absolute;left:var(--pad);top:calc(var(--pad) + 8px);display:flex;flex-direction:column;gap:6px;max-width:min(360px,44vw);transition:top .25s}
 #sr-notes.below{top:calc(var(--pad) + var(--helpH,0px) + 16px)}
-.sr-note{padding:8px 14px 8px 12px;font:600 17px/1.25 "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.02em;border-radius:3px;border-left:3px solid #2de2e6;animation:srNoteIn .3s;transition:opacity .4s,transform .4s}
+.sr-note{padding:8px 14px 8px 12px;font:600 17px/1.25 "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.02em;border-radius:3px;border-left:3px solid #ffc46b;animation:srNoteIn .3s;transition:opacity .4s,transform .4s}
 .sr-note.out{opacity:0;transform:translateX(-20px)}
 /* ---------- centre bits ---------- */
 #sr-cross{position:absolute;left:50%;top:50%;width:0;height:0;opacity:0;transition:opacity .15s}
@@ -393,12 +432,13 @@ body[data-phase=cutscene] #sr-sub{bottom:calc(9vh + 14px)}
 #sr-timer small{display:block;font:600 11px "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.3em;opacity:.7;margin-bottom:1px}
 #sr-timer.on{display:block}
 #sr-timer.warn{color:#ff5a6a;animation:srPulse .5s infinite alternate}
-#sr-radio{position:absolute;left:50%;top:calc(var(--pad) + 84px);transform:translate(-50%,-10px);text-align:center;opacity:0;transition:opacity .3s,transform .3s}
+#sr-radio{position:absolute;left:50%;top:calc(var(--pad) - 4px);transform:translate(-50%,-10px);text-align:center;opacity:0;transition:opacity .3s,transform .3s}
 #sr-radio.on{opacity:1;transform:translate(-50%,0)}
-#sr-radio .st{font:400 38px/1 Anton,Impact,"Arial Black",sans-serif;letter-spacing:.03em;background:linear-gradient(180deg,#fff,#ffd0e6);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 2px 0 #000b) drop-shadow(0 0 12px #ff3d8b88)}
-#sr-radio .ge{font:600 14px "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.3em;text-transform:uppercase;color:#2de2e6;margin-top:4px}
-#sr-radio .eq{display:flex;gap:3px;justify-content:center;height:16px;align-items:flex-end;margin-top:6px}
-#sr-radio .eq i{width:4px;background:#2de2e6;animation:srEq .5s infinite alternate;border-radius:1px}
+#sr-radio .st{font:400 30px/1 Anton,Impact,"Arial Black",sans-serif;letter-spacing:.03em;background:linear-gradient(180deg,#fff,#ffd0e6);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 2px 0 #000b) drop-shadow(0 0 12px #ff3b3388)}
+#sr-radio .ge{font:600 14px "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.3em;text-transform:uppercase;color:#ffc46b;margin-top:4px}
+#sr-radio .eq{display:flex;gap:3px;justify-content:center;height:11px;align-items:flex-end;margin-top:5px}
+#hud.timeron #sr-radio{top:calc(var(--pad) + 74px)}
+#sr-radio .eq i{width:4px;background:#ffc46b;animation:srEq .5s infinite alternate;border-radius:1px}
 #sr-radio.off .eq{display:none}#sr-radio.off .st{background:linear-gradient(180deg,#bbb,#888);-webkit-background-clip:text;background-clip:text}
 /* ---------- bottom centre ---------- */
 #sr-sub{position:absolute;left:50%;bottom:calc(var(--pad) + var(--objH,40px) + 12px);transform:translateX(-50%);width:min(860px,64vw,calc(100vw - 2 * var(--rs) - 4 * var(--pad)));text-align:center;font:600 23px/1.3 Barlow,"Barlow Condensed",sans-serif;transition:opacity .25s}
@@ -406,7 +446,7 @@ body[data-phase=cutscene] #sr-sub{bottom:calc(9vh + 14px)}
 #sr-sub .who{font-weight:700;margin-right:6px}
 #sr-sub.off{opacity:0}
 #sr-obj{position:absolute;left:50%;bottom:calc(var(--pad) + 2px);transform:translateX(-50%);max-width:min(760px,60vw,calc(100vw - 2 * var(--rs) - 4 * var(--pad)));padding:7px 18px 8px 16px;font:600 19px/1.2 "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.03em;border-radius:3px;display:flex;align-items:center;gap:10px;transition:opacity .3s,transform .3s;white-space:normal}
-#sr-obj .dia{width:10px;height:10px;transform:rotate(45deg);background:var(--grad);flex:none;box-shadow:0 0 8px #ff7a3d}
+#sr-obj .dia{width:10px;height:10px;transform:rotate(45deg);background:var(--grad);flex:none;box-shadow:0 0 8px #ff6a2f}
 #sr-obj .txt{overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 #sr-obj .dist{opacity:.65;font-weight:500;margin-left:4px;white-space:nowrap;flex:none}
 #sr-obj.off{opacity:0;transform:translate(-50%,8px)}
@@ -417,10 +457,10 @@ body[data-phase=cutscene] #sr-sub{bottom:calc(9vh + 14px)}
 #sr-speedo svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
 #sr-speedo .num{position:absolute;left:0;right:0;top:78px;text-align:center;font:400 48px/1 Anton,Impact,"Arial Black",sans-serif;letter-spacing:.01em}
 #sr-speedo .unit{position:absolute;left:0;right:0;top:128px;text-align:center;font:600 13px "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.32em;opacity:.7}
-#sr-speedo .gear{position:absolute;left:0;right:0;top:146px;text-align:center;font:700 16px "Barlow Condensed","Arial Narrow",Arial,sans-serif;color:#ff7a3d}
+#sr-speedo .gear{position:absolute;left:0;right:0;top:146px;text-align:center;font:700 16px "Barlow Condensed","Arial Narrow",Arial,sans-serif;color:#ff6a2f}
 #sr-speedo .vname{position:absolute;right:6px;bottom:-4px;left:6px;text-align:center;font:600 14px "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.2em;text-transform:uppercase;opacity:.85;white-space:nowrap}
 #sr-speedo .vhp{position:absolute;left:58px;right:58px;bottom:16px;height:4px;background:#0008;border-radius:2px;overflow:hidden}
-#sr-speedo .vhp i{position:absolute;inset:0;background:#2de2e6;transform-origin:left;transition:transform .3s}
+#sr-speedo .vhp i{position:absolute;inset:0;background:#ffc46b;transform-origin:left;transition:transform .3s}
 #sr-speedo .vhp.low i{background:#ff3b4e;animation:srBlink .5s infinite}
 #sr-loc{position:absolute;right:var(--pad);bottom:calc(var(--pad) + 6px);text-align:right;opacity:0;transform:translateX(16px);transition:opacity .6s,transform .6s,bottom .3s}
 #sr-loc.on{opacity:1;transform:none}
@@ -441,11 +481,11 @@ body[data-phase=cutscene] #sr-sub{bottom:calc(9vh + 14px)}
 #sr-big .lb.t{top:0;transform:translateY(-100%)}#sr-big .lb.b{bottom:0;transform:translateY(100%)}
 #sr-big.on .lb{transform:none}
 #sr-big .band{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);padding:3vh 0;background:linear-gradient(90deg,transparent,rgba(8,2,16,.72) 18%,rgba(8,2,16,.72) 82%,transparent);text-align:center}
-#sr-big .title{font:400 clamp(48px,9vw,118px)/1 Anton,Impact,sans-serif;letter-spacing:.04em;color:var(--bc,#ff3d8b);text-shadow:0 5px 0 #000a,0 0 40px var(--bc,#ff3d8b)}
+#sr-big .title{font:400 clamp(48px,9vw,118px)/1 Anton,Impact,sans-serif;letter-spacing:.04em;color:var(--bc,#ff3b33);text-shadow:0 5px 0 #000a,0 0 40px var(--bc,#ff3b33)}
 #sr-big.on .title{animation:srBigIn .9s cubic-bezier(.2,.9,.25,1)}
 #sr-big .sub{margin-top:10px;font:600 clamp(16px,2.2vw,26px) "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.14em;color:#fff;text-transform:uppercase;opacity:0}
 #sr-big.on .sub{animation:srFadeUp .6s .45s forwards}
-#sr-big .rule{width:min(520px,60vw);height:3px;margin:12px auto 0;background:linear-gradient(90deg,transparent,var(--bc,#ff3d8b),transparent);transform:scaleX(0)}
+#sr-big .rule{width:min(520px,60vw);height:3px;margin:12px auto 0;background:linear-gradient(90deg,transparent,var(--bc,#ff3b33),transparent);transform:scaleX(0)}
 #sr-big.on .rule{animation:srRule .8s .25s forwards}
 body[data-phase=cutscene] #sr-cine .lb{transform:none}
 #sr-cine .lb{position:absolute;left:0;right:0;height:9vh;background:#000;transition:transform .6s}
@@ -456,100 +496,114 @@ body[data-phase=cutscene] #sr-cine .lb{transform:none}
 #sr-shop .hd{padding:16px 20px 12px;background:var(--grad);clip-path:polygon(0 0,100% 0,100% 100%,18px 100%,0 calc(100% - 18px))}
 #sr-shop .hd h2{margin:0;font:400 38px/1 Anton,Impact,"Arial Black",sans-serif;letter-spacing:.03em;color:#fff;text-shadow:0 3px 0 #0005}
 #sr-shop .hd p{margin:4px 0 0;font:600 15px "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.16em;text-transform:uppercase;color:#2a0b3d}
-#sr-shop .body{position:relative;background:rgba(14,7,26,.97);border:1px solid var(--line);border-top:0;display:grid;grid-template-columns:1fr 1fr;min-height:min(240px,40vh)}
-#sr-shop ul{list-style:none;margin:0;padding:8px 0;max-height:max(120px,min(52vh,calc(100vh - 290px)));overflow:auto;border-right:1px solid var(--line);scrollbar-width:thin;scrollbar-color:#ff7a3d55 transparent}
+#sr-shop .body{position:relative;background:rgba(28,10,32,.97);border:1px solid var(--line);border-top:0;display:grid;grid-template-columns:1fr 1fr;min-height:min(240px,40vh)}
+#sr-shop ul{list-style:none;margin:0;padding:8px 0;max-height:max(120px,min(52vh,calc(100vh - 290px)));overflow:auto;border-right:1px solid var(--line);scrollbar-width:thin;scrollbar-color:#ff6a2f55 transparent}
 #sr-shop .more{position:absolute;left:0;width:50%;height:30px;display:none;place-items:center;pointer-events:none;font-size:13px;color:#ffb38a}
-#sr-shop .more.dn{bottom:0;background:linear-gradient(180deg,transparent,rgba(14,7,26,.98) 70%)}
-#sr-shop .more.up{top:0;background:linear-gradient(0deg,transparent,rgba(14,7,26,.98) 70%)}
+#sr-shop .more.dn{bottom:0;background:linear-gradient(180deg,transparent,rgba(28,10,32,.98) 70%)}
+#sr-shop .more.up{top:0;background:linear-gradient(0deg,transparent,rgba(28,10,32,.98) 70%)}
 #sr-shop.ovf-b .more.dn,#sr-shop.ovf-t .more.up{display:grid}
 #sr-shop li{display:flex;justify-content:space-between;gap:8px;padding:9px 16px;font:600 19px "Barlow Condensed","Arial Narrow",Arial,sans-serif;cursor:pointer;border-left:3px solid transparent}
 #sr-shop li>span:first-child{flex:1 1 auto;min-width:0}
 #sr-shop li .p{color:#7dffa8;flex:none;white-space:nowrap;text-align:right}
 #sr-shop li.dis .p{color:#ff6a7a}
-#sr-shop li.sel{background:linear-gradient(90deg,rgba(255,122,61,.35),rgba(255,61,139,.08));border-left-color:#ff7a3d}
+#sr-shop li.sel{background:#fff0d6;color:#1c0a20;border-left-color:#ff3b33}#sr-shop li.sel .p{color:#12703a}#sr-shop li.sel.dis .p{color:#b0182c}
 #sr-shop .info{padding:16px 18px;font:500 17px/1.35 Barlow,sans-serif;display:flex;flex-direction:column;gap:10px}
 #sr-shop .info h3{margin:0;font:400 28px/1 Anton,Impact,"Arial Black",sans-serif;letter-spacing:.02em}
 #sr-shop .info .pr{font:400 26px Anton,Impact,"Arial Black",sans-serif;color:#7dffa8}
 #sr-shop .info svg{width:150px;height:60px;fill:#fff;color:#fff;align-self:center;opacity:.9}
-#sr-shop .ft{display:flex;justify-content:space-between;padding:10px 16px;background:rgba(14,7,26,.98);border:1px solid var(--line);border-top:0;font:600 15px "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.05em;opacity:.95}
+#sr-shop .ft{display:flex;justify-content:space-between;padding:10px 16px;background:rgba(28,10,32,.98);border:1px solid var(--line);border-top:0;font:600 15px "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.05em;opacity:.95}
 #sr-shop .ft .m{color:#7dffa8;font:400 20px Anton,Impact,"Arial Black",sans-serif}
 #sr-shop.shake{animation:srShake .35s}
 /* ---------- menus (title / pause) ---------- */
 .sr-menu{position:relative;z-index:0;display:flex;flex-direction:column;gap:2px;min-width:300px}
-.sr-item{position:relative;display:flex;align-items:center;justify-content:space-between;gap:20px;padding:9px 18px 9px 22px;font:600 25px/1.1 "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.08em;text-transform:uppercase;color:#ffffffc8;cursor:pointer;transition:color .15s,padding .15s;white-space:nowrap}
-.sr-item::before{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#ff7a3d,#ff3d8b 70%,transparent);clip-path:polygon(0 0,100% 0,96% 100%,0 100%);opacity:0;transform:scaleX(.6);transform-origin:left;transition:opacity .15s,transform .2s;z-index:-1}
-.sr-item.sel{color:#fff;padding-left:30px}
-.sr-item.sel::before{opacity:1;transform:none}
-.sr-item.dis{opacity:.35;pointer-events:none}
-.sr-item .lbl{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
-.sr-panel .sr-item .lbl,#sr-pause .sr-menu.settings .sr-item .lbl{white-space:normal;line-height:1.05}
-.sr-item .val{flex:none;font-size:20px;letter-spacing:.04em;display:flex;align-items:center;gap:10px;color:#fff}
-.sr-item .val .num{min-width:2.6em;text-align:right}
-.sr-item .arrow{opacity:0;font-size:16px}
-.sr-item.sel .arrow{opacity:.9}
-.sr-slider{width:clamp(90px,11vw,150px);height:8px;background:#ffffff26;border-radius:4px;position:relative;cursor:pointer}
-.sr-slider i{position:absolute;left:0;top:0;bottom:0;background:#fff;border-radius:4px}
-.sr-slider b{position:absolute;top:50%;width:16px;height:16px;margin:-8px 0 0 -8px;border-radius:50%;background:#fff;box-shadow:0 0 0 3px #ff3d8b}
-.sr-toggle{width:46px;height:24px;border-radius:12px;background:#ffffff30;position:relative;transition:background .2s}
-.sr-toggle::after{content:"";position:absolute;left:3px;top:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:transform .2s}
-.sr-toggle.on{background:#2de2e6}.sr-toggle.on::after{transform:translateX(22px)}
 .sr-note-s{font:500 15px/1.35 Barlow,sans-serif;opacity:.75;padding:8px 22px 0;max-width:460px;white-space:normal;text-transform:none;letter-spacing:0}
-.sr-ctrl{display:grid;grid-template-columns:1fr 1fr;gap:6px 28px;padding:6px 8px 4px;max-height:58vh;overflow:auto}
-.sr-ctrl h4{grid-column:span 1;margin:0 0 4px;font:400 22px Anton,Impact,"Arial Black",sans-serif;letter-spacing:.04em;color:#ff7a3d}
-.sr-ctrl .col{display:flex;flex-direction:column;gap:5px}
-.sr-ctrl .row{display:flex;justify-content:space-between;gap:16px;font:500 17px "Barlow Condensed","Arial Narrow",Arial,sans-serif;border-bottom:1px solid #ffffff12;padding-bottom:4px}
-.sr-ctrl .row span:first-child{font-weight:700;color:#fff;flex:none;white-space:nowrap}
-.sr-ctrl .row span:last-child{opacity:.8;text-align:right}
+/* rows: the selected one is a strip of cream paper with a red sun */
+.sr-item{position:relative;display:flex;align-items:center;justify-content:space-between;gap:20px;padding:8px 18px 9px 20px;font:700 25px/1.1 "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.05em;text-transform:uppercase;color:#fff0d6;cursor:pointer;transition:color .12s,padding .16s cubic-bezier(.2,.8,.2,1);white-space:nowrap;--trk:#fff0d638;--fil:#fff0d6;--knb:#ff3b33}
+.sr-item::before{content:"";position:absolute;inset:0;background:rgba(255,240,214,.985);opacity:0;transform:scaleX(.2);transform-origin:left;transition:opacity .1s,transform .18s cubic-bezier(.2,.8,.2,1);z-index:-1}
+.sr-item::after{content:"";position:absolute;left:16px;top:50%;width:15px;height:15px;margin-top:-7.5px;border-radius:50%;background:#ff3b33;transform:scale(0);transition:transform .18s}
+.sr-item.sel{color:#1c0a20;padding-left:42px;--trk:#1c0a2030;--fil:#1c0a20}
+.sr-item.sel::before{opacity:1;transform:none}.sr-item.sel::after{transform:none}
+.sr-item.dis{opacity:.38;pointer-events:none}
+.sr-item .lbl{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.sr-item .lbl small{display:block;margin-top:3px;font:600 15px/1.25 "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.03em;text-transform:none;color:#ffc9a0;overflow:hidden;text-overflow:ellipsis}
+.sr-item.sel .lbl small{color:#9b1c2c}
+.sr-panel .sr-item .lbl,#sr-pause .sr-menu.settings .sr-item .lbl{white-space:normal;line-height:1.05}
+.sr-item .val{flex:none;font-size:20px;letter-spacing:.03em;display:flex;align-items:center;gap:10px}
+.sr-item .val .num{min-width:2.6em;text-align:right}
+.sr-item .arrow{opacity:0;font-size:14px;color:#ff3b33}.sr-item.sel .arrow{opacity:1}
+.sr-slider{width:clamp(90px,11vw,150px);height:8px;background:var(--trk);border-radius:4px;position:relative;cursor:pointer}
+.sr-slider i{position:absolute;left:0;top:0;bottom:0;background:var(--fil);border-radius:4px}
+.sr-slider b{position:absolute;top:50%;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:var(--knb)}
+.sr-toggle{width:46px;height:24px;border-radius:12px;background:var(--trk);position:relative;transition:background .2s}
+.sr-toggle::after{content:"";position:absolute;left:3px;top:3px;width:18px;height:18px;border-radius:50%;background:var(--fil);transition:transform .2s,background .2s}
+.sr-toggle.on{background:#ff3b33}.sr-toggle.on::after{transform:translateX(22px);background:#fff0d6}
+.sr-foot{display:flex;flex-wrap:wrap;gap:4px 18px;font:600 15px/1.5 "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.05em;color:#fff0d6cc}
+.sr-foot kbd{font-size:13px!important}
+/* controls: one tab per situation, a row per action, a column per device */
+.sr-tabs{display:flex;flex-wrap:wrap;gap:2px 22px;margin:0 0 10px;border-bottom:1px solid var(--line)}
+.sr-tabs button{padding:4px 0 7px;margin-bottom:-1px;border:0;border-bottom:3px solid transparent;background:none;color:#fff0d6a8;font:700 19px/1.1 "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.04em;cursor:pointer}
+.sr-tabs button.on{color:#fff0d6;border-color:#ff3b33}
+.sr-ctrl{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr) minmax(0,1fr);gap:0 16px;font:500 17px/1.25 "Barlow Condensed","Arial Narrow",Arial,sans-serif}
+.sr-ctrl>*{padding:4px 0;min-height:32px;border-bottom:1px solid #fff0d614;display:flex;flex-wrap:wrap;align-items:center;gap:3px}
+.sr-ctrl .h{min-height:0;padding:0 0 3px;font-weight:600;font-size:15px;color:#ffb38a}
+.sr-ctrl kbd{font-size:.86em!important}
+.sr-ctrl .no{opacity:.4}
 /* title */
-#sr-title{position:absolute;inset:0;pointer-events:auto;transition:opacity .7s,visibility .7s;overflow:hidden}
-#sr-title .shade{position:absolute;inset:0;background:linear-gradient(180deg,rgba(26,6,40,.15) 0%,rgba(26,6,40,0) 30%,rgba(20,4,30,.55) 70%,rgba(12,2,20,.92) 100%),linear-gradient(90deg,rgba(12,2,20,.7) 0%,rgba(12,2,20,.2) 45%,transparent 70%)}
-#sr-title .scan{position:absolute;inset:0;background:repeating-linear-gradient(0deg,rgba(255,255,255,.025) 0 1px,transparent 1px 3px);mix-blend-mode:overlay}
-#sr-title .logo{position:absolute;left:50%;top:5vh;transform:translateX(-50%);width:min(720px,88vw);text-align:center;animation:srLogoIn 1.4s cubic-bezier(.2,.8,.2,1);transition:left .45s cubic-bezier(.2,.8,.2,1),width .45s cubic-bezier(.2,.8,.2,1),transform .45s cubic-bezier(.2,.8,.2,1),opacity .3s}
-#sr-title.panel-open .logo{left:max(5vw,24px);transform:none;width:min(400px,36vw);animation:none}
-#sr-title.panel-open .logo .tag{display:none}
-#sr-title .logo svg{width:100%;height:auto;display:block;filter:drop-shadow(0 10px 30px #000a)}
-#sr-title .sub{display:flex;align-items:center;gap:16px;justify-content:center;margin-top:-6px;font:600 clamp(18px,2.6vw,30px) "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.42em;color:#2de2e6;text-shadow:0 0 14px #2de2e6aa,0 2px 0 #000;padding-left:.42em;white-space:nowrap}
-#sr-title .sub::before,#sr-title .sub::after{content:"";height:2px;width:min(90px,10vw);background:linear-gradient(90deg,transparent,#2de2e6)}
-#sr-title .sub::after{transform:scaleX(-1)}
-#sr-title .tag{margin-top:6px;font:500 15px Barlow,sans-serif;letter-spacing:.08em;color:#ffd7c2;opacity:.85}
-#sr-title .menuwrap{position:absolute;left:max(5vw,24px);bottom:11vh;animation:srFadeUp .8s .5s both}
-#sr-title .panel{position:absolute;right:max(5vw,24px);bottom:11vh;width:min(620px,56vw);max-height:calc(100vh - 11vh - 28px);overflow:auto;padding:18px 20px;display:none}
-#sr-title .confirm{position:absolute;left:max(5vw,24px);bottom:calc(11vh + 4px);width:min(460px,88vw);padding:16px 20px;display:none}
-#sr-title .confirm.on{display:block;animation:srFadeUp .3s both}
-#sr-title .confirm h3{margin:0 0 6px;font:400 28px/1 Anton,Impact,sans-serif;letter-spacing:.04em;color:#ff7a3d}
-#sr-title .confirm p{margin:0 0 10px;font:500 16px/1.35 Barlow,sans-serif;opacity:.85}
-#sr-title .panel.on{display:block;animation:srFadeUp .3s both}
-#sr-title .panel h3{margin:0 0 10px;font:400 30px/1 Anton,Impact,"Arial Black",sans-serif;letter-spacing:.04em}
-#sr-title .foot{position:absolute;left:0;right:0;bottom:18px;display:flex;justify-content:space-between;padding:0 max(5vw,24px);font:600 14px "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.14em;text-transform:uppercase;opacity:.65}
-#sr-title .press{position:absolute;left:50%;bottom:4.2vh;transform:translateX(-50%);font:600 16px "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.35em;text-transform:uppercase;animation:srBreath 2s infinite;white-space:nowrap}
-.sr-sun{animation:srSunBob 6s ease-in-out infinite}
-.sr-sun-glow{animation:srGlowP 4s ease-in-out infinite}
-.sr-palm.a{animation:srSway 5.5s ease-in-out infinite}.sr-palm.b{animation:srSway 4.6s ease-in-out infinite reverse}.sr-palm.c{animation:srSway 6.2s ease-in-out infinite}
+#sr-title{position:absolute;inset:0;pointer-events:auto;transition:opacity .5s,visibility .5s;overflow:hidden}
+#sr-title .shade{position:absolute;inset:0;background:linear-gradient(90deg,rgba(28,10,32,.93) 0%,rgba(28,10,32,.8) 26%,rgba(28,10,32,.34) 50%,rgba(28,10,32,0) 72%),linear-gradient(0deg,rgba(28,10,32,.6) 0%,rgba(28,10,32,0) 26%)}
+#sr-title .grain{position:absolute;inset:0;opacity:.34;pointer-events:none}
+#sr-title .halo{position:absolute;left:calc(var(--bx) + var(--bw)*.52 - 45vmin);top:calc(var(--by) + var(--bw)*.22 - 45vmin);width:90vmin;height:90vmin;border-radius:50%;background:radial-gradient(circle,rgba(255,59,51,.42),rgba(255,59,51,0) 66%);animation:srHalo 6s ease-in-out infinite}
+@keyframes srHalo{50%{opacity:.6}}
+#sr-title .menuwrap,#sr-title .confirm{position:absolute;left:calc(var(--bx) - 20px);top:calc(var(--by) + var(--bw)*.86 + 3.6vh);width:calc(var(--bw) + 20px);max-height:calc(100vh - var(--by) - var(--bw)*.86 - 3.6vh - 52px);overflow-y:auto;overflow-x:hidden;scrollbar-width:none}
+@media (min-height:780px) and (min-width:1200px){#sr-title .menuwrap .sr-item,#sr-title .confirm .sr-item{font-size:calc(var(--bw)*.054)}#sr-title .menuwrap .lbl small{font-size:calc(var(--bw)*.033)}}
+#sr-title .menuwrap .sr-item{animation:srItemIn .5s cubic-bezier(.2,.8,.2,1) both}
+#sr-title .menuwrap .sr-item:nth-child(2){animation-delay:.06s}#sr-title .menuwrap .sr-item:nth-child(3){animation-delay:.12s}#sr-title .menuwrap .sr-item:nth-child(4){animation-delay:.18s}#sr-title .menuwrap .sr-item:nth-child(5){animation-delay:.24s}
+@keyframes srItemIn{0%{opacity:0;transform:translateX(-26px)}100%{opacity:1;transform:none}}
+#sr-title .confirm{display:none;padding-left:20px}
+#sr-title .confirm.on{display:block;animation:srFadeUp .25s both}
+#sr-title .confirm h3{margin:0 0 6px;font:400 28px/1.1 Anton,Impact,sans-serif;letter-spacing:.02em;color:#fff0d6}
+#sr-title .confirm p{margin:0 0 12px;font:400 16px/1.4 Barlow,sans-serif;color:#fff0d6d9;max-width:44ch}
+#sr-title .confirm .sr-menu{margin-left:-20px}
+#sr-title .panel{position:absolute;right:max(4vw,20px);top:max(6.5vh,14px);width:min(680px,calc(100vw - var(--bx) - var(--bw) - 12vw));max-height:calc(100vh - 13vh);overflow:auto;padding:20px 22px;display:none;scrollbar-width:thin;scrollbar-color:#ff3b3388 transparent;background:rgba(28,10,32,.93)}
+#sr-title .panel.on{display:block;animation:srFadeUp .25s both}
+#sr-title .panel h3{margin:0 0 10px;font:400 30px/1 Anton,Impact,"Arial Black",sans-serif;letter-spacing:.02em;color:#fff0d6}
+#sr-title .panel .sr-menu{margin:0 -10px}
+#sr-title .foot{position:absolute;left:var(--bx);bottom:18px}
+#sr-title .spot{position:absolute;right:max(4vw,20px);bottom:18px;text-align:right;color:#fff0d6;text-shadow:0 1px 8px #1c0a20cc;transition:opacity .6s}
+#sr-title .spot b{display:block;font:400 clamp(20px,2.3vw,34px)/1.05 Anton,Impact,sans-serif;letter-spacing:.02em}
+#sr-title .spot span{font:600 16px/1.3 "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.05em}
+#sr-title.panel-open .spot,#sr-title .spot.off{opacity:0}
+#install-app{background:#fff0d6!important;color:#1c0a20!important;box-shadow:none!important;border-radius:4px!important}
+/* the picture opens like an eye out of a red sun when a game starts */
+#sr-iris{position:absolute;inset:0;overflow:hidden;visibility:hidden;pointer-events:none;z-index:9}
+#sr-iris i{position:absolute;left:50%;top:50%;width:0;height:0;border-radius:50%;transform:translate(-50%,-50%);box-shadow:0 0 0 220vmax #ff3b33}
+#sr-iris.on{visibility:visible}#sr-iris.on i{animation:srIris .95s cubic-bezier(.7,0,.75,.4) both}
+@keyframes srIris{0%,12%{width:0;height:0}100%{width:150vmax;height:150vmax}}
 /* pause: two columns (header + menu | stats panel); one column on phones. Every column scrolls on its own. */
-#sr-pause{position:absolute;inset:0;pointer-events:auto;transition:opacity .25s,visibility .25s;background:linear-gradient(90deg,rgba(12,2,20,.94) 0%,rgba(12,2,20,.7) 45%,rgba(12,2,20,.4) 100%);
+#sr-pause{position:absolute;inset:0;pointer-events:auto;transition:opacity .25s,visibility .25s;background:linear-gradient(90deg,rgba(28,10,32,.94) 0%,rgba(28,10,32,.7) 45%,rgba(28,10,32,.4) 100%);
  display:grid;grid-template-columns:minmax(250px,1fr) minmax(0,min(540px,48vw));grid-template-rows:auto minmax(0,1fr) auto;column-gap:clamp(20px,4vw,64px);row-gap:clamp(10px,3vh,28px);
  padding:clamp(16px,7vh,72px) max(5vw,24px) clamp(14px,5vh,48px)}
 #sr-pause .hdr{grid-area:1/1;min-width:0}
-#sr-pause .hdr h1{margin:0;font:400 clamp(52px,8vw,96px)/1 Anton,Impact,"Arial Black",sans-serif;letter-spacing:.03em;background:linear-gradient(180deg,#fff 0%,#ffd27a 50%,#ff7a3d 51%,#ff3d8b 100%);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 4px 0 #000a)}
-#sr-pause .hdr p{margin:2px 0 0;font:600 16px "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.3em;text-transform:uppercase;color:#2de2e6;white-space:nowrap}
+#sr-pause .hdr h1{margin:0;font:400 clamp(52px,8vw,96px)/1 Anton,Impact,"Arial Black",sans-serif;letter-spacing:.02em;color:#fff0d6}
+#sr-pause .hdr p{margin:2px 0 0;font:600 16px "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.3em;text-transform:uppercase;color:#ffc46b;white-space:nowrap}
 #sr-pause .hdr .sr-prog{margin-top:8px;letter-spacing:.16em;font-size:13px}#sr-pause .hdr .sr-prog .tr{width:min(160px,22vw)}
 .sr-prog{display:flex;align-items:center;gap:10px;font:600 14px "Barlow Condensed","Arial Narrow",sans-serif;letter-spacing:.2em;text-transform:uppercase;color:#ffd0a8}
 .sr-prog:empty{display:none}
 .sr-prog .tr{width:150px;height:6px;border-radius:3px;background:#ffffff22;overflow:hidden}
 .sr-prog .tr i{display:block;height:100%;background:var(--grad);border-radius:3px}
-#sr-pause .menuwrap{grid-area:2/1;min-height:0;max-height:100%;align-self:start;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;scrollbar-color:#ff7a3d55 transparent;padding:2px 6px 2px 0}
+#sr-pause .menuwrap{grid-area:2/1;min-height:0;max-height:100%;align-self:start;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;scrollbar-color:#ff6a2f55 transparent;padding:2px 6px 2px 0}
 #sr-pause .menuwrap .sr-note-s:empty{display:none}
 #sr-pause .sr-menu.main{max-width:440px}
-#sr-pause .menuwrap .hint{padding:12px 22px 0}
-#sr-pause .side{grid-area:1/2/4/3;min-height:0;max-height:100%;align-self:start;overflow-y:auto;overflow-x:hidden;padding:18px 22px 20px;scrollbar-width:thin;scrollbar-color:#ff7a3d66 transparent;container-type:inline-size;background:rgba(14,7,26,.78);border-top:2px solid #ff7a3d}
+#sr-pause .menuwrap .hint{padding:12px 20px 0}
+#sr-pause .side{grid-area:1/2/4/3;min-height:0;max-height:100%;align-self:start;overflow-y:auto;overflow-x:hidden;padding:18px 22px 20px;scrollbar-width:thin;scrollbar-color:#ff6a2f66 transparent;container-type:inline-size;background:rgba(28,10,32,.78);border-top:2px solid #ff6a2f}
 #sr-pause .side:empty{display:none}
 #sr-pause .side::before,#sr-pause .side::after{content:"";position:sticky;z-index:1;display:block;pointer-events:none;opacity:0;transition:opacity .2s}
-#sr-pause .side::before{top:-18px;height:30px;margin:-18px -22px -12px;background:linear-gradient(180deg,rgba(14,7,26,.98),rgba(14,7,26,0))}
-#sr-pause .side::after{bottom:-20px;height:46px;margin:-46px -22px -20px;background:linear-gradient(180deg,rgba(14,7,26,0),rgba(14,7,26,.97) 75%)}
+#sr-pause .side::before{top:-18px;height:30px;margin:-18px -22px -12px;background:linear-gradient(180deg,rgba(28,10,32,.98),rgba(28,10,32,0))}
+#sr-pause .side::after{bottom:-20px;height:46px;margin:-46px -22px 0;background:linear-gradient(180deg,rgba(28,10,32,0),rgba(28,10,32,.97) 75%)}
 #sr-pause .side.ovf-t::before,#sr-pause .side.ovf-b::after{opacity:1}
 #sr-pause .side h3{margin:0 0 10px;font:400 28px/1 Anton,Impact,"Arial Black",sans-serif;letter-spacing:.05em}
-#sr-pause .side h4.sec{margin:16px 0 6px;font:400 15px Anton,Impact,sans-serif;letter-spacing:.1em;color:#ff7a3d}
-#sr-pause .side .objc{margin:0 0 16px;padding:10px 12px 11px 14px;background:linear-gradient(90deg,rgba(255,122,61,.16),rgba(255,61,139,.04));border-left:3px solid #ff7a3d}
+#sr-pause .side h4.sec{margin:16px 0 6px;font:400 15px Anton,Impact,sans-serif;letter-spacing:.1em;color:#ff6a2f}
+#sr-pause .side .objc{margin:0 0 16px;padding:10px 12px 11px 14px;background:linear-gradient(90deg,rgba(255,122,61,.16),rgba(255,61,139,.04));border-left:3px solid #ff6a2f}
 #sr-pause .side .objc h4.sec{margin:0 0 3px;font-size:13px}
 #sr-pause .side .objc .ob{font:600 18px/1.3 "Barlow Condensed","Arial Narrow",Arial,sans-serif}
 #sr-pause .side .nosave{margin:-2px 0 10px;font:500 15px/1.3 Barlow,sans-serif;color:#ffb38a}
@@ -558,8 +612,7 @@ body[data-phase=cutscene] #sr-cine .lb{transform:none}
 #sr-pause .stats b{font-weight:700;text-align:right;white-space:nowrap}
 #sr-pause .stats b.done{color:#7dffa8}
 @container (min-width:400px){#sr-pause .stats.shells{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto}}
-@container (max-width:540px){#sr-pause .sr-ctrl{grid-template-columns:1fr;gap:14px}}
-#sr-pause .foot{grid-area:3/1;align-self:end;display:flex;flex-wrap:wrap;gap:4px 16px;font:600 14px "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.12em;text-transform:uppercase;color:#ffffffb0}
+#sr-pause .foot{grid-area:3/1;align-self:end;display:flex;flex-wrap:wrap;gap:4px 16px;}
 #sr-pause .foot kbd{font-size:12px!important}
 #sr-pause .foot .pg{display:none}#sr-pause.scrollable .foot .pg{display:inline}
 #sr-pause[data-page=settings] .menuwrap{grid-column:1 / -1;max-width:680px}
@@ -568,18 +621,18 @@ body[data-phase=cutscene] #sr-cine .lb{transform:none}
 #sr-map.drag{cursor:grabbing}
 #sr-map canvas{position:absolute;inset:0;width:100%;height:100%}
 #sr-map .top{position:absolute;left:0;right:0;top:0;display:flex;align-items:center;justify-content:space-between;gap:18px;padding:10px 24px 11px;background:linear-gradient(180deg,rgba(13,9,24,.98),rgba(16,9,30,.94));box-shadow:0 6px 18px #0007;pointer-events:none}
-#sr-map .top::after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;background:linear-gradient(90deg,#ff7a3d,#ff3d8b 40%,#7b3dff 75%,transparent)}
+#sr-map .top::after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;background:linear-gradient(90deg,#ff6a2f,#ff3b33 40%,#8a1238 75%,transparent)}
 #sr-map .top .ttl{display:flex;align-items:baseline;gap:6px 16px;flex-wrap:wrap}
 #sr-map .top h2{margin:0;font:400 36px/1 Anton,Impact,"Arial Black",sans-serif;letter-spacing:.04em;text-shadow:0 3px 0 #000a;white-space:nowrap}
-#sr-map .top p{margin:0;font:600 14px "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.28em;text-transform:uppercase;color:#2de2e6;white-space:nowrap}
+#sr-map .top p{margin:0;font:600 14px "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.28em;text-transform:uppercase;color:#ffc46b;white-space:nowrap}
 #sr-map .top .meta{display:flex;flex-direction:column;align-items:flex-end;gap:5px;min-width:0}
 #sr-map .top .cursor{font:600 14px "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.1em;text-transform:uppercase;color:#ffffffc0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:46vw;min-height:1.2em}
 #sr-map .help{position:absolute;left:0;right:0;bottom:0;display:flex;flex-wrap:wrap;justify-content:center;gap:2px 18px;padding:8px 16px 9px;background:linear-gradient(0deg,rgba(13,9,24,.98),rgba(16,9,30,.94));border-top:1px solid var(--line);font:600 14px/1.7 "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.05em;color:#ffffffd0;pointer-events:none}
 #sr-map .help span{white-space:nowrap}
 @media (max-width:1100px){#sr-map .help{font-size:13px;gap:2px 11px;letter-spacing:.03em}}
 #sr-map .help kbd{margin-right:4px!important}
-#sr-map .legend{position:absolute;right:0;top:var(--mt);bottom:var(--mb);width:224px;padding:12px 14px 12px 16px;border-width:0 0 0 1px;background:rgba(14,7,26,.9);box-shadow:-8px 0 24px #0006;pointer-events:auto;overflow:auto;scrollbar-width:thin;scrollbar-color:#ff7a3d55 transparent;transition:width .2s}
-#sr-map .legend h4{margin:0 0 6px;font:400 18px Anton,Impact,"Arial Black",sans-serif;letter-spacing:.07em;color:#ff7a3d}
+#sr-map .legend{position:absolute;right:0;top:var(--mt);bottom:var(--mb);width:224px;padding:12px 14px 12px 16px;border-width:0 0 0 1px;background:rgba(28,10,32,.9);box-shadow:-8px 0 24px #0006;pointer-events:auto;overflow:auto;scrollbar-width:thin;scrollbar-color:#ff6a2f55 transparent;transition:width .2s}
+#sr-map .legend h4{margin:0 0 6px;font:400 18px Anton,Impact,"Arial Black",sans-serif;letter-spacing:.07em;color:#ff6a2f}
 #sr-map .legend h4.hd{display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer}
 #sr-map .legend h4.hd kbd{font-size:13px}
 #sr-map .legend .r{display:flex;align-items:center;gap:9px;font:600 15px/1.15 "Barlow Condensed","Arial Narrow",Arial,sans-serif;padding:2px 0}
@@ -592,7 +645,6 @@ body[data-phase=cutscene] #sr-cine .lb{transform:none}
 #sr-map.leg-overlay .legend{width:min(250px,78vw)}
 @media (max-height:620px){#sr-map .legend .r{font-size:14px;padding:1px 0}#sr-map .legend img{width:18px;height:18px}#sr-map .legend{padding:9px 12px}#sr-map .legend h4{font-size:16px;margin-bottom:4px}
  #sr-map .top{padding:7px 20px 8px}#sr-map .top h2{font-size:30px}#sr-map .help{padding:5px 12px 6px;font-size:13px}}
-#sr-title .panel .sr-item,#sr-pause .sr-menu.settings .sr-item{font-size:21px}
 /* animations */
 @keyframes srBlink{50%{opacity:.35}}
 @keyframes srSkipIn{0%{opacity:0}100%{opacity:1}}
@@ -601,26 +653,20 @@ body[data-phase=cutscene] #sr-cine .lb{transform:none}
 @keyframes srMoneyDown{0%{transform:translateX(-6px);color:#ff6a7a}30%{transform:translateX(5px)}60%{transform:translateX(-3px)}100%{transform:none}}
 @keyframes srDelta{0%{opacity:0;transform:translateY(6px)}12%{opacity:1;transform:none}75%{opacity:1}100%{opacity:0;transform:translateY(-10px)}}
 @keyframes srStarFlash{0%{opacity:1}100%{opacity:.18}}
-@keyframes srStarPop{0%{transform:scale(1.9) rotate(-30deg)}60%{transform:scale(.9)}100%{transform:none}}
 @keyframes srNoteIn{0%{opacity:0;transform:translateX(-24px)}100%{opacity:1;transform:none}}
 @keyframes srHit{0%{opacity:1;transform:scale(.7)}100%{opacity:0;transform:scale(1.25)}}
 @keyframes srPulse{0%{transform:translateX(-50%) scale(1)}100%{transform:translateX(-50%) scale(1.08)}}
 @keyframes srEq{0%{height:3px}100%{height:16px}}
-@keyframes srObjNew{0%{box-shadow:0 0 0 0 #ff7a3dcc}100%{box-shadow:0 0 0 18px #ff7a3d00}}
+@keyframes srObjNew{0%{box-shadow:0 0 0 0 #ff6a2fcc}100%{box-shadow:0 0 0 18px #ff6a2f00}}
 @keyframes srFlash{0%{opacity:1}100%{opacity:0}}
 @keyframes srLow{0%,100%{opacity:.25}50%{opacity:.9}}
 @keyframes srBigIn{0%{opacity:0;transform:scale(1.5);letter-spacing:.4em;filter:blur(10px)}60%{opacity:1;filter:blur(0)}100%{transform:none;letter-spacing:.04em}}
 @keyframes srFadeUp{0%{opacity:0;transform:translateY(14px)}100%{opacity:1;transform:none}}
 @keyframes srRule{0%{transform:scaleX(0)}100%{transform:scaleX(1)}}
 @keyframes srShake{0%,100%{margin-left:0}20%{margin-left:-10px}40%{margin-left:9px}60%{margin-left:-6px}80%{margin-left:4px}}
-@keyframes srLogoIn{0%{opacity:0;transform:translate(-50%,-30px) scale(.94)}100%{opacity:1;transform:translateX(-50%)}}
-@keyframes srBreath{0%,100%{opacity:.35}50%{opacity:1}}
-@keyframes srSunBob{0%,100%{transform:translateY(0)}50%{transform:translateY(5px)}}
-@keyframes srGlowP{0%,100%{opacity:.45}50%{opacity:.7}}
-@keyframes srSway{0%,100%{transform:rotate(-1.6deg)}50%{transform:rotate(1.8deg)}}
 /* responsive */
-@media (max-width:1000px){#hud{--rs:170px;--pad:16px}#sr-money{font-size:34px}#sr-weapon svg{width:80px;height:32px}#sr-speedo{transform:scale(.85);transform-origin:bottom right}#sr-speedo.on{transform:scale(.85)}}
-@media (max-width:760px),(max-height:520px){#hud{--rs:128px;--pad:12px}#sr-money{font-size:28px}#sr-clock{font-size:17px}#sr-stars svg{width:22px;height:22px}
+@media (max-width:1000px){#hud{--rs:170px;--pad:16px}#sr-money{font-size:27px}#sr-weapon svg{width:80px;height:32px}#sr-speedo{transform:scale(.85);transform-origin:bottom right}#sr-speedo.on{transform:scale(.85)}}
+@media (max-width:760px),(max-height:520px){#hud{--rs:128px;--pad:12px}#sr-money{font-size:23px}#sr-clock{font-size:16px}
  #sr-weapon{padding:4px 8px}#sr-weapon svg{width:62px;height:26px}#sr-weapon .ammo{font-size:20px;min-width:50px}
  #sr-speedo{transform:scale(.66);transform-origin:bottom right}#sr-speedo.on{transform:scale(.66)}#sr-loc.car{bottom:calc(var(--pad) + 140px)}
  #sr-sub{font-size:16px;bottom:calc(var(--pad) + 40px)}#sr-obj{font-size:14px;padding:5px 12px}#sr-help{font-size:15px;max-width:60vw}
@@ -628,39 +674,32 @@ body[data-phase=cutscene] #sr-cine .lb{transform:none}
  #sr-chat{font-size:13px;max-width:46vw}#sr-skip{font-size:13px}
  .sr-note{font-size:14px}#sr-radio .st{font-size:28px}#sr-loc .d{font-size:24px}#sr-radar .zone{display:none}
  .sr-item{font-size:19px;padding:7px 14px 7px 16px}.sr-item .val{font-size:16px}.sr-menu{min-width:220px}
- #sr-title .logo{width:min(520px,80vw);top:2vh}#sr-title .menuwrap{bottom:9vh}
  #sr-slots div{width:40px;height:28px}#sr-slots svg{width:34px;height:14px}}
 @media (max-width:760px){
  #sr-map .top{padding:8px 12px 9px;flex-direction:column;align-items:flex-start;gap:4px}#sr-map .top h2{font-size:26px}#sr-map .top p{font-size:12px;letter-spacing:.18em}
  #sr-map .top .meta{align-items:flex-start}#sr-map .top .cursor{max-width:calc(100vw - 24px);font-size:13px}
  #sr-map .help{font-size:12.5px;gap:0 12px;padding:6px 10px 7px}
- #sr-title .panel{width:auto;left:4vw;right:4vw;top:3vh;bottom:auto;max-height:calc(100vh - 3vh - 9vh - 250px);min-height:140px}
- #sr-title.panel-open .logo{opacity:0;pointer-events:none}
  #sr-pause{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr) auto;padding:max(4vh,16px) 5vw max(3vh,12px);row-gap:12px}
  #sr-pause .hdr h1{font-size:52px}#sr-pause .hdr p{font-size:14px}
  #sr-pause .menuwrap{grid-area:2/1;max-height:none}#sr-pause[data-page=settings] .menuwrap{grid-row:2 / 4;max-height:100%}
- #sr-pause .side{grid-area:3/1;padding:12px 14px 14px}#sr-pause .side::after{margin:-46px -14px -14px;bottom:-14px}#sr-pause .side::before{top:-12px;margin:-12px -14px -18px}
+ #sr-pause .side{grid-area:3/1;padding:12px 14px 14px}#sr-pause .side::after{margin:-46px -14px 0;bottom:-14px}#sr-pause .side::before{top:-12px;margin:-12px -14px -18px}
  #sr-pause .stats{font-size:15px;gap:3px 14px}#sr-pause .side h3{font-size:22px}#sr-pause .side .objc .ob{font-size:16px}
  #sr-pause .foot{grid-area:4/1;font-size:12px;gap:2px 12px}
- .sr-ctrl{grid-template-columns:1fr;max-height:none}
  #sr-obj{left:calc(var(--pad) + var(--rs) + 12px);right:var(--pad);bottom:var(--pad);transform:none;max-width:none;width:auto}#sr-obj.off{transform:translateY(8px)}
  #sr-sub{width:calc(100vw - 2 * var(--pad));bottom:calc(var(--pad) + var(--rs) + 30px)}
  #sr-help,#sr-notes{max-width:calc(54vw - var(--pad))}#sr-chat{max-width:42vw}
  #sr-obj{flex-wrap:wrap;row-gap:0}#sr-obj .txt{-webkit-line-clamp:3;flex:1 1 0}#sr-obj .dist{flex-basis:100%;margin-left:20px;font-size:13px}
- .sr-item{letter-spacing:.04em;gap:12px}.sr-slider{width:clamp(70px,22vw,150px)}#sr-map.leg-overlay .legend{background:rgba(14,7,26,.97)}#sr-pause .foot .pg,#sr-pause.scrollable .foot .pg{display:none}
+ .sr-item{letter-spacing:.04em;gap:12px}.sr-slider{width:clamp(70px,22vw,150px)}#sr-map.leg-overlay .legend{background:rgba(28,10,32,.97)}#sr-pause .foot .pg,#sr-pause.scrollable .foot .pg{display:none}
  #hud.objon #sr-loc:not(.car){bottom:calc(var(--pad) + var(--objH,40px) + 12px)}
  #hud.touch #sr-obj{left:var(--pad);bottom:calc(var(--pad) + 176px)}#hud.touch #sr-sub{bottom:calc(var(--pad) + 176px + var(--objH,40px) + 10px)}
  #hud.touch #sr-help,#hud.touch #sr-notes{max-width:calc(100vw - var(--rs) - 3 * var(--pad) - 14px)}}
 @media (max-height:520px) and (min-width:761px){
- #sr-title .panel{width:min(480px,50vw);right:3vw;top:3vh;bottom:auto;max-height:94vh}
- #sr-title.panel-open .logo{width:min(260px,30vw)}
- #sr-pause .stats{font-size:15px;gap:2px 14px}.sr-ctrl .row{font-size:14px}}
-@media (max-width:760px),(max-height:560px){#sr-title .foot{display:none}#sr-title .press{bottom:2.5vh;font-size:13px}}
-@media (max-height:560px){#sr-title .logo{width:min(420px,58vw);top:1vh}#sr-title .tag{display:none}#sr-title .menuwrap{bottom:8vh}#sr-title .press{display:none}
+ #sr-pause .stats{font-size:15px;gap:2px 14px}}
+@media (max-height:560px){
  #sr-pause{padding-top:max(3vh,10px);padding-bottom:max(3vh,10px);row-gap:8px}#sr-pause .hdr h1{font-size:46px}#sr-pause .side{padding:12px 16px 14px}#sr-pause .side h3{font-size:24px}}
 #hud.touch #sr-radar{bottom:auto;top:var(--pad);transform-origin:left top}
-#sr-pause .sr-ctrl{max-height:none;overflow:visible}
-#hud.touch #sr-help,#hud.touch #sr-notes{left:calc(var(--pad) + var(--rs) + 14px)}
+#hud.touch #sr-help,#hud.touch #sr-notes{left:calc(var(--pad) + var(--rs) + 18px);top:calc(var(--pad) + 34px)}
+#hud.touch #sr-notes.below{top:calc(var(--pad) + 42px + var(--helpH,0px))}
 #hud.touch #sr-speedo{bottom:auto;top:calc(var(--pad) + 190px);transform:scale(.6);transform-origin:top right}
 /* phones (portrait): top row = radar | timer | status column; help & notes drop below the radar so they never cover
    the money / weapon column, the speedometer sits under the police chatter, location & radio toasts stay clear of
@@ -687,18 +726,19 @@ body[data-phase=cutscene] #sr-cine .lb{transform:none}
 }
 /* ---------- touch screens: close buttons, tappable prompts, map zoom buttons ---------- */
 .sr-x{position:absolute;right:10px;top:50%;transform:translateY(-50%);width:40px;height:40px;display:grid;place-items:center;padding:0;border-radius:50%;border:2px solid #fff9;background:#0006;color:#fff;font:700 19px/1 Barlow,Arial,sans-serif;cursor:pointer;pointer-events:auto}
-.sr-x:hover,.sr-x:active{background:#ff3d8b}
+.sr-x:hover,.sr-x:active{background:#ff3b33}
 #sr-shop .hd{position:relative;padding-right:60px}
 #sr-map .top{padding-right:64px}
 #sr-shop .info .buy{margin-top:2px;padding:10px 14px;border:0;border-radius:4px;background:var(--grad);color:#fff;font:700 19px "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.08em;text-transform:uppercase;cursor:pointer}
 #sr-shop .info .buy.dis{background:#ffffff1f;color:#ffb3bd}
 #sr-map .zbtns{position:absolute;right:12px;bottom:calc(var(--mb) + 100px);display:flex;flex-direction:column;gap:8px;pointer-events:auto}
-#sr-map .zbtns button{width:46px;height:46px;border-radius:50%;border:2px solid #fff8;background:rgba(14,7,26,.85);color:#fff;font:700 24px/1 Barlow,Arial,sans-serif;padding:0}
-#sr-map .zbtns button:active{background:#ff3d8b}
+#sr-map .zbtns button{width:46px;height:46px;border-radius:50%;border:2px solid #fff8;background:rgba(28,10,32,.85);color:#fff;font:700 24px/1 Barlow,Arial,sans-serif;padding:0}
+#sr-map .zbtns button:active{background:#ff3b33}
 #sr-map:not(.leg-closed):not(.leg-overlay) .zbtns{right:236px}
 #sr-map .legend .coll{cursor:pointer}
+#hud.touch #sr-map.leg-closed .legend{right:72px}
 #sr-map .help b{color:#ffb38a}
-#sr-help.tap.on{pointer-events:auto;cursor:pointer;border-left-color:#2de2e6;box-shadow:0 0 0 2px #2de2e688,0 6px 18px #0007}
+#sr-help.tap.on{pointer-events:auto;cursor:pointer;border-left-color:#ffc46b;box-shadow:0 0 0 2px #ffc46b88,0 6px 18px #0007}
 #hud.touch #sr-skip{top:auto;bottom:calc(var(--pad) + 6px);right:50%;transform:translateX(50%);padding:9px 18px;font-size:15px;white-space:nowrap;pointer-events:none}
 #hud.touch #sr-skip b{font-size:20px;line-height:.8}
 /* the top-right touch row (index.html #touch-top: map + pause) sits over the status column on phones: move it down */
@@ -722,7 +762,201 @@ body[data-phase=cutscene] #sr-cine .lb{transform:none}
  #hud.touch #sr-skip{bottom:3px;padding:5px 14px;font-size:13px}
 }
 /* wider screens: the touch row sits left of the status column instead (index.html), nothing moves */
+/* the row of weapons shows for a moment only: last in its column, so that money and stars never move */
+#sr-slots{order:5}#sr-chat{order:6}
+/* ---------- in the air: instruments (canvas, bottom right) and warnings ---------- */
+#sr-fly{position:absolute;right:calc(var(--pad) - 6px);bottom:calc(var(--pad) - 8px);width:336px;height:232px;opacity:0;visibility:hidden;transition:opacity .3s,visibility .3s}
+#sr-fly.on{opacity:1;visibility:visible}
+#sr-fly.chute{width:190px;height:150px}
+#sr-warn{position:absolute;left:50%;top:20vh;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:6px;pointer-events:none}
+#sr-warn b{white-space:nowrap;padding:4px 16px 5px;background:#ff2d3e;color:#fff;font:700 24px/1.1 "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.06em;animation:srBlink .5s infinite}
+#sr-warn b.soft{background:rgba(28,10,32,.82);color:#ffc46b;animation:none}
+#hud.air #sr-weapon,#hud.air #sr-slots,#hud.chute #sr-weapon,#hud.chute #sr-slots{display:none}
+#hud.air #sr-loc{bottom:calc(var(--pad) + 236px)!important}#hud.chute #sr-loc,#hud:not(.touch):has(#sr-fly.chute.on) #sr-loc{bottom:calc(var(--pad) + 156px)!important}
+#hud.air:not(.touch) #sr-sub,#hud.air:not(.touch) #sr-obj{max-width:calc(100vw - var(--rs) - 336px - 5*var(--pad));left:calc(50% + (var(--rs) - 336px)/2)}
+#hud.panel:not(.touch) #sr-obj{bottom:auto;top:calc(var(--pad) + 4px);left:auto;right:var(--pad);transform:none;max-width:336px}
+#hud.air:not(.touch) #sr-sub{width:min(860px,calc(100vw - var(--rs) - 336px - 5*var(--pad)))}
+@media (max-width:1000px),(max-height:520px){#hud:not(.touch) #sr-fly{transform:scale(.72);transform-origin:right bottom}}
+/* ---------- touch layout: left column = radar, speed, stick; right = status, buttons (index.html); the middle is for words ---------- */
+#hud.touch{--colL:176px;--colR:222px}
+#hud.touch #sr-purse{position:absolute;left:calc(var(--rs) + 20px);top:-2px;margin:0}
+#hud.touch.air #sr-purse,#hud.touch.chute #sr-purse{display:none}
+#hud.touch .sr-delta{bottom:auto;top:100%}
+#hud.touch #sr-radar .zone{display:none}
+#hud.touch #sr-speedo,#hud.touch #sr-speedo.on{left:var(--pad);right:auto;bottom:auto;top:calc(var(--pad) + var(--rs) + 24px);width:var(--rs);height:30px;transform:none}
+#hud.touch #sr-speedo svg,#hud.touch #sr-speedo .gear,#hud.touch #sr-speedo .vname{display:none}
+#hud.touch #sr-speedo .num{position:static;display:inline-block;width:62px;text-align:right;font-size:26px;line-height:26px}
+#hud.touch #sr-speedo .unit{position:static;display:inline-block;margin-left:5px;font-size:13px;letter-spacing:.02em}
+#hud.touch #sr-speedo .vhp{left:8px;right:8px;bottom:0}
+#hud.touch #sr-fly,#hud.touch #sr-fly.chute{right:auto;bottom:auto;left:calc(var(--pad) + var(--rs) + 10px);top:var(--pad);width:184px;height:66px}
+#hud.touch.air #sr-help,#hud.touch.air #sr-notes,#hud.touch.chute #sr-help,#hud.touch.chute #sr-notes{top:calc(var(--pad) + 74px)}
+#hud.touch.air #sr-notes.below,#hud.touch.chute #sr-notes.below{top:calc(var(--pad) + 82px + var(--helpH,0px))}
+#hud.touch #sr-loc,#hud.touch.air #sr-loc,#hud.touch.chute #sr-loc,#hud.touch #sr-loc.car,#hud.touch.objon #sr-loc:not(.car){left:var(--colL);right:var(--colR);text-align:center;bottom:calc(var(--pad) + var(--objH,0px) + 12px)!important}
+#hud.touch.subon #sr-loc{opacity:0}
+@media (min-width:761px){
+ #hud.touch #sr-obj{left:var(--colL);right:var(--colR);transform:none;max-width:none;width:fit-content;margin:0 auto}#hud.touch #sr-obj.off{transform:translateY(8px)}
+ #hud.touch #sr-sub{left:var(--colL);right:var(--colR);transform:none;width:auto;max-width:none}
+ #hud.touch #sr-help,#hud.touch #sr-notes{max-width:min(300px,34vw)}
+ #hud.touch #sr-radio{left:calc(50% + 210px);top:58px}#hud.touch #sr-radio .st{font-size:22px}#hud.touch #sr-radio .ge{font-size:12px;letter-spacing:.08em}
+ body[data-phase=cutscene] #hud.touch #sr-sub{left:8vw;right:8vw}
+}
+@media (max-width:760px){
+ #hud.touch #sr-loc,#hud.touch #sr-loc.car,#hud.touch.air #sr-loc,#hud.touch.objon #sr-loc:not(.car){left:var(--pad);right:var(--pad);bottom:calc(var(--pad) + 214px + var(--objH,0px))!important}
+ #hud.touch #sr-obj{bottom:calc(var(--pad) + 206px)}#hud.touch #sr-sub{bottom:calc(var(--pad) + 206px + var(--objH,40px) + 10px)}
+ #hud.touch #sr-help,#hud.touch #sr-notes,#hud.touch.air #sr-help,#hud.touch.air #sr-notes{top:calc(var(--pad) + var(--rs) + 62px)}
+ #hud.touch #sr-notes.below,#hud.touch.air #sr-notes.below{top:calc(var(--pad) + var(--rs) + 70px + var(--helpH,0px))}
+ #hud.touch #sr-fly,#hud.touch #sr-fly.chute{left:var(--pad);top:calc(var(--pad) + var(--rs) + 24px)}
+ #hud.touch.air #sr-help,#hud.touch.air #sr-notes,#hud.touch.chute #sr-help,#hud.touch.chute #sr-notes{top:calc(var(--pad) + var(--rs) + 100px)}
+ #hud.touch.air #sr-notes.below,#hud.touch.chute #sr-notes.below{top:calc(var(--pad) + var(--rs) + 108px + var(--helpH,0px))}
+}
+@media (min-width:761px) and (max-width:1000px),(max-height:520px) and (min-width:761px){ /* the clock of a mission has the top centre: words start below it */
+ #hud.touch.timeron #sr-help,#hud.touch.timeron #sr-notes{top:calc(var(--pad) + 66px);max-width:min(300px,34vw)}#hud.touch.timeron #sr-notes.below{top:calc(var(--pad) + 74px + var(--helpH,0px))}
+ #hud.touch #sr-chat{max-width:min(270px,34vw)}#hud.touch.timeron #sr-chat{margin-top:0}}
+/* big messages wait while a menu covers the game */
+body[data-phase=paused] #sr-big,body[data-phase=map] #sr-big{opacity:0!important;visibility:hidden}
+/* driver's seat: wheel and dials stay free, the objective goes to the top right corner */
+#hud.cabin:not(.touch) #sr-obj{bottom:auto;top:calc(var(--pad) + 104px);left:auto;right:var(--pad);transform:none;max-width:min(336px,34vw)}
+#hud.cabin:not(.touch) #sr-sub{bottom:calc(var(--pad) + 8px)}
+#hud.cabin:not(.touch) #sr-chat{transform:translateY(112px)}
+#hud.cabin:not(.touch) #sr-obj *{-webkit-line-clamp:3;font-size:15px}
+@media (max-width:760px),(max-height:520px){#hud.bigsub #sr-sub{font-size:21px}}
+@media (max-height:520px){#sr-pause .sr-item{padding-top:5px;padding-bottom:6px}#hud.touch #sr-pause .foot{display:none}}
+/* title and controls on small screens */
+@media (max-width:1100px){#sr-title .panel .sr-item{font-size:19px;padding-top:6px;padding-bottom:7px}.sr-ctrl{font-size:15px;gap:0 10px}}
+@media (max-width:760px) and (orientation:portrait){
+ #sr-title .shade{background:linear-gradient(180deg,rgba(28,10,32,.86) 0%,rgba(28,10,32,.62) 55%,rgba(28,10,32,.3) 78%,rgba(28,10,32,.75) 100%)}
+ #sr-title .menuwrap,#sr-title .confirm{width:min(84vw,420px)}
+ #sr-title .panel{left:4vw;right:4vw;width:auto;top:3vh;max-height:94vh;z-index:2;background:rgba(28,10,32,.97)}
+ #sr-title .foot{display:none}}
+@media (max-height:660px) and (min-height:521px) and (min-width:761px){ /* laptops with little height: the whole menu fits */
+ #sr-title .menuwrap .sr-item,#sr-title .confirm .sr-item{font-size:19px;padding-top:4px;padding-bottom:5px}#sr-title .menuwrap .lbl small{font-size:12.5px;margin-top:1px}
+ #sr-title .menuwrap,#sr-title .confirm{top:calc(var(--by) + var(--bw)*.86 + 8px);max-height:calc(100vh - var(--by) - var(--bw)*.86 - 40px)}#sr-title .foot{bottom:10px}}
+@media (max-height:520px) and (orientation:landscape){
+ #sr-title .menuwrap,#sr-title .confirm{left:calc(var(--bx) + var(--bw) + 5vw);top:9vh;width:min(400px,calc(100vw - var(--bx) - var(--bw) - 9vw));max-height:84vh}
+ #sr-title .shade{background:linear-gradient(90deg,rgba(28,10,32,.9) 0%,rgba(28,10,32,.6) 60%,rgba(28,10,32,.3) 100%)}
+ #sr-title .sr-item{font-size:20px;padding-top:7px;padding-bottom:8px}
+ #sr-title .panel{left:4vw;right:4vw;width:auto;top:10px;max-height:calc(100vh - 20px);padding:12px 16px;z-index:2;background:rgba(28,10,32,.97)}
+ #sr-title .foot,#sr-title .spot{display:none}}
+
 `;
+
+// ------------------------------------------------------------------------------------------
+// flight instruments (canvas, CSS px). The horizon is the red sun of the logo: ember sky over ink ground.
+// ------------------------------------------------------------------------------------------
+const FC = { ink: '#1c0a20', cream: '#fff0d6', red: '#ff3b33', dim: 'rgba(255,240,214,.55)', panel: 'rgba(28,10,32,.8)' };
+const flyFont = (px, w = 700) => `${w} ${px}px "Barlow Condensed","Arial Narrow",Arial,sans-serif`;
+const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'];
+// attitude disc of radius r at the origin; k = px per radian of pitch
+function drawHorizon(c, r, pitch, bank, k, ladder) {
+  c.save();
+  c.beginPath(); c.arc(0, 0, r, 0, TAU); c.clip();
+  c.rotate(-bank);
+  const y = clamp(pitch, -1.2, 1.2) * k;
+  const g = c.createLinearGradient(0, y - r * 1.6, 0, y); g.addColorStop(0, '#c41a3a'); g.addColorStop(0.6, '#ff3f33'); g.addColorStop(1, '#ff9a4a');
+  c.fillStyle = g; c.fillRect(-r * 2, -r * 4, r * 4, r * 4 + y);
+  c.fillStyle = '#33143a'; c.fillRect(-r * 2, y, r * 4, r * 4);
+  c.fillStyle = FC.cream; c.fillRect(-r * 2, y - 1, r * 4, 2);
+  if (ladder) {
+    c.font = flyFont(11); c.textAlign = 'left'; c.textBaseline = 'middle'; c.lineWidth = 1.5; c.strokeStyle = c.fillStyle = 'rgba(255,240,214,.85)';
+    for (let d = -60; d <= 60; d += 10) {
+      if (!d) continue;
+      const yy = y - d * Math.PI / 180 * k; if (Math.abs(yy) > r * 0.74) continue;
+      const w = d % 20 ? 10 : 19;
+      c.beginPath(); c.moveTo(-w, yy); c.lineTo(w, yy); c.stroke();
+      if (d % 20 === 0) c.fillText(Math.abs(d), w + 4, yy);
+    }
+  }
+  c.restore();
+  // fixed aircraft symbol: spread wings of a heron
+  c.lineCap = 'round'; c.lineJoin = 'round';
+  c.beginPath(); c.moveTo(-r * 0.56, 0); c.lineTo(-r * 0.2, 0); c.lineTo(0, r * 0.13); c.lineTo(r * 0.2, 0); c.lineTo(r * 0.56, 0);
+  c.strokeStyle = FC.ink; c.lineWidth = r * 0.11; c.stroke(); c.strokeStyle = '#ffd36b'; c.lineWidth = r * 0.055; c.stroke();
+  c.lineCap = 'butt';
+}
+function drawTape(c, x, y, w, h, val, step, big, px, left, red) {
+  c.save();
+  c.fillStyle = FC.panel; c.fillRect(x, y, w, h);
+  c.beginPath(); c.rect(x, y, w, h); c.clip();
+  const mid = y + h / 2, edge = left ? x + w : x, dir = left ? -1 : 1;
+  if (red > 0) { const yy = mid - (red - val) * px; c.fillStyle = 'rgba(255,45,62,.75)'; c.fillRect(left ? x + w - 5 : x, yy, 5, h * 4); }
+  c.strokeStyle = FC.dim; c.fillStyle = FC.dim; c.lineWidth = 1.5; c.font = flyFont(13, 600); c.textBaseline = 'middle'; c.textAlign = left ? 'right' : 'left';
+  const n0 = Math.max(0, Math.floor((val - h / 2 / px) / step)), n1 = Math.ceil((val + h / 2 / px) / step);
+  c.beginPath();
+  for (let n = n0; n <= n1; n++) {
+    const yy = mid - (n * step - val) * px, b = (n * step) % big === 0;
+    c.moveTo(edge, yy); c.lineTo(edge + dir * (b ? 9 : 5), yy);
+    if (b && Math.abs(yy - mid) > 17) c.fillText(n * step, edge + dir * 13, yy + 0.5);
+  }
+  c.stroke(); c.restore();
+  // value window
+  c.fillStyle = FC.cream; c.beginPath();
+  c.moveTo(edge, mid - 14); c.lineTo(edge + dir * w, mid - 14); c.lineTo(edge + dir * w, mid + 14); c.lineTo(edge, mid + 14); c.lineTo(edge - dir * 6, mid); c.closePath(); c.fill();
+  c.fillStyle = FC.ink; c.font = flyFont(24); c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(Math.round(val), x + w / 2, mid + 1);
+}
+function drawFlight(c, W, H, o) {
+  const cx = W / 2, cy = 122, r = 76, tw = 62, th = 152, ty = cy - th / 2;
+  // heading strip
+  const hw = 176, hx = cx - hw / 2, deg = ((180 - o.heading * 180 / Math.PI) % 360 + 360) % 360, k = 1.5;
+  c.save();
+  c.fillStyle = FC.panel; c.fillRect(hx, 4, hw, 26); c.beginPath(); c.rect(hx, 4, hw, 26); c.clip();
+  c.textAlign = 'center'; c.textBaseline = 'middle';
+  for (let d = Math.ceil((deg - 65) / 15) * 15; d <= deg + 65; d += 15) {
+    const x = cx + (d - deg) * k, m = ((d % 360) + 360) % 360;
+    if (m % 45 === 0) { c.fillStyle = m === 0 ? '#ff8a5a' : FC.cream; c.font = flyFont(m % 90 ? 14 : 18); c.fillText(COMPASS[m / 45], x, 18); } else { c.fillStyle = FC.dim; c.fillRect(x - 0.75, 14, 1.5, 7); }
+  }
+  c.restore();
+  if (o.tgt) { // bearing of the objective
+    const x = cx + clamp(-o.tgt.brg * 180 / Math.PI * k, -hw / 2 + 6, hw / 2 - 6);
+    c.fillStyle = o.tgt.col; c.strokeStyle = FC.ink; c.lineWidth = 1.5; c.beginPath(); c.moveTo(x, 34); c.lineTo(x - 7, 25); c.lineTo(x + 7, 25); c.closePath(); c.fill(); c.stroke();
+  } else { c.fillStyle = FC.cream; c.beginPath(); c.moveTo(cx, 34); c.lineTo(cx - 5, 28); c.lineTo(cx + 5, 28); c.fill(); }
+  // attitude
+  c.save(); c.translate(cx, cy);
+  c.beginPath(); c.arc(0, 0, r + 5, 0, TAU); c.fillStyle = FC.panel; c.fill();
+  drawHorizon(c, r, o.pitch, o.bank, 108, true);
+  c.strokeStyle = FC.cream; c.lineWidth = 2;
+  for (const d of [-60, -45, -30, -20, -10, 0, 10, 20, 30, 45, 60]) { const a = d * Math.PI / 180 - Math.PI / 2, l = d % 30 ? 5 : 9; c.beginPath(); c.moveTo(Math.cos(a) * r, Math.sin(a) * r); c.lineTo(Math.cos(a) * (r - l), Math.sin(a) * (r - l)); c.stroke(); }
+  c.rotate(-clamp(o.bank, -1.15, 1.15)); c.fillStyle = '#ffd36b'; c.beginPath(); c.moveTo(0, -r + 10); c.lineTo(-6, -r + 20); c.lineTo(6, -r + 20); c.closePath(); c.fill();
+  c.restore();
+  // speed and height
+  drawTape(c, 6, ty, tw, th, o.kmh, 10, 50, 0.78, true, o.kind === 'plane' ? o.stall : 0);
+  drawTape(c, W - 6 - tw, ty, tw, th, o.alt, 10, 50, 0.78, false, 0);
+  if (o.tgt?.y != null) { const y = clamp(cy - (o.tgt.y - o.alt) * 0.78, ty + 5, ty + th - 5), x = W - 6 - tw; c.fillStyle = o.tgt.col; c.beginPath(); c.moveTo(x + 11, y); c.lineTo(x, y - 7); c.lineTo(x, y + 7); c.closePath(); c.fill(); }
+  c.font = flyFont(13, 600); c.fillStyle = FC.cream; c.textBaseline = 'alphabetic'; c.shadowColor = '#1c0a20'; c.shadowBlur = 4;
+  c.textAlign = 'center'; c.fillText('km/h', 6 + tw / 2, ty - 5); c.fillText('altura m', W - 6 - tw / 2, ty - 5);
+  // climb: a bar that grows from the middle of the height tape
+  const vy = clamp(o.vy, -15, 15), vh = vy / 15 * (th / 2 - 4);
+  c.shadowBlur = 0; c.fillStyle = 'rgba(28,10,32,.6)'; c.fillRect(W - 4, ty, 4, th); c.fillStyle = vy < -8 ? FC.red : '#ffc46b'; c.fillRect(W - 4, Math.min(cy, cy - vh), 4, Math.abs(vh));
+  // power and state of the aircraft
+  const bx = 72, bw = W - 168, by = H - 24;
+  c.fillStyle = FC.panel; c.fillRect(bx, by, bw, 9); c.fillStyle = FC.cream; c.fillRect(bx, by, bw * o.thr, 9);
+  c.fillStyle = 'rgba(28,10,32,.8)'; c.fillRect(bx, by + 11, bw, 4); c.fillStyle = o.hp < 0.3 ? FC.red : '#ffc46b'; c.fillRect(bx, by + 11, bw * o.hp, 4);
+  c.shadowBlur = 4; c.fillStyle = FC.cream; c.font = flyFont(14, 600); c.textBaseline = 'middle';
+  c.textAlign = 'left'; c.fillText(o.kind === 'heli' ? 'Colectivo' : 'Potencia', 8, by + 6); c.textAlign = 'right';
+  c.fillText(o.agl < 120 && o.agl > 0.5 ? `Suelo ${Math.round(o.agl)} m` : o.name, W - 2, by + 6);
+  c.shadowBlur = 0;
+}
+// phones: horizon, speed and height in one strip next to the radar
+function drawFlightSmall(c, W, H, o) {
+  c.fillStyle = FC.panel; c.beginPath(); c.moveTo(33, 0); c.lineTo(W, 0); c.lineTo(W, H); c.lineTo(33, H); c.arc(33, 33, 33, Math.PI / 2, -Math.PI / 2); c.fill();
+  c.save(); c.translate(33, 33); drawHorizon(c, 28, o.pitch, o.bank, 40, false); c.restore();
+  c.fillStyle = FC.cream; c.textBaseline = 'alphabetic'; c.textAlign = 'center';
+  c.font = flyFont(26); c.fillStyle = o.kind === 'plane' && o.kmh < o.stall ? '#ff8a7a' : FC.cream; c.fillText(Math.round(o.kmh), 96, 28); c.fillStyle = FC.cream; c.fillText(Math.round(o.alt), 150, 28);
+  c.font = flyFont(12, 600); c.fillStyle = FC.dim; c.fillText('km/h', 96, 42); c.fillText('altura m', 150, 42);
+  c.fillStyle = o.vy < -8 ? FC.red : '#ffc46b'; const up = Math.abs(o.vy) > 0.6 ? Math.sign(o.vy) : 0;
+  if (up) { c.beginPath(); c.moveTo(178, 22 - up * 6); c.lineTo(173, 22 + up * 3); c.lineTo(183, 22 + up * 3); c.fill(); }
+  c.fillStyle = 'rgba(255,240,214,.2)'; c.fillRect(70, 50, 106, 6); c.fillStyle = FC.cream; c.fillRect(70, 50, 106 * o.thr, 6);
+  c.fillStyle = o.hp < 0.3 ? FC.red : '#ffc46b'; c.fillRect(70, 58, 106 * o.hp, 3);
+}
+// parachute and free fall: height over whatever is below, and how fast it comes
+function drawAltimeter(c, W, H, o) {
+  const v = Math.max(0, -o.vy), col = v < 3.4 ? '#5df08a' : v < 7 ? '#ffc46b' : FC.red, word = !o.open ? 'Caída libre' : v < 3.4 ? 'Aterrizaje suave' : v < 7 ? 'Descenso normal' : 'Demasiado rápido';
+  const D = o.small ? { t: 14, n: 30, x: W / 2, y1: 30, y2: 50 } : { t: 17, n: 60, x: W / 2, y1: 70, y2: 100 };
+  c.fillStyle = FC.panel; c.fillRect(0, 0, W, H);
+  c.textAlign = 'center'; c.textBaseline = 'alphabetic'; c.fillStyle = FC.cream; c.font = flyFont(D.n); c.fillText(`${Math.round(o.alt)} m`, D.x, D.y1);
+  c.font = flyFont(D.t, 600); c.fillText(`${v.toFixed(0)} m/s · ${word}`, D.x, D.y2, W - 16);
+  const y = H - (o.small ? 9 : 26), w = W - 24;
+  c.fillStyle = 'rgba(255,240,214,.2)'; c.fillRect(12, y, w, o.small ? 4 : 10); c.fillStyle = col; c.fillRect(12, y, w * clamp(v / 14, 0.03, 1), o.small ? 4 : 10);
+}
 
 // ------------------------------------------------------------------------------------------
 // small reusable keyboard/mouse menu list
@@ -740,7 +974,7 @@ class MenuList {
     this.rows = this.items.map((it, i) => {
       const row = document.createElement('div');
       row.className = 'sr-item';
-      row.innerHTML = `<span class="lbl">${esc(it.label)}</span><span class="val"></span>`;
+      row.innerHTML = `<span class="lbl">${esc(it.label)}${it.sub ? `<small>${esc(it.sub)}</small>` : ''}</span><span class="val"></span>`;
       row.addEventListener('mouseenter', () => { if (!it.disabled?.()) this.select(i, true); });
       row.addEventListener('click', (e) => {
         if (it.disabled?.()) return;
@@ -884,12 +1118,15 @@ export class HUD {
     style.textContent = CSS;
     document.head.appendChild(style);
     this.touch = TOUCH = !!(G.input?.touch?.active || matchMedia('(pointer: coarse)').matches);
+    DEV = G.input?.device || (TOUCH ? 'touch' : 'kb');
     if (this.touch) this.root.classList.add('touch');
     this._build();
     this._buildRadarBase();
     this._bindEvents();
     this._setupTitle();
     this._setupPause();
+    this._onDevice(true);
+    this._applySubSize();
     this._resize();
     addEventListener('resize', () => this._resize());
     addEventListener('keydown', (e) => this._onKey(e), true);
@@ -925,21 +1162,19 @@ export class HUD {
     const R = this.root;
     R.innerHTML = `
 <svg width="0" height="0" style="position:absolute"><defs>
-  <linearGradient id="srStarGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff2b0"/><stop offset=".5" stop-color="#ffb347"/><stop offset="1" stop-color="#ff3d8b"/></linearGradient>
   <linearGradient id="srSpdGrad" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#2de2e6"/><stop offset=".6" stop-color="#ff7a3d"/><stop offset="1" stop-color="#ff3d8b"/></linearGradient>
 </defs></svg>
 <div id="sr-cine" class="sr-layer"><div class="lb t"></div><div class="lb b"></div></div>
 <div id="sr-game" class="sr-layer">
   <div id="sr-flash"></div><div id="sr-lowhp"></div>
-  <div id="sr-radar" class="sr-hide-dead sr-hide-cut"><div class="ring"><canvas></canvas><div class="gloss"></div></div>
+  <div id="sr-radar" class="sr-hide-dead sr-hide-cut">
+    <div id="sr-purse"><div id="sr-money" class="sr-ts"><span class="cur">$</span><span class="v">0</span></div><div id="sr-clock" class="sr-ts"><svg viewBox="0 0 24 24"></svg><span>00:00</span></div></div>
+    <div class="ring"><div id="sr-stars" class="none"></div><canvas></canvas><div class="gloss"></div></div>
     <div class="bars"><div class="bar hp"><i class="lag"></i><i class="v"></i></div><div class="bar ar"><i class="lag"></i><i class="v"></i></div></div>
     <div class="zone sr-ts"></div></div>
   <div id="sr-tr" class="sr-hide-dead sr-hide-cut">
-    <div id="sr-clock" class="sr-ts"><svg viewBox="0 0 24 24"></svg><span>00:00</span></div>
     <div id="sr-weapon" class="sr-panel"><svg viewBox="0 0 120 48"></svg><div class="ammo sr-ts"></div></div>
     <div id="sr-slots" class="hide"></div>
-    <div id="sr-money" class="sr-ts"><span class="cur">$</span><span class="v">0</span></div>
-    <div id="sr-stars" class="none"></div>
     <div id="sr-chat"><div class="t"></div><svg viewBox="0 0 24 24"><path d="M6 7h13a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zm1-1l9-4 .6 1.4L10 6zM15.5 10.5a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM6 10h5v1.6H6zm0 3h5v1.6H6z"/></svg></div>
   </div>
   <div id="sr-help" class="sr-panel sr-hide-cut"></div>
@@ -950,23 +1185,25 @@ export class HUD {
   <div id="sr-hit"><i></i><i></i><i></i><i></i></div>
   <div id="sr-loc" class="sr-hide-dead sr-hide-cut sr-ts"><div class="d"></div><div class="s"></div></div>
   <div id="sr-speedo" class="sr-hide-dead sr-hide-cut"></div>
+  <canvas id="sr-fly" class="sr-hide-dead sr-hide-cut"></canvas>
+  <div id="sr-warn" class="sr-hide-dead sr-hide-cut"></div>
   <div id="sr-obj" class="sr-panel off sr-hide-dead sr-hide-cut"><span class="dia"></span><span class="txt"></span><span class="dist"></span></div>
   <div id="sr-sub" class="off sr-ts"></div>
-  <div id="sr-skip">${TOUCH ? '<span>Toca para saltar</span><b>»</b>' : '<kbd>Intro</kbd><span>Saltar escena</span>'}</div>
+  <div id="sr-skip"></div>
   <div id="sr-fps"></div>
 </div>
 <div id="sr-big"><div class="lb t"></div><div class="lb b"></div><div class="band"><div class="title"></div><div class="rule"></div><div class="sub"></div></div></div>
 <div id="sr-shop" class="ui"><div class="hd"><h2></h2><p></p><button class="sr-x" aria-label="Salir">✕</button></div><div class="body"><ul></ul><div class="info"></div><div class="more up">▲</div><div class="more dn">▼</div></div>
-  <div class="ft"><span>${TOUCH ? 'Toca un artículo para verlo · otra vez o <b>Comprar</b> para comprarlo' : '<kbd>↑</kbd><kbd>↓</kbd> Elegir · <kbd>Intro</kbd> Comprar · <kbd>Esc</kbd> Salir'}</span><span class="m"></span></div></div>
+  <div class="ft"><span class="k"></span><span class="m"></span></div></div>
 <div id="sr-map" class="ui"><canvas></canvas>
   <div class="top"><div class="ttl"><h2>PUERTO PALMERA</h2><p>Mapa de la ciudad</p></div><div class="meta"><div class="sr-prog prog"></div><div class="cursor"></div></div><button class="sr-x" aria-label="Cerrar mapa">✕</button></div>
   <div class="legend sr-panel"></div>
   ${TOUCH ? '<div class="zbtns"><button data-z="in" aria-label="Acercar">+</button><button data-z="out" aria-label="Alejar">−</button><button data-z="me" aria-label="Centrar en ti">◎</button></div>' : ''}
-  <div class="help">${TOUCH ? '<span>Arrastra para mover</span><span>Pellizca o <b>+</b>/<b>−</b> zoom</span><span>Mantén pulsado para marcar destino</span><span><b>◎</b> centrar en ti</span><span><b>✕</b> cerrar</span>'
-    : '<span><kbd>Arrastrar</kbd>/<kbd>WASD</kbd> mover</span><span><kbd>Rueda</kbd> zoom</span><span><kbd>Clic der.</kbd> marcar destino</span><span><kbd>Espacio</kbd> centrar en ti</span><span><kbd>Tab</kbd> coleccionables</span><span><kbd>L</kbd> leyenda</span><span><kbd>M</kbd>/<kbd>Esc</kbd> cerrar</span>'}</div>
+  <div class="help"></div>
 </div>
 <div id="sr-pause" class="ui"></div>
-<div id="sr-title" class="ui"></div>`;
+<div id="sr-title" class="ui"></div>
+<div id="sr-iris"><i></i></div>`;
     const $ = (s) => R.querySelector(s);
     this.el = {
       game: $('#sr-game'), radar: $('#sr-radar'), radarCanvas: $('#sr-radar canvas'), hpBar: $('#sr-radar .bar.hp'), arBar: $('#sr-radar .bar.ar'),
@@ -981,10 +1218,17 @@ export class HUD {
       flash: $('#sr-flash'), lowhp: $('#sr-lowhp'), big: $('#sr-big'), bigTitle: $('#sr-big .title'), bigSub: $('#sr-big .sub'),
       shop: $('#sr-shop'), map: $('#sr-map'), mapCanvas: $('#sr-map canvas'), mapLegend: $('#sr-map .legend'), mapCursor: $('#sr-map .cursor'), mapTop: $('#sr-map .top'), mapHelp: $('#sr-map .help'),
       pause: $('#sr-pause'), title: $('#sr-title'), fps: $('#sr-fps'),
+      fly: $('#sr-fly'), warn: $('#sr-warn'), iris: $('#sr-iris'), shopKeys: $('#sr-shop .ft .k'),
     };
-    // stars
-    this.el.stars.innerHTML = Array.from({ length: 5 }, () => `<svg class="s" viewBox="0 0 24 24"><path d="${STAR_PATH}"/></svg>`).join('');
-    this._starEls = [...this.el.stars.children];
+    // wanted level: the radar is our red sun and every level lights three more of its rays, from left to right over the top
+    let rays = '';
+    for (let l = 0; l < 5; l++) {
+      let d = '';
+      for (let k = 0; k < 3; k++) { const a = (-116 + (l * 3 + k) * 232 / 14 - 90) * Math.PI / 180, w = 0.052, r0 = 51.4, r1 = k === 1 ? 58.6 : 56.8, q = (e, R) => `${(60 + Math.cos(e) * R).toFixed(2)} ${(60 + Math.sin(e) * R).toFixed(2)}`; d += `M${q(a - w, r0)}L${q(a, r1)}L${q(a + w, r0)}Z`; }
+      rays += `<g class="s"><path d="${d}"/></g>`;
+    }
+    this.el.stars.innerHTML = `<svg viewBox="0 0 120 120">${rays}</svg>`;
+    this._starEls = [...this.el.stars.querySelectorAll('.s')];
     // speedometer
     this._buildSpeedo();
     this.radarCtx = this.el.radarCanvas.getContext('2d');
@@ -1029,13 +1273,27 @@ export class HUD {
     ev.on('ready', () => { this._refreshTitle(); if (!this.roadsDrawn) this._buildRadarBase(); });
     ev.on('radio', (e) => this._showRadio(e?.name || 'Radio', e?.genre, e?.index));
     ev.on('player:enteredVehicle', (e) => {
-      this._tutorial('car', TOUCH ? 'Joystick: arriba acelera, abajo frena, a los lados gira · [SALTO] freno de mano · [COCHE] salir'
-        : '[W]/[S] acelerar y frenar · [Espacio] freno de mano · [R] emisora · [C] cámara · [F] salir', 5500, 1.2, () => !!this.G.player?.vehicle);
+      if (e?.v?.air || this.G.player?.passenger) return; // aircraft.js shows its own help; a passenger drives nothing
+      this._tutorial('car', DEV === 'touch' ? 'Joystick: arriba acelera, abajo frena, a los lados gira · [FRENO M.] freno de mano · [COCHE] salir'
+        : '[W]/[S] acelerar y frenar · [Espacio] freno de mano · [R] emisora · [C] cámara y vista interior · [F] salir', 6500, 1.2, () => !!this.G.player?.vehicle && !this.G.player.passenger);
     });
     ev.on('player:respawned', () => { this.el.lowhp.classList.remove('on'); document.body.classList.remove('sr-lowhp'); this._lastHealth = null; });
     ev.on('player:died', () => this._closeShop(true));
     ev.on('player:busted', () => this._closeShop(true));
     ev.on('combat:hit', (e) => this.hitMarker(!!e?.kill));
+    ev.on('input:device', () => this._onDevice());
+    ev.on('input:pad', (e) => {
+      const live = G.state.phase === 'playing' || G.state.phase === 'cutscene';
+      if (e?.on) this.notify('Mando conectado', 2200);
+      else { this.notify('Mando desconectado', 2600); if (e?.used && live && G.autoPause) G.setPhase?.('paused'); }
+    });
+    ev.on('space', () => { this._zoneT = 0; });
+    // controller vibration
+    const mine = (e) => e?.byPlayer || e?.shooter === 'player';
+    ev.on('shot', (e) => { if (mine(e)) G.input?.rumble?.(0.22, 60); });
+    ev.on('prop:broken', (e) => { if (mine(e)) G.input?.rumble?.(0.45, 130); });
+    ev.on('vehicle:exploded', (e) => { const a = e?.v?.position, b = G.player?.position; if (a && b && a.distanceTo(b) < 45) G.input?.rumble?.(1, 420); });
+    ev.on('aircraft:landed', (e) => { if (e?.v && e.v === G.player?.vehicle) G.input?.rumble?.(clamp(Math.abs(e.vy || 0) / 7, 0.15, 1), 200); });
   }
 
   _resize() {
@@ -1058,20 +1316,21 @@ export class HUD {
     const W = this.G.world;
     if (!W || !W.roads || !W.roads.length) return;
     const K = this.G.settings?.quality === 'low' ? 1 : 1.5;
-    const S = Math.round(1200 * K);
+    const RW = W.rasterW, RH = W.rasterH, OX = W.rasterOX, OZ = W.rasterOZ; // world extents (world.bounds)
+    const SW = Math.round(RW * K), SH = Math.round(RH * K);
     const c = document.createElement('canvas');
-    c.width = c.height = S;
+    c.width = SW; c.height = SH;
     const ctx = c.getContext('2d');
     // 1) raster ground classes
     const R = W.raster;
-    ctx.fillStyle = '#231d33'; ctx.fillRect(0, 0, S, S);
-    if (R && R.length === 1440000) {
-      const raw = document.createElement('canvas'); raw.width = raw.height = 1200;
+    ctx.fillStyle = '#231d33'; ctx.fillRect(0, 0, SW, SH);
+    if (R && R.length === RW * RH) {
+      const raw = document.createElement('canvas'); raw.width = RW; raw.height = RH;
       const rctx = raw.getContext('2d');
-      const img = rctx.createImageData(1200, 1200);
+      const img = rctx.createImageData(RW, RH);
       const d = img.data;
       const pal = [
-        [35, 29, 51], [88, 82, 110], [56, 50, 74], [150, 124, 84], [24, 84, 122], [38, 74, 52], [35, 29, 51], [96, 80, 64],
+        [35, 29, 51], [88, 82, 110], [56, 50, 74], [150, 124, 84], [24, 84, 122], [38, 74, 52], [35, 29, 51], [96, 80, 64], [104, 104, 118],
       ];
       for (let i = 0, j = 0; i < R.length; i++, j += 4) {
         const p = pal[R[i]] || pal[0];
@@ -1079,43 +1338,43 @@ export class HUD {
       }
       rctx.putImageData(img, 0, 0);
       ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(raw, 0, 0, S, S);
+      ctx.drawImage(raw, 0, 0, SW, SH);
       ctx.imageSmoothingEnabled = true;
     } else {
-      ctx.fillStyle = '#18547a'; ctx.fillRect((470 + 600) * K, 0, S, S);
-      ctx.fillStyle = '#967c54'; ctx.fillRect((402 + 600) * K, 0, 68 * K, S);
+      ctx.fillStyle = '#18547a'; ctx.fillRect((470 + OX) * K, 0, SW, SH);
+      ctx.fillStyle = '#967c54'; ctx.fillRect((402 + OX) * K, 0, 68 * K, SH);
     }
     // pond (not in raster)
     if (W.pond) {
       ctx.fillStyle = '#18547a';
-      ctx.beginPath(); ctx.ellipse((W.pond.x + 600) * K, (W.pond.z + 600) * K, W.pond.rx * K, W.pond.rz * K, 0, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.ellipse((W.pond.x + OX) * K, (W.pond.z + OZ) * K, W.pond.rx * K, W.pond.rz * K, 0, 0, TAU); ctx.fill();
     }
     // 2) buildings
     ctx.fillStyle = '#3c3454'; ctx.strokeStyle = '#4c4368'; ctx.lineWidth = 1;
     for (const b of W.colliders || []) {
       const w = (b.maxX - b.minX), h = (b.maxZ - b.minZ);
-      if (w * h < 4) continue;
-      ctx.fillRect((b.minX + 600) * K, (b.minZ + 600) * K, w * K, h * K);
+      if (w * h < 4 || b.dyn || b.y0 > 3 || b.tag === 'limit') continue;
+      ctx.fillRect((b.minX + OX) * K, (b.minZ + OZ) * K, w * K, h * K);
     }
     for (const b of W.colliders || []) {
       const w = (b.maxX - b.minX), h = (b.maxZ - b.minZ);
-      if (w * h < 30) continue;
-      ctx.strokeRect((b.minX + 600) * K + 0.5, (b.minZ + 600) * K + 0.5, w * K - 1, h * K - 1);
+      if (w * h < 30 || b.dyn || b.y0 > 3 || b.tag === 'limit') continue;
+      ctx.strokeRect((b.minX + OX) * K + 0.5, (b.minZ + OZ) * K + 0.5, w * K - 1, h * K - 1);
     }
     // 3) roads (vector, crisp)
     ctx.fillStyle = '#6a6484';
     for (const r of W.roads) {
       const hw = (r.width || 12) / 2;
       const x0 = Math.min(r.ax, r.bx) - hw, x1 = Math.max(r.ax, r.bx) + hw, z0 = Math.min(r.az, r.bz) - hw, z1 = Math.max(r.az, r.bz) + hw;
-      ctx.fillRect((x0 + 600) * K, (z0 + 600) * K, (x1 - x0) * K, (z1 - z0) * K);
+      ctx.fillRect((x0 + OX) * K, (z0 + OZ) * K, (x1 - x0) * K, (z1 - z0) * K);
     }
     // centre lines on big roads
     ctx.fillStyle = 'rgba(255,214,140,.35)';
     for (const r of W.roads) {
       if ((r.width || 12) < 17) continue;
       const x0 = Math.min(r.ax, r.bx), x1 = Math.max(r.ax, r.bx), z0 = Math.min(r.az, r.bz), z1 = Math.max(r.az, r.bz);
-      if (x1 - x0 > z1 - z0) ctx.fillRect((x0 + 600) * K, (z0 + 600) * K - 0.6 * K, (x1 - x0) * K, 1.2 * K);
-      else ctx.fillRect((x0 + 600) * K - 0.6 * K, (z0 + 600) * K, 1.2 * K, (z1 - z0) * K);
+      if (x1 - x0 > z1 - z0) ctx.fillRect((x0 + OX) * K, (z0 + OZ) * K - 0.6 * K, (x1 - x0) * K, 1.2 * K);
+      else ctx.fillRect((x0 + OX) * K - 0.6 * K, (z0 + OZ) * K, 1.2 * K, (z1 - z0) * K);
     }
     this.base = c; this.baseK = K; this.roadsDrawn = true;
     this._map.dirty = true;
@@ -1124,20 +1383,28 @@ export class HUD {
   // ---------------------------------------------------------------- title screen
   _setupTitle() {
     const T = this.el.title;
+    // the mark is the one of the loading screen (index.html), copied with its own gradient ids: it stays in place while
+    // the loading screen fades and the city appears behind it
+    const brand = (document.querySelector('#loading .sr-brand')?.outerHTML || '<div class="sr-brand"><h1>SOL ROJO</h1></div>').replace(/\bsl(c|g\d)\b/g, 'st$1');
     T.innerHTML = `
-<div class="shade"></div><div class="scan"></div>
-<div class="logo">${logoSVG()}<div class="sub">PUERTO PALMERA</div><div class="tag">La ciudad nunca duerme. Tú tampoco.</div></div>
+<div class="shade"></div><div class="halo"></div><div class="grain"></div>
+${brand}
 <div class="menuwrap"><div class="sr-menu"></div></div>
+<div class="confirm"><h3>¿Empezar de cero?</h3><p>Se borrará tu partida guardada: la historia, el dinero y las armas.</p><div class="sr-menu"></div></div>
+<div class="foot sr-foot"></div>
+<div class="spot off"><b></b><span></span></div>
 <div class="panel sr-panel" data-p="controls"></div>
-<div class="panel sr-panel" data-p="settings"><h3>AJUSTES</h3><div class="sr-menu"></div><div class="sr-note-s q"></div></div>
-<div class="confirm sr-panel"><h3>¿EMPEZAR DE CERO?</h3><p>Se sobrescribirá tu partida guardada: perderás el progreso de la historia, el dinero y las armas.</p><div class="sr-menu"></div></div>
-<div class="press">${TOUCH ? 'Toca para empezar' : 'Pulsa <kbd>Intro</kbd> para empezar'}</div>
-<div class="foot"><span>${TOUCH ? 'Toca una opción para elegirla' : '↑ ↓ Navegar · Intro Elegir'}</span><span>v1.0 · Hecho en el navegador</span></div>`;
-    // touch: "Toca para empezar" - a tap on the background (not on a menu / panel) picks the highlighted option
-    if (TOUCH) T.addEventListener('click', (e) => {
-      if (this.G.state.phase !== 'title' || e.target.closest('.sr-menu, .panel, .confirm, button, a')) return;
-      if (this._titlePanel) { if (this._titlePanel !== 'confirm') { this._titleShow(null); this._uiSound('back'); } return; }
-      this.titleMenu.activate(0);
+<div class="panel sr-panel" data-p="settings"><h3>Ajustes</h3><div class="sr-menu"></div><div class="sr-note-s q"></div></div>`;
+    // printed-paper grain: one small tile
+    const g = document.createElement('canvas'); g.width = g.height = 128;
+    const gx = g.getContext('2d'), im = gx.createImageData(128, 128);
+    for (let i = 0; i < im.data.length; i += 4) { const v = Math.random() * 255; im.data[i] = im.data[i + 1] = im.data[i + 2] = v; im.data[i + 3] = 26; }
+    gx.putImageData(im, 0, 0);
+    T.querySelector('.grain').style.background = `url(${g.toDataURL()})`;
+    // a tap outside an open panel closes it
+    T.addEventListener('click', (e) => {
+      if (this.G.state.phase !== 'title' || !this._titlePanel || this._titlePanel === 'confirm' || e.target.closest('.sr-menu, .panel, .confirm, button, a')) return;
+      this._titleShow(null); this._uiSound('back');
     });
     this.titleMenu = new MenuList(T.querySelector('.menuwrap .sr-menu'), this);
     this.titleSettings = new MenuList(T.querySelector('[data-p=settings] .sr-menu'), this);
@@ -1146,15 +1413,54 @@ export class HUD {
       { label: 'Cancelar', action: () => { this._titleShow(null); this._uiSound('back'); } },
       { label: 'Sí, nueva partida', action: () => { this._titleShow(null); this._startGame(false, true); } },
     ]);
-    T.querySelector('[data-p=controls]').innerHTML = this._controlsHTML();
     this._titlePanel = null;
+    this._titleShots();
     this._refreshTitle();
+  }
+  // The city behind the menu, always at dusk: the bay with the towers, La Medusa with its sign on and the runway into the sunset. All
+  // three lenses stay on the sea side, so the blends between them pass over water and beach. The subject is on the right: the mark and
+  // the menu cover the left.
+  _titleShots() {
+    const rig = this.G.cameraRig;
+    if (!rig || rig.titleShots) return;
+    const u = (t, i) => ((t - i * 18 + 27) % 54 + 54) % 54 - 27;   // seconds since shot i began (negative while it blends in)
+    rig.titleShots = [
+      (t, pos, look) => { const k = u(t, 0); pos.set(640 - k * 1.2, 26 - k * 0.35, 40 - k * 2.4); look.set(0, 60, 130 - k * 2.4); },
+      (t, pos, look) => { const k = u(t, 1); pos.set(400.5 - k * 0.08, 3 + k * 0.05, 696 - k * 0.7); look.set(362, 9.6, 694 - k * 0.45); },
+      (t, pos, look) => { const k = u(t, 2); pos.set(466 - k * 0.9, 9 - k * 0.12, 1034 - k * 0.5); look.set(0, 16, 962 - k * 1.5); },
+    ];
+  }
+  // nothing but the world runs behind the title, so the front of the club gets its light and its beat from here
+  _titleNeon() {
+    const G = this.G, u = G.club?.outdoor?.u; if (!u?.uOnF) return;
+    const b = (this._duskT || 0) * 2.03; u.uOnF.value = 1; u.uNight.value = clamp(G.world?.nightFactor ?? 1, 0, 1); u.uB.value = b; u.uPulse.value = Math.exp(-(b % 1) * 3.2);
+  }
+  // the clock of the title screen is only for show: the game's own hour comes back when it is left
+  _titleClock(on) {
+    const T = this.G.time;
+    if (on && this._gameHour === undefined) this._gameHour = T.hour;
+    else if (!on && this._gameHour !== undefined) { T.hour = this._gameHour; this._gameHour = undefined; }
+  }
+  // one line about the saved game: next mission, money, when it was saved. Old saves have no date.
+  _saveInfo() {
+    let d = null;
+    try { d = JSON.parse(localStorage.getItem('solrojo.save.v1') || 'null'); } catch (e) { return ''; }
+    if (!d) return '';
+    const i = d.missions?.storyIndex | 0, out = [];
+    out.push(STORY_TITLES[i] ? `Misión ${i + 1}: ${STORY_TITLES[i]}` : 'Historia completada');
+    if (Number.isFinite(d.money)) out.push(formatMoney(d.money));
+    if (Number.isFinite(d.savedAt)) {
+      const t = new Date(d.savedAt), day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+      const ago = Math.round((day(new Date()) - day(t)) / 864e5), hm = pad2(t.getHours()) + ':' + pad2(t.getMinutes());
+      out.push(ago === 0 ? `hoy, ${hm}` : ago === 1 ? `ayer, ${hm}` : t.toLocaleDateString('es', { day: 'numeric', month: 'long', ...(t.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) }));
+    }
+    return out.join(' · ');
   }
   _refreshTitle() {
     const G = this.G;
     const has = !!G.hasSave?.();
     this.titleMenu.set([
-      { label: 'Continuar', hidden: () => !has, disabled: () => !has, action: () => this._startGame(true) },
+      { label: 'Continuar', sub: has ? this._saveInfo() : '', hidden: () => !has, disabled: () => !has, action: () => this._startGame(true) },
       { label: 'Nueva partida', action: () => this._startGame(false) },
       { label: 'Controles', action: () => this._titleShow('controls') },
       { label: 'Ajustes', action: () => this._titleShow('settings') },
@@ -1169,15 +1475,81 @@ export class HUD {
     T.querySelector('.confirm')?.classList.toggle('on', p === 'confirm');
     T.querySelector('.menuwrap').style.visibility = p === 'confirm' ? 'hidden' : '';
     T.classList.toggle('panel-open', p === 'settings' || p === 'controls');
+    if (p === 'controls') this._drawControls(T.querySelector('[data-p=controls]'), () => { this._titleShow(null); this._uiSound('back'); });
     if (p === 'settings') { this.titleSettings.sel = 0; this.titleSettings.refresh(); }
     if (p === 'confirm') { this.titleConfirm.sel = 0; this.titleConfirm.refresh(); }
+    this._drawFeet();
   }
+  // caption of the live picture behind the menu: what the title camera is looking at. The theme music is in audio.js
+  _updateTitle(rdt) {
+    this._titleClock(true);
+    this._duskT = (this._duskT || 0) + rdt;
+    this.G.time.hour = 19.72 - 0.32 * Math.cos((this.G.cameraRig?._titleT ?? this._duskT) * TAU / 54);   // in step with the shots: the bay and the runway at sunset, the club at night
+    this._titleNeon();
+    this._spotT = (this._spotT || 0) - rdt;
+    if (this._spotT > 0) return;
+    this._spotT = 1;
+    const G = this.G, W = G.world, cam = G.camera, el = this.el.title.querySelector('.spot');
+    if (!W?.districtName || !cam) return;
+    const q = cam.quaternion, dx = -2 * (q.x * q.z + q.w * q.y), dy = 2 * (q.w * q.x - q.y * q.z), dz = 2 * (q.x * q.x + q.y * q.y) - 1; // forward
+    const d = clamp(dy < -0.02 ? cam.position.y / -dy : 260, 60, 420), b = W.bounds;
+    const x = clamp(cam.position.x + dx * d, b.x0, b.x1), z = clamp(cam.position.z + dz * d, b.z0, b.z1);
+    const name = W.districtName(x, z) || 'Puerto Palmera', clock = this._clockText();
+    if (name !== this._spotName) {
+      // only a place that stays in view for two looks: the camera crosses several districts while it turns
+      if (this._spotNext !== name && this._spotName) { this._spotNext = name; return; }
+      this._spotName = name; el.classList.add('off');
+      setTimeout(() => { el.querySelector('b').textContent = this._spotName; el.classList.remove('off'); }, this._spotShown ? 600 : 0);
+      this._spotShown = true;
+    }
+    this._spotNext = name;
+    if (clock !== this._spotClock) { this._spotClock = clock; el.querySelector('span').textContent = `Puerto Palmera, ${clock}`; }
+  }
+  _irisOut() {
+    const e = this.el.iris;
+    e.classList.remove('on'); void e.offsetWidth; e.classList.add('on');
+    clearTimeout(this._irisT);
+    this._irisT = setTimeout(() => e.classList.remove('on'), 1000);
+  }
+
+  // ---------------------------------------------------------------- device in use: key caps, hints and help follow it
+  _onDevice(first) {
+    DEV = this.G.input?.device || DEV;
+    this.root.dataset.dev = DEV;
+    this._drawFeet();
+    this._renderLegend();
+    if (first) return;
+    if (this._help.text) this.el.help.innerHTML = fmt(this._help.text);
+    this.el.help.classList.toggle('tap', DEV === 'touch' && /\b(Pulsa|pulsa)\s+\[?Intro\b/.test(this._help.text));
+    if (this.G.state.phase === 'map') this._mapLayout();
+    this._map.dirty = true;
+  }
+  _drawFeet() {
+    const E = this.el, k = kbd, x = (...a) => a.map((s) => `<span>${s}</span>`).join('');
+    const pick = { kb: x(`${k('↑')} ${k('↓')} Elegir`, `${k('Intro')} Aceptar`), pad: x(`${k('Cruceta')} Elegir`, `${k('A')} Aceptar`), touch: x('Toca una opción para elegirla') }[DEV];
+    const back = { kb: x(`${k('Esc')} Volver`), pad: x(`${k('B')} Volver`), touch: '' }[DEV];
+    const page = { kb: `<span class="pg">${k('Re Pág')} ${k('Av Pág')} Desplazar</span>`, pad: `<span class="pg">${k('Stick der.')} Desplazar</span>`, touch: '' }[DEV];
+    const tf = E.title.querySelector('.foot'); if (tf) tf.innerHTML = pick + (this._titlePanel ? back : '');
+    const pf = E.pause.querySelector('.foot'); if (pf) pf.innerHTML = pick + back + page;
+    E.shopKeys.innerHTML = { kb: `${k('↑')} ${k('↓')} Elegir · ${k('Intro')} Aceptar · ${k('Esc')} Salir`, pad: `${k('Cruceta')} Elegir · ${k('A')} Aceptar · ${k('B')} Salir`, touch: 'Toca un artículo para verlo, y otra vez para elegirlo' }[DEV];
+    E.mapHelp.innerHTML = {
+      kb: x(`${k('Arrastrar')} ${k('WASD')} Mover`, `${k('Rueda')} Zoom`, `${k('Clic der.')} Marcar destino`, `${k('Espacio')} Centrar en ti`, `${k('Tab')} Coleccionables`, `${k('L')} Leyenda`, `${k('M')} ${k('Esc')} Cerrar`),
+      pad: x(`${k('Stick izq.')} Mover`, `${k('RT')} ${k('LT')} Zoom`, `${k('A')} Marcar destino`, `${k('Y')} Centrar en ti`, `${k('X')} Coleccionables`, `${k('LB')} Leyenda`, `${k('B')} Cerrar`),
+      touch: x('Arrastra para mover', 'Pellizca o <b>+</b> <b>−</b> para el zoom', 'Mantén pulsado para marcar destino', '<b>◎</b> Centrar en ti'),
+    }[DEV];
+    E.skip.innerHTML = DEV === 'touch' ? '<span>Toca para saltar</span><b>»</b>' : `${k(DEV === 'pad' ? 'A' : 'Intro')}<span>Saltar escena</span>`;
+  }
+  _applySubSize() { this.root.classList.toggle('bigsub', this.G.settings.subSize === 'big'); }
+
   _startGame(cont, confirmed = false) {
     const G = this.G;
     if (this._starting) return;
     // a new game over an existing save asks first
     if (!cont && !confirmed && G.hasSave?.()) { this._titleShow('confirm'); return; }
     this._starting = true;
+    this._titleClock(false);   // before loading or resetting, which set the hour
+    this._irisOut();
+    G.input?.consume?.();   // the A that chose the option must not also make Telmo jump
     setTimeout(() => { this._starting = false; }, 800);
     try { G.audio?.unlock?.(); } catch (e) { /* ignore */ }
     let loaded = false;
@@ -1190,7 +1562,9 @@ export class HUD {
     if (loaded) {
       this.bigMessage('PUERTO PALMERA', 'Partida cargada · ' + this._clockText(), 2600, { color: C.cyan, noDesat: true, noBars: true });
     } else {
-      this._intro();
+      let own = false;
+      try { own = !!(G.intro?.ready && G.intro.start()); } catch (e) { console.error('[hud intro]', e); }
+      if (!own) this._intro();
     }
   }
   // full reset of the game state for "Nueva partida" (the world keeps running behind the title screen, so a
@@ -1239,7 +1613,7 @@ export class HUD {
       });
       // runs when the call ends or is cut short (e.g. the player walks into Mission 1 during the call)
       // The movement hint is only for a player who is still standing around: not once a mission / cutscene has started
-      // (walking into Mission 1 during the call cuts it short) or Nico is driving, and not if he already walked off.
+      // (walking into Mission 1 during the call cuts it short) or Telmo is driving, and not if he already walked off.
       const sp = G.player?.position ? { x: G.player.position.x, z: G.player.position.z } : null;
       const idle = () => {
         const M = G.missions, P = G.player;
@@ -1249,8 +1623,8 @@ export class HUD {
       if (last) last.onEnd = () => {
         G.events?.emit?.('intro:done', {});
         if (!idle()) return;
-        this._tutorial('move', TOUCH ? 'Mueve el {joystick} para andar, arrastra en la parte derecha de la pantalla para mirar y mantén [CORRER] para correr. El botón de arriba a la derecha abre el {mapa}.'
-          : 'Usa [W][A][S][D] para moverte, el ratón para mirar y [Mayús] para correr. Pulsa [M] para ver el mapa.', 7000, 0.4, idle);
+        this._tutorial('move', DEV === 'touch' ? 'Mueve el {joystick} para andar, arrastra en la parte derecha de la pantalla para mirar y mantén [CORRER] para correr. El botón de arriba a la derecha abre el {mapa}.'
+          : `Usa [W][A][S][D] para moverte, ${DEV === 'pad' ? 'el [Stick der.]' : 'el ratón'} para mirar y [Mayús] para correr. Pulsa [M] para ver el mapa.`, 7000, 0.4, idle);
       };
     }, 2600);
     G.events?.emit?.('intro:start', {});
@@ -1260,26 +1634,40 @@ export class HUD {
     const G = this.G, S = G.settings;
     const save = () => { try { G.saveSettings?.(); } catch (e) { /* ignore */ } };
     const q0 = S.quality;
-    const items = [
+    const toggle = (label, key, def = false) => ({ label, type: 'toggle', get: () => S[key] ?? def, set: (v) => { S[key] = v; save(); } });
+    const pct = (v) => Math.round(v * 100) + ' %';
+    return [
       { label: 'Calidad gráfica', type: 'choice', options: [{ value: 'low', label: 'Baja' }, { value: 'high', label: 'Alta' }], get: () => S.quality,
         set: (v) => { S.quality = v; save(); this._qualityNote(v !== q0); } },
-      { label: 'Sensibilidad del ratón', type: 'slider', min: 0.2, max: 3, step: 0.1, get: () => S.mouseSens ?? 1, set: (v) => { S.mouseSens = v; save(); }, format: (v) => v.toFixed(1) },
-      { label: 'Volumen', type: 'slider', min: 0, max: 1, step: 0.05, get: () => S.volume ?? 0.8, set: (v) => { S.volume = v; save(); G.audio?.setVolume?.(v); }, format: (v) => Math.round(v * 100) + '%' },
-      { label: 'Invertir eje Y', type: 'toggle', get: () => !!S.invertY, set: (v) => { S.invertY = v; save(); } },
-      { label: 'Mostrar FPS', type: 'toggle', get: () => !!S.showFps, set: (v) => { S.showFps = v; save(); } },
-      { label: 'Recargar ahora', hidden: () => S.quality === q0, action: () => { try { G.save?.(); } catch (e) { /* ignore */ } location.reload(); } },
+      { label: 'Recargar ahora', hidden: () => S.quality === q0, action: () => { if (G.state.phase !== 'title') { try { if (this._canSave()) G.save?.(); } catch (e) { /* ignore */ } } location.reload(); } },
+      { label: 'Volumen general', type: 'slider', min: 0, max: 1, step: 0.05, get: () => S.volume ?? 0.8, set: (v) => { S.volume = v; save(); G.audio?.setVolume?.(v); }, format: pct },
+      { label: 'Volumen de la música', type: 'slider', min: 0, max: 1, step: 0.05, get: () => S.musicVolume ?? 1, set: (v) => { S.musicVolume = v; save(); }, format: pct },
+      { label: 'Sensibilidad de la cámara', type: 'slider', min: 0.2, max: 3, step: 0.1, get: () => S.mouseSens ?? 1, set: (v) => { S.mouseSens = v; save(); }, format: (v) => v.toFixed(1).replace('.', ',') },
+      toggle('Invertir cámara vertical', 'invertY'),
+      toggle('Ayuda de vuelo', 'flyAssist', true),
+      toggle('Invertir cabeceo al volar', 'invertFly'),
+      toggle('Vibración del mando', 'rumble', true),
+      { label: 'Subtítulos', type: 'choice', options: [{ value: 'normal', label: 'Normales' }, { value: 'big', label: 'Grandes' }], get: () => S.subSize || 'normal', set: (v) => { S.subSize = v; save(); this._applySubSize(); } },
+      toggle('Mostrar FPS', 'showFps'),
       { label: 'Volver', action: back },
     ];
-    return items;
   }
   _qualityNote(changed) {
     for (const n of this.root.querySelectorAll('.sr-note-s.q')) n.textContent = changed ? 'La calidad gráfica se aplicará al recargar el juego (tu progreso guardado se mantiene).' : '';
     this.titleSettings?.refresh(); this.pauseSettings?.refresh();
   }
-  _controlsHTML() {
-    const col = (title, rows) => `<div class="col"><h4>${title}</h4>${rows.map(([k, d]) => `<div class="row"><span>${esc(k)}</span><span>${esc(d)}</span></div>`).join('')}</div>`;
-    return `<h3>CONTROLES</h3><div class="sr-ctrl">${TOUCH ? col('PANTALLA TÁCTIL', CONTROLS_TOUCH) : ''}${col('TECLADO Y RATÓN', CONTROLS_KB)}${col('MANDO', CONTROLS_PAD)}</div>`;
+  // tabs by situation; the columns are keyboard and controller, or touch and controller on a touch screen
+  _drawControls(el, back) {
+    const t = this._ctrlTab || 0, cell = (k) => (k ? k.split(' ').map((q) => `<kbd>${esc(q.replace(/_/g, ' '))}</kbd>`).join(' ') : '<span class="no">–</span>');
+    const c = TOUCH ? 3 : 1;
+    el.innerHTML = `<h3>Controles</h3><div class="sr-tabs">${CONTROLS.map(([n], i) => `<button data-t="${i}"${i === t ? ' class="on"' : ''}>${n}</button>`).join('')}</div>
+<div class="sr-ctrl"><span class="h"></span><span class="h">${TOUCH ? 'Pantalla' : 'Teclado y ratón'}</span><span class="h">Mando</span>${CONTROLS[t][1].map((r) => `<span>${esc(r[0])}</span><span>${cell(r[c])}</span><span>${cell(r[2])}</span>`).join('')}</div>`
+      + (back && TOUCH ? '<div class="sr-tabs" style="margin:10px 0 0;border:0"><button class="on back">Volver</button></div>' : '');
+    el.querySelectorAll('[data-t]').forEach((b) => { b.onclick = (e) => { e.stopPropagation(); this._ctrlTab = +b.dataset.t; this._uiSound('tick'); this._drawControls(el, back); }; });
+    const bk = el.querySelector('.back'); if (bk) bk.onclick = (e) => { e.stopPropagation(); back(); };
+    this._ctrlEl = el; this._ctrlBack = back;
   }
+  _ctrlMove(d) { this._ctrlTab = ((this._ctrlTab || 0) + d + CONTROLS.length) % CONTROLS.length; this._uiSound('tick'); this._drawControls(this._ctrlEl, this._ctrlBack); if (this.G.state.phase === 'paused') this._pauseOverflow(); }
 
   // ---------------------------------------------------------------- pause menu
   _setupPause() {
@@ -1288,7 +1676,7 @@ export class HUD {
 <div class="hdr"><h1>PAUSA</h1><p>Puerto Palmera</p><div class="sr-prog"></div></div>
 <div class="menuwrap"><div class="sr-menu main"></div><div class="sr-menu settings" style="display:none"></div><div class="sr-note-s hint"></div><div class="sr-note-s q"></div></div>
 <div class="side sr-panel"></div>
-<div class="foot">${TOUCH ? '<span>Toca una opción para elegirla</span>' : '<span><kbd>↑</kbd><kbd>↓</kbd> Navegar</span><span><kbd>Intro</kbd> Elegir</span><span><kbd>Esc</kbd> Volver</span><span class="pg"><kbd>Re Pág</kbd><kbd>Av Pág</kbd> Desplazar</span>'}</div>`;
+<div class="foot sr-foot"></div>`;
     const side = P.querySelector('.side');
     side.addEventListener('scroll', () => this._pauseOverflow(), { passive: true });
     this.pauseMain = new MenuList(P.querySelector('.sr-menu.main'), this);
@@ -1318,7 +1706,7 @@ export class HUD {
   // same rule as the safehouse: no saving mid-mission or with the police on your tail
   _canSave() {
     const G = this.G, M = G.missions;
-    return !(M?.run || M?.side || M?.cut) && !((G.police?.wanted | 0) > 0);
+    return !(M?.run || M?.side || M?.cut || G.intro?.active) && !((G.police?.wanted | 0) > 0);
   }
   _progressHTML() {
     let c = null;
@@ -1342,7 +1730,7 @@ export class HUD {
     const P = this.el.pause;
     P.dataset.page = page;
     const hint = P.querySelector('.menuwrap .hint');
-    if (hint) hint.innerHTML = page === 'settings' ? (TOUCH ? 'Toca una opción para cambiarla o arrastra los deslizadores.' : 'Usa <kbd>←</kbd> <kbd>→</kbd> para cambiar valores.') + ' La sensibilidad, el volumen y el eje Y se aplican al instante.' : '';
+    if (hint) hint.textContent = page === 'settings' ? 'Los cambios se aplican al instante, menos la calidad gráfica.' : '';
     const main = P.querySelector('.sr-menu.main'), set = P.querySelector('.sr-menu.settings');
     main.style.display = page === 'main' || page === 'controls' || page === 'confirm' ? '' : 'none';
     set.style.display = page === 'settings' ? '' : 'none';
@@ -1367,7 +1755,7 @@ export class HUD {
   _pauseSide() {
     const G = this.G, side = this.el.pause.querySelector('.side');
     side.scrollTop = 0;
-    if (this._pausePage === 'controls') { side.innerHTML = this._controlsHTML(); this._pauseOverflow(); return; }
+    if (this._pausePage === 'controls') { this._drawControls(side); this._pauseOverflow(); return; }
     if (this._pausePage === 'settings') { side.innerHTML = ''; this._pauseOverflow(); return; }
     const p = G.player?.position;
     const rows = [
@@ -1418,33 +1806,7 @@ export class HUD {
       if (code === 'KeyM' || code === 'KeyP' || code === 'KeyF' || code === 'KeyA' || code === 'KeyD') { consume(); return; }
       return;
     }
-    if (ph === 'title') {
-      if (this._titlePanel) {
-        if (code === 'Escape' || code === 'Backspace') { consume(); this._titleShow(null); this._uiSound('back'); return; }
-        if (this._titlePanel === 'confirm' && this.titleConfirm.key(code)) { consume(); return; }
-        if (this._titlePanel === 'settings' && this.titleSettings.key(code)) { consume(); return; }
-        if (this._titlePanel === 'controls' && (code === 'Enter' || code === 'Space')) { consume(); this._titleShow(null); return; }
-        return;
-      }
-      if (this.titleMenu.key(code)) consume();
-      return;
-    }
-    if (ph === 'paused') {
-      if (code === 'Escape' || code === 'Backspace' || (code === 'KeyP' && this._pausePage !== 'main')) {
-        if (this._pausePage !== 'main') { consume(); if (this._pausePage === 'confirm') this._pauseMainItems(); this._pauseShow('main'); this._uiSound('back'); return; }
-        return; // let main.js resume
-      }
-      const list = this._pausePage === 'settings' ? this.pauseSettings : this.pauseMain;
-      if (code === 'PageDown' || code === 'PageUp') {
-        consume();
-        const sd = this.el.pause.querySelector('.side');
-        if (sd) sd.scrollBy({ top: (code === 'PageDown' ? 1 : -1) * sd.clientHeight * 0.8, behavior: 'smooth' });
-        return;
-      }
-      if (this._pausePage === 'controls' && (code === 'Enter' || code === 'Space')) { consume(); this._pauseShow('main'); return; }
-      if (list.key(code)) consume();
-      return;
-    }
+    if (ph === 'title' || ph === 'paused') { if (this._menuKey(code)) consume(); return; }
     if (ph === 'map') {
       if (code === 'Tab') { consume(); this._toggleCollectibles(); }
       if (code === 'Space') { consume(); this._mapCenter(); }
@@ -1453,12 +1815,101 @@ export class HUD {
     }
   }
 
+  // title and pause menus: one handler for the keyboard (KeyboardEvent.code) and the controller (_updatePad). true = used
+  _menuKey(code) {
+    const G = this.G, title = G.state.phase === 'title', page = title ? this._titlePanel : this._pausePage;
+    const back = code === 'Escape' || code === 'Backspace', ok = code === 'Enter' || code === 'NumpadEnter' || code === 'Space';
+    const root = title || page === 'main';
+    const close = () => {
+      if (title) this._titleShow(null);
+      else { if (page === 'confirm') this._pauseMainItems(); this._pauseShow('main'); }
+      this._uiSound('back');
+    };
+    if (back || (!title && code === 'KeyP' && !root)) {
+      if (title ? !page : root) return false;       // main.js resumes the game
+      close(); return true;
+    }
+    if (page === 'controls') {
+      if (ok) { close(); return true; }
+      const d = { ArrowLeft: -1, KeyA: -1, ArrowRight: 1, KeyD: 1 }[code];
+      if (d) { this._ctrlMove(d); return true; }
+      if (title) return false;
+    }
+    if (!title && (code === 'PageDown' || code === 'PageUp')) {
+      const sd = this.el.pause.querySelector('.side');
+      sd?.scrollBy({ top: (code === 'PageDown' ? 1 : -1) * sd.clientHeight * 0.8, behavior: 'smooth' });
+      return true;
+    }
+    const list = title ? (page === 'confirm' ? this.titleConfirm : page === 'settings' ? this.titleSettings : this.titleMenu) : page === 'settings' ? this.pauseSettings : this.pauseMain;
+    return list.key(code);
+  }
+  // controller in every menu. input.padMenu / input.nav stay alive while a menu is open; gameplay does not see them.
+  _updatePad(rdt) {
+    const G = this.G, I = G.input, ph = G.state.phase;
+    if (!I?.padRaw || !I.padMenu) return;
+    const has = (i) => I.padMenu.has(i), nav = I.nav, S = this._shop;
+    if (S) {
+      if (S.fresh) { S.fresh = false; return; }      // the press that opened it
+      if (nav === 'up') this._shopMove(-1); else if (nav === 'down') this._shopMove(1);
+      if (has(0)) this._shopBuy(); else if (has(1) || has(9)) this._closeShop();
+      return;
+    }
+    if (ph === 'title' || ph === 'paused') {
+      if (this._padPh !== ph) { this._padPh = ph; return; } // the press that opened it
+      if (nav) this._menuKey({ up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight' }[nav]);
+      const ctrl = (ph === 'title' ? this._titlePanel : this._pausePage) === 'controls';
+      if (ctrl && has(4)) this._ctrlMove(-1);
+      if (ctrl && has(5)) this._ctrlMove(1);
+      const ry = I.padRaw.axes?.[3] || 0;
+      if (Math.abs(ry) > 0.2) (ph === 'title' ? this._ctrlEl : this.el.pause.querySelector('.side'))?.scrollBy?.(0, ry * 900 * rdt);
+      if (has(0) || (ph === 'title' && has(9) && !this._titlePanel)) { this._menuKey('Enter'); I.consume(); }
+      else if (has(1)) { if (!this._menuKey('Escape') && ph === 'paused') { G.setPhase?.('playing'); this._uiSound('back'); } I.consume(); }
+      return;
+    }
+    if (ph === 'map') {
+      if (this._padPh !== ph) { this._padPh = ph; return; }
+      const L = this._map.L;
+      if (has(0) && L) this._toggleWaypoint(L.cx, L.cy);
+      if (has(2)) this._toggleCollectibles();
+      if (has(3)) this._mapCenter();
+      if (has(4)) this._toggleLegend();
+      if (has(1)) { this._uiSound('back'); G.setPhase?.('playing'); }
+      I.consume();
+      return;
+    }
+    this._padPh = ph;
+  }
+  // control context (foot, car, plane...): key names in hints, words on the touch buttons, a lit USAR next to a door
+  _updateContextUI() {
+    const G = this.G, P = G.player, ctl = G.input?.context?.() || 'foot', b = document.body;
+    const type = P?.vehicle?.type || '', key = ctl + type;
+    if (key !== this._ctlKey) {
+      this._ctlKey = key; CTL = ctl;
+      const air = ctl === 'plane' || ctl === 'heli';
+      this.root.classList.toggle('air', air); this.root.classList.toggle('chute', ctl === 'chute');
+      if (this._help.text) this.el.help.innerHTML = fmt(this._help.text);
+      if (TOUCH) {
+        const word = (act, w) => { const e = document.querySelector(`#touch [data-act=${act}] span`); if (e) e.textContent = w; };
+        word('enter', air ? 'SALIR' : ctl === 'chute' ? 'SOLTAR' : ctl === 'ride' ? 'SALTAR' : 'COCHE');
+        const en = document.querySelector('#touch [data-act=enter] svg'), foot = ctl === 'foot' || ctl === 'car';
+        if (en) { this._carSvg ||= en.innerHTML; en.innerHTML = foot ? this._carSvg : document.querySelector('#touch [data-act=down] svg').innerHTML; }
+        const hb = document.querySelector('#touch [data-act=horn]');
+        if (hb) hb.style.display = ctl === 'plane' && type !== 'acrobata' ? 'none' : '';   // only the stunt plane has smoke
+        word('horn', ctl === 'plane' ? 'HUMO' : ctl === 'heli' ? 'FOCO' : 'CLAXON');
+      }
+    }
+    const use = !!G.interiors?.near, leave = !!P?.passenger?.canLeave;
+    if (use !== this._cache.use) { this._cache.use = use; b.classList.toggle('sr-usable', use); }
+    if (leave !== this._cache.leave) { this._cache.leave = leave; b.classList.toggle('sr-canleave', leave); }
+  }
+
   _uiSound(kind) {
     try { this.G.audio?.play?.('ui', { volume: kind === 'tick' ? 0.25 : 0.5, pitch: kind === 'back' ? 0.8 : kind === 'tick' ? 1.4 : 1 }); } catch (e) { /* ignore */ }
   }
 
   _onPhase(e) {
     const G = this.G, p = e?.phase, prev = e?.prev;
+    if (prev === 'title') this._titleClock(false);
     if (p === 'title') {
       this._refreshTitle();
       this._hideBig(); this.clearSubtitles(true); this.help(null); this.showTimer(null); this._hideChat();
@@ -1469,7 +1920,7 @@ export class HUD {
       this._pauseMainItems(); this._pauseShow('main');
       this._closeShop(true);
     }
-    if (p === 'map') { this.el.mapProg.innerHTML = this._progressHTML(); this._renderLegend(); this._resize(); this._mapFit(); }
+    if (p === 'map') { this.el.mapProg.innerHTML = this._progressHTML(); this._renderLegend(); this._resize(); this._mapFit(); this._mapNear(); }
     if (p === 'playing' && (prev === 'dead' || prev === 'busted')) this._hideBig();
     if (p === 'dead' || p === 'busted') { this.help(null); this._closeShop(true); this.el.cross.classList.remove('on'); }
   }
@@ -1492,7 +1943,14 @@ export class HUD {
     this.el.help.classList.add('on');
     this.root.style.setProperty('--helpH', this.el.help.offsetHeight + 'px');
     this.el.notes.classList.add('below');
+    this._fitNotes();
   }
+  // Hints of the first minutes (intro.js): shown only if nothing else is on screen, unless force. Returns whether it was shown.
+  hint(text, ms = 7000, force = false) {
+    if (this._shop || this._big.until || (!force && (this._help.until > this._now || this._tut?.some((t) => t.at - this._now < 1.5)))) return false;
+    this.help(text, ms); return true;
+  }
+  unhint(text) { if (text && this._help.text === text) this.help(null); }
   _ctxHelp(text, ms = 1500) {
     // internal context hint: never overrides a help text set by another module
     if (this._help.until > this._now && this._help.text !== text && this._help.ext) return;
@@ -1514,11 +1972,23 @@ export class HUD {
     const n = { el: d, until: this._now + ms / 1000 };
     this._notes.push(n);
     while (this._notes.length > 4) this._dropNote(this._notes[0]);
+    this._fitNotes();
     return n;
   }
-  _dropNote(n) {
+  // The column of toasts ends above the money and the clock: the oldest ones go first, and the text of the hint counts too.
+  _fitNotes() {
+    if (this._notes.length < 2 && !this._help.text) return;
+    const lim = document.getElementById('sr-purse')?.getBoundingClientRect(); if (!lim?.height) return;
+    const col = this.el.notes.getBoundingClientRect(), under = col.top > lim.bottom || col.left > lim.right;   // touch: under or beside the money, so what they must not reach is Telmo
+    // (measured from the place the column is going to, not from where its transition is now)
+    const top = this.el.notes.classList.contains('below') ? this.el.help.getBoundingClientRect().bottom + 8 : col.top;
+    let free = (under ? Math.max(col.top + 80, innerHeight * 0.46) : lim.top - 10) - top, k = this._notes.length; for (; k > 0; k--) { free -= this._notes[k - 1].el.offsetHeight + 6; if (free < 0) break; }
+    for (const n of this._notes.slice(0, Math.min(k, this._notes.length - 1))) this._dropNote(n, true);
+  }
+  _dropNote(n, now) {
     const i = this._notes.indexOf(n);
     if (i >= 0) this._notes.splice(i, 1);
+    if (now) { n.el.remove(); return; }
     n.el.classList.add('out');
     setTimeout(() => n.el.remove(), 420);
   }
@@ -1652,7 +2122,7 @@ export class HUD {
   openShop(items, onBuy, opts = {}) {
     const G = this.G;
     if (typeof opts === 'string') opts = { title: opts };
-    this._shop = { items: items || [], onBuy, opts, sel: 0 };
+    this._shop = { items: items || [], onBuy, opts, sel: 0, fresh: true };
     G.state.uiOpen = true;
     G.input?.unlock?.();
     const el = this.el.shop;
@@ -1697,11 +2167,11 @@ export class HUD {
       const wid = WEAPON_SVG[it.id] ? it.id : (WEAPON_SVG[it.weapon] ? it.weapon : null);
       const owned = it.owned || it.disabled, poor = !owned && it.price > money;
       const buy = !TOUCH ? '' : owned ? '<button class="buy dis" disabled>Ya lo tienes</button>'
-        : `<button class="buy${poor ? ' dis' : ''}">${poor ? 'Te faltan ' + formatMoney(it.price - money) : 'Comprar' + (it.price > 0 ? ' · ' + formatMoney(it.price) : '')}</button>`;
+        : `<button class="buy${poor ? ' dis' : ''}">${poor ? 'Te faltan ' + formatMoney(it.price - money) : (it.price > 0 ? 'Comprar · ' + formatMoney(it.price) : 'Elegir')}</button>`;
       info.innerHTML = `<h3>${esc(it.label ?? it.name ?? '')}</h3>${wid ? `<svg viewBox="0 0 120 48">${WEAPON_SVG[wid]}</svg>` : ''}<div>${fmt(it.desc || '')}</div><div class="pr">${it.price > 0 ? formatMoney(it.price) : ''}</div>${buy}`;
       const b = info.querySelector('button.buy:not([disabled])');
       if (b) b.onclick = (e) => { e.stopPropagation(); this._shopBuy(); };
-    } else info.innerHTML = `<h3>Salir</h3><div>Vuelve cuando quieras. Aquí no hacemos preguntas.</div>${TOUCH ? '<button class="buy">Salir de la tienda</button>' : ''}`;
+    } else info.innerHTML = `<h3>Salir</h3><div>${esc(S.opts.exitText ?? 'Vuelve cuando quieras. Aquí no hacemos preguntas.')}</div>${TOUCH ? '<button class="buy">Salir</button>' : ''}`;
     if (!it) { const b = info.querySelector('button.buy'); if (b) b.onclick = (e) => { e.stopPropagation(); this._closeShop(); }; }
     el.querySelector('.ft .m').textContent = formatMoney(money);
     const sel = ul.querySelector('li.sel'); sel?.scrollIntoView?.({ block: 'nearest' });
@@ -1761,8 +2231,11 @@ export class HUD {
     if (this._big.until && nowMs > this._big.until) this._hideBig();
     this._updateBlackout();
     this._updateGrade(rdt);
+    this._updateContextUI();
+    this._updatePad(rdt);
+    if (G.state.phase !== ph) return;   // a controller press left this menu
 
-    if (ph === 'title') return;
+    if (ph === 'title') { this._updateTitle(rdt); return; }
     if (ph === 'map') { this._updateMap(rdt); return; }
     if (ph === 'paused') { return; }
 
@@ -1824,12 +2297,14 @@ export class HUD {
     const G = this.G, P = G.player, E = this.el, cache = this._cache;
     // clock
     const ct = this._clockText();
+    const sig = (G.gfx?.weather?.rain > 0.15) + '' + (G.gfx?.weather?.haze > 0.3) + !!G.world?.space; if (sig !== cache.wx) { cache.wx = sig; cache.clock = null; }
     if (ct !== cache.clock) {
       cache.clock = ct; E.clock.textContent = ct;
-      const h = G.time.hour, night = h < 6.5 || h > 20;
-      if (night !== cache.night) {
-        cache.night = night;
-        E.clockIcon.innerHTML = night
+      const h = G.time.hour, night = h < 6.5 || h > 20, wx = G.gfx?.weather, sky = !G.world?.space && wx?.rain > 0.15 ? 'r' : !G.world?.space && wx?.haze > 0.3 ? 'h' : '', key = night + sky;
+      if (key !== cache.night) {
+        cache.night = key;
+        const cloud = '<path d="M7 16a4 4 0 0 1-.4-8A5.4 5.4 0 0 1 17 7.4 4.3 4.3 0 0 1 17.4 16z" fill="#dfe6f2"/>';
+        E.clockIcon.innerHTML = sky === 'r' ? cloud + '<path d="M8 18.2l-1 3M12.4 18.2l-1 3M16.8 18.2l-1 3" stroke="#6fd3ff" stroke-width="2" stroke-linecap="round"/>' : sky === 'h' ? (night ? '' : '<circle cx="16" cy="8" r="4.6" fill="#ffc94a"/>') + '<g transform="translate(-1 4)">' + cloud + '</g>' : night
           ? '<path d="M15 3a8.5 8.5 0 1 0 6 13.8A7 7 0 0 1 15 3z" fill="#bfc8ff"/>'
           : '<circle cx="12" cy="12" r="5" fill="#ffc94a"/><g stroke="#ffc94a" stroke-width="2" stroke-linecap="round"><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></g>';
       }
@@ -1867,6 +2342,7 @@ export class HUD {
       // auto damage flash when health drops (in case the damage source did not call flash)
       const hNow = (P.health ?? 100) + (P.armor ?? 0);
       if (this._lastHealth !== null && hNow < this._lastHealth - 0.5 && this._now - (this._flashT ?? -9) > 0.2) {
+        G.input?.rumble?.(clamp((this._lastHealth - hNow) / 30, 0.25, 1), 180);
         this.flash((P.armor ?? 0) > 0 ? 'rgba(60,140,255,0.35)' : 'rgba(255,30,30,0.45)');
       }
       this._lastHealth = hNow;
@@ -1914,7 +2390,7 @@ export class HUD {
         if (i >= prev && i < wanted) { s.classList.remove('pop'); void s.getBoundingClientRect(); s.classList.add('pop'); }
       });
       E.stars.classList.toggle('none', wanted === 0);
-      if (wanted > 0 && prev === 0) this._tutorial('wanted', '¡Te busca la policía! Sal del {círculo de búsqueda} del radar y escóndete hasta que las estrellas dejen de parpadear.', 6000, 0.6, () => (this.G.police?.wanted | 0) > 0);
+      if (wanted > 0 && prev === 0) this._tutorial('wanted', '¡Te busca la policía! Sal del {círculo de búsqueda} del radar y escóndete hasta que se apaguen los rayos rojos.', 6000, 0.6, () => (this.G.police?.wanted | 0) > 0);
       if (wanted === 0 && this._chat?.radio) this._hideChat();
     }
     if (evading !== cache.evading) { cache.evading = evading; E.stars.classList.toggle('flash', evading); }
@@ -1924,7 +2400,7 @@ export class HUD {
     const aiming = G.state.phase === 'playing' && !G.player?.vehicle && (mode === 'aim' || (!!P?.isAiming && wid !== 'fist'));
     if (aiming !== cache.aim) {
       cache.aim = aiming; E.cross.classList.toggle('on', aiming);
-      if (aiming && wid !== 'fist') this._tutorial('aim', TOUCH ? '[DISP.] dispara · [ARMA] cambia de arma · recarga automática al vaciar el cargador' : '[Clic izq.] dispara · [T] recarga · [Rueda] o [1]-[5] cambia de arma', 4500, 0);
+      if (aiming && wid !== 'fist') this._tutorial('aim', DEV === 'touch' ? '[DISP.] dispara · [ARMA] cambia de arma · recarga automática al vaciar el cargador' : '[Clic izq.] dispara · [T] recarga · [Rueda] o [1]-[5] cambia de arma', 4500, 0);
     }
     if (aiming) {
       const enemy = !!(CB?.aimTarget || CB?.aimingAtEnemy);
@@ -1999,17 +2475,24 @@ export class HUD {
     const P = this.G.player, W = this.G.world;
     if (this._zoneT <= 0 && P && W) {
       this._zoneT = 0.5;
-      const zone = W.districtName?.(P.position.x, P.position.z) || '';
-      const street = W.streetName?.(P.position.x, P.position.z) || '';
-      if (street) this._street = street;
+      const sp = W.space, wasIn = this._zoneIn;
+      const zone = sp ? sp.name || 'Interior' : W.districtName?.(P.position.x, P.position.z) || '';
+      if (sp) this._street = this._floorLabel(sp);
+      else {
+        const street = W.streetName?.(P.position.x, P.position.z) || '';
+        // between two streets the last one stays for a moment; in the air, at sea and off the map there is none
+        const off = P.position.y > 20 && !W.space || P.swimming || W.inBounds?.(P.position.x, P.position.z) === false || W._rast?.(P.position.x, P.position.z) === 4;
+        if (street) { this._street = off ? '' : street; this._streetT = now; } else if (wasIn || off || now - (this._streetT ?? now) > 2.5) this._street = '';
+      }
+      this._zoneIn = !!sp;
       if (zone && zone !== this._zone) {
         const first = !this._zone;
         this._zone = zone;
-        E.locD.textContent = zone; E.locS.textContent = this._street || 'Puerto Palmera';
+        E.locD.textContent = zone; E.locS.textContent = this._street || (sp ? '' : 'Puerto Palmera');
         if (!first || this.G.state.phase === 'playing') { E.loc.classList.add('on'); this._locUntil = now + 4.5; }
       }
       const zl = zone + '|' + (this._street || '');
-      if (zl !== this._cache.zoneLine) { this._cache.zoneLine = zl; E.zone.innerHTML = `<b>${esc(zone)}</b>${this._street ? `<i>${esc(this._street)}</i>` : ''}`; }
+      if (zl !== this._cache.zoneLine) { this._cache.zoneLine = zl; E.zone.innerHTML = `<b>${esc(zone.replace(/^Aeropuerto (?=.)/, ''))}</b>${this._street ? `<i>${esc(this._street)}</i>` : ''}`; }
     }
   }
 
@@ -2027,10 +2510,13 @@ export class HUD {
 
   _updateVehicle(rdt) {
     const G = this.G, v = G.player?.vehicle, S = this._spd, E = this.el;
-    const inCar = !!v && G.state.phase !== 'title';
+    this._updateFlight(rdt);
+    const inCar = !!v && !v.air && !G.player.passenger && G.state.phase !== 'title';
+    const dial = inCar && !(G.cameraRig?.inCabin && !document.getElementById('hud')?.classList.contains('touch')); // the cabin has its own needles
+    const cabin = inCar && !!G.cameraRig?.inCabin; if (cabin !== this._cache.cabin) { this._cache.cabin = cabin; this.root.classList.toggle('cabin', cabin); }
+    if (dial !== this._cache.dial) { this._cache.dial = dial; E.speedo.classList.toggle('on', dial); }
     if (inCar !== this._cache.inCar) {
       this._cache.inCar = inCar;
-      E.speedo.classList.toggle('on', inCar);
       E.loc.classList.toggle('car', inCar);
       if (inCar) {
         const name = v.name || v.displayName || (typeof v.model === 'string' && v.model.length > 2 ? v.model : null) || VEHICLE_NAMES[v.type] || 'Vehículo';
@@ -2053,6 +2539,51 @@ export class HUD {
     }
     const hp = clamp((v.health ?? 1000) / 1000, 0, 1), hk = Math.round(hp * 100);
     if (hk !== S.hpk) { S.hpk = hk; S.vhpI.style.transform = `scaleX(${hp})`; S.vhp.classList.toggle('low', hp < 0.3); }
+  }
+
+  // ---------------------------------------------------------------- in the air
+  // Instruments of planes and helicopters (v.air, see js/aircraft.js) and altimeter of the parachute and of a free fall.
+  _updateFlight(rdt) {
+    const G = this.G, P = G.player, E = this.el, v = P?.vehicle, A = v?.air || null;
+    const chute = P?.motion?.kind === 'chute';
+    const fall = !v && !chute && P && !P.grounded && !G.world?.space && P.position.y - (P.supportY || 0) > 9;
+    const on = G.state.phase !== 'title' && (!!A && !P.passenger || chute || fall), mode = A ? 'air' : 'chute';
+    if (on !== this._cache.fly || (on && mode !== this._cache.flyM)) {
+      this._cache.fly = on; this._cache.flyM = mode;
+      E.fly.classList.toggle('on', on); this._cache.flyIn = null; E.fly.classList.toggle('chute', mode === 'chute');
+      if (!on) { this._warn(''); this.root.classList.remove('panel'); return; }
+      this._flySize = 0;
+    }
+    if (!on) return;
+    // in the cockpit the aircraft's own panel is live: the drawn instruments would only cover it
+    const panel = !!A && (G.cameraRig?.airView | 0) === 2 && !this.touch;
+    if (panel !== this._cache.flyIn) { this._cache.flyIn = panel; E.fly.classList.toggle('on', !panel); this.root.classList.toggle('panel', panel); }
+    const cv = E.fly, w = cv.clientWidth, h = cv.clientHeight, dpr = Math.min(devicePixelRatio || 1, 2), size = w * dpr + h;
+    if (size !== this._flySize) { this._flySize = size; cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+    const c = cv.getContext('2d');
+    c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h);
+    const y = (v ? v.y ?? v.position.y : P.position.y) || 0, vel = v ? v.velocity : P.velocity;
+    const f = this._fl || (this._fl = { y, vy: 0 });
+    f.vy = damp(f.vy, clamp(vel?.y || 0, -60, 60), 8, rdt);
+    if (A) {
+      const o = { kmh: (A.kind === 'heli' ? Math.hypot(v.velocity?.x || 0, v.velocity?.z || 0) : A.airspeed || 0) * 3.6, alt: Math.max(0, y), agl: Math.max(0, A.agl || 0), vy: f.vy, pitch: A.pitch || 0, bank: A.bank || 0, heading: v.heading || 0,
+        thr: clamp(A.throttle || 0, 0, 1), hp: clamp((v.health ?? 1000) / 1000, 0, 1), stall: A.kind === 'plane' ? (A.stall || 0) * 3.6 : 0, name: v.name || VEHICLE_NAMES[v.type] || 'Aeronave', kind: A.kind, tgt: null };
+      const t = this._targetPos();
+      if (t) { o.tgt = { brg: wrapAngle(Math.atan2(t.x - v.position.x, t.z - v.position.z) - o.heading), y: Number.isFinite(t.y) && t.y > 3 && t.y < 900 ? t.y : null, col: t.color || (t === this.waypoint ? ICON_COLORS.waypoint : C.gold) }; }
+      (this.touch ? drawFlightSmall : drawFlight)(c, w, h, o);
+      const air = !A.onGround, sink = f.vy < -2 && o.agl / -f.vy < 3.2;
+      this._warn(A.zone === 'hard' ? 'Fin del espacio aéreo: das la vuelta' : A.stalled && air ? 'Pérdida: baja el morro' : air && sink && (f.vy < -9 || (A.gear < 0.5 && o.agl < 60)) ? 'Suelo: sube' : A.zone === 'warn' ? '~Límite de vuelo: da la vuelta' : '');
+    } else {
+      drawAltimeter(c, w, h, { alt: Math.max(0, y - (P.supportY || 0)), vy: f.vy, open: chute, small: this.touch });
+      this._warn('');
+    }
+  }
+  // '~' in front: a notice, not an alarm
+  _warn(t) {
+    if (t === this._cache.warn) return;
+    this._cache.warn = t;
+    this.el.warn.innerHTML = t ? `<b${t[0] === '~' ? ' class="soft"' : ''}>${esc(t.replace('~', ''))}</b>` : '';
+    if (t && t[0] !== '~') { this.G.audio?.play?.('ui', { volume: 0.5, pitch: 0.7 }); this.G.input?.rumble?.(0.4, 200); }
   }
 
   // one-time tutorial hints: queued, shown only when no other help text is on screen
@@ -2092,8 +2623,8 @@ export class HUD {
     const pl = G.world?.places;
     if (pl && !(this._help.until > this._now)) {
       const near = (p, r) => p && Math.hypot(p.x - P.position.x, p.z - P.position.z) < r;
-      if (near(pl.safehouse, 5) && !this._ctxShown.safe) { this._ctxShown.safe = true; this._ctxHelp('Este es tu {piso franco}: entra en el marcador para guardar la partida.', 4000); }
-      else if (near(pl.sprayShop, 9) && (G.police?.wanted | 0) > 0 && this._ctxShown.sprayT !== (G.police.wanted | 0)) { this._ctxShown.sprayT = G.police.wanted | 0; this._ctxHelp('Entra con un coche en {Pintura Exprés} para despistar a la policía ($250).', 4000); }
+      if (near(pl.safehouse, 5) && !this._ctxShown.safe && !G.intro?.guide) { this._ctxShown.safe = true; this._ctxHelp('Este es tu {piso franco}: entra en el marcador para guardar la partida.', 4000); }
+      else if (near(pl.sprayShop, 9) && (G.police?.wanted | 0) > 0 && this._ctxShown.sprayT !== (G.police.wanted | 0)) { this._ctxShown.sprayT = G.police.wanted | 0; this._ctxHelp('Escóndete con un coche en el túnel {La Espuma} hasta que se enfríe la búsqueda ($80).', 4000); }
     }
   }
 
@@ -2111,6 +2642,7 @@ export class HUD {
     // waypoint reached
     if (t === this.waypoint && Math.hypot(t.x - P.position.x, t.z - P.position.z) < 14) { this.waypoint = null; this.notify('Has llegado a tu destino', 1800); this._route.length = 0; return; }
     this._routeT -= rdt;
+    if (P.vehicle?.air || P.motion) { this._route = [P.position.x, P.position.z, t.x, t.z]; this._routeKey = ''; return; }   // nobody follows streets in the air
     const key = Math.round(t.x) + ',' + Math.round(t.z);
     if (this._routeT > 0 && key === this._routeKey) return;
     this._routeT = 1.2; this._routeKey = key;
@@ -2165,7 +2697,10 @@ export class HUD {
     const yaw = G.cameraRig?.yaw ?? P.heading ?? 0;
     const v = P.vehicle;
     const spd = v ? Math.abs(v.speed || 0) : 0;
-    const wantRange = (v ? 130 : 95) + clamp(spd * 3.2, 0, 150);
+    const space = G.world?.space || null;
+    if (space) { this._drawRoom(ctx, W, space); return; }
+    const air = v?.air || (P.motion?.kind === 'chute' ? { agl: P.position.y } : null);
+    const wantRange = (v ? 130 : 95) + (air ? clamp((P.position.y || 0) * 1.1 + spd * 2.4, 0, 430) : clamp(spd * 3.2, 0, 150));
     this._radarZoom = damp(this._radarZoom, wantRange, 2, rdt);
     const range = this._radarZoom;           // metres from centre to edge
     const s = R / range;                     // px per metre
@@ -2181,17 +2716,18 @@ export class HUD {
     ctx.clearRect(0, 0, W, H);
     ctx.save();
     ctx.beginPath(); ctx.arc(R, R, R, 0, TAU); ctx.clip();
-    ctx.fillStyle = '#231d33'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#22382f'; ctx.fillRect(0, 0, W, H);   // hills all around, open sea to the east
     // static map
     if (this.base) {
-      const K = this.baseK;
+      const K = this.baseK, ox = G.world.rasterOX, oz = G.world.rasterOZ;
       ctx.save();
       ctx.translate(R, R); ctx.rotate(th); ctx.scale(s / K, s / K);
-      ctx.translate(-(px + 600) * K, -(pz + 600) * K);
+      ctx.translate(-(px + ox) * K, -(pz + oz) * K);
+      if (px + range > 470) { ctx.fillStyle = '#18547a'; ctx.fillRect((470 + ox) * K, (pz + oz - range * 1.6) * K, 3000 * K, range * 3.2 * K); }
       // only the visible source window
       const span = range * 1.45 * K;
-      const sx0 = clamp((px + 600) * K - span, 0, this.base.width), sy0 = clamp((pz + 600) * K - span, 0, this.base.height);
-      const sx1 = clamp((px + 600) * K + span, 0, this.base.width), sy1 = clamp((pz + 600) * K + span, 0, this.base.height);
+      const sx0 = clamp((px + ox) * K - span, 0, this.base.width), sy0 = clamp((pz + oz) * K - span, 0, this.base.height);
+      const sx1 = clamp((px + ox) * K + span, 0, this.base.width), sy1 = clamp((pz + oz) * K + span, 0, this.base.height);
       if (sx1 > sx0 && sy1 > sy0) ctx.drawImage(this.base, sx0, sy0, sx1 - sx0, sy1 - sy0, sx0, sy0, sx1 - sx0, sy1 - sy0);
       ctx.restore();
     }
@@ -2257,10 +2793,22 @@ export class HUD {
     const sorted = markers.length > 1 ? [...markers].sort((a, b) => (a?.icon === 'M') - (b?.icon === 'M')) : markers;
     for (const mk of sorted) {
       if (!mk || !Number.isFinite(mk.x)) continue;
-      const kind = MARKER_PLACE[mk.icon];
+      const kind = markerGlyph(mk);
       const rim = mk.icon === 'M' || kind === 'safehouse';
       if (kind) pin(mk.x, mk.z, rim, (x, y, sz) => drawBadge(ctx, kind, x, y, sz, mk.color || ICON_COLORS[kind]));
       else pin(mk.x, mk.z, rim, (x, y, sz) => drawLetterBadge(ctx, mk.icon || 'M', x, y, sz * (mk.icon === 'M' ? 1.12 : 1), mk.color || C.gold));
+    }
+    // other aircraft, and the pads while flying a helicopter
+    const planes = G.aircraft?.list;
+    if (planes?.length) for (const a of planes) {
+      if (!a || a === v || a.exploded || a.wrecked) continue;
+      toScreen(a.position.x, a.position.z, tmp);
+      if ((tmp.x - R) ** 2 + (tmp.y - R) ** 2 > (R - 8 * ui) ** 2) continue;
+      ctx.save(); ctx.translate(tmp.x, tmp.y); ctx.rotate(yaw - (a.heading || 0)); airPath(ctx, 0.75 * ui, a); ctx.fillStyle = a.driver ? '#fff0d6' : '#fff0d699'; ctx.fill(); ctx.restore();
+    }
+    if (v?.air?.kind === 'heli') for (const h of G.world.helipads || []) {
+      toScreen(h.x, h.z, tmp);
+      if ((tmp.x - R) ** 2 + (tmp.y - R) ** 2 < (R - 10 * ui) ** 2) drawLetterBadge(ctx, 'H', tmp.x, tmp.y, 13 * ui, '#fff0d6');
     }
     // hostile peds (optional flags from npcs)
     const npcs = G.npcs?.list;
@@ -2314,7 +2862,8 @@ export class HUD {
     }
     // player arrow
     ctx.save(); ctx.translate(R, R); ctx.rotate(yaw - (v ? (v.heading ?? P.heading) : P.heading ?? 0));
-    playerArrow(ctx, 20 * ui);
+    if (v?.air) { airPath(ctx, 1.5 * ui, v); ctx.lineWidth = 3 * ui; ctx.strokeStyle = '#1a0c22'; ctx.stroke(); ctx.fillStyle = '#fff'; ctx.fill(); }
+    else playerArrow(ctx, 20 * ui);
     ctx.restore();
     ctx.restore();
     // north marker on the rim
@@ -2323,6 +2872,62 @@ export class HUD {
     ctx.beginPath(); ctx.arc(nx, ny, 8.5 * ui, 0, TAU); ctx.fillStyle = '#1a0c22'; ctx.fill(); ctx.lineWidth = 1.5 * ui; ctx.strokeStyle = '#ffffffaa'; ctx.stroke();
     ctx.fillStyle = '#fff'; ctx.font = `700 ${Math.round(11 * ui)}px "Barlow Condensed", Arial`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText('N', nx, ny + 0.5 * ui);
+  }
+
+  // ---------------------------------------------------------------- radar indoors: plan of the room
+  // space = world.space: bounds, plan (walls) and door in world x, z; the room turns with the camera like the city does
+  _drawRoom(ctx, W, space) {
+    const G = this.G, P = G.player, R = W / 2, ui = W / 200, b = space.bounds || [P.position.x - 5, P.position.x + 5, P.position.z - 5, P.position.z + 5];
+    // small rooms fit whole; in big ones the plan follows Telmo
+    const half = Math.hypot(b[1] - b[0], b[3] - b[2]) / 2, range = clamp(half * 1.12, 6, 17), whole = half * 1.12 <= 17;
+    const cx = whole ? (b[0] + b[1]) / 2 : P.position.x, cz = whole ? (b[2] + b[3]) / 2 : P.position.z;
+    const yaw = G.cameraRig?.yaw ?? P.heading ?? 0, th = yaw - Math.PI, s = (R - 8 * ui) / range, cos = Math.cos(th), sin = Math.sin(th);
+    const at = (x, z) => { const dx = (x - cx) * s, dz = (z - cz) * s; return [R + dx * cos - dz * sin, R + dx * sin + dz * cos]; };
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, W, W);
+    ctx.save();
+    ctx.beginPath(); ctx.arc(R, R, R, 0, TAU); ctx.clip();
+    ctx.fillStyle = '#160819'; ctx.fillRect(0, 0, W, W);
+    ctx.save();
+    ctx.translate(R, R); ctx.rotate(th); ctx.scale(s, s); ctx.translate(-cx, -cz);
+    ctx.fillStyle = '#5a2b46'; ctx.fillRect(b[0], b[2], b[1] - b[0], b[3] - b[2]);
+    ctx.beginPath(); // floor boards every metre: scale and turning are easy to read
+    for (let x = Math.ceil(b[0]); x < b[1]; x++) { ctx.moveTo(x, b[2]); ctx.lineTo(x, b[3]); }
+    ctx.strokeStyle = 'rgba(28,10,32,.35)'; ctx.lineWidth = 0.05; ctx.stroke();
+    ctx.fillStyle = '#d9b79a';
+    for (const p of space.plan || []) ctx.fillRect(p[0], p[2], Math.max(0.12, p[1] - p[0]), Math.max(0.12, p[3] - p[2]));
+    ctx.strokeStyle = '#fff0d6'; ctx.lineWidth = 3 * ui / s; ctx.strokeRect(b[0], b[2], b[1] - b[0], b[3] - b[2]);
+    ctx.restore();
+    // ways out: a gap in the wall, and the door on it
+    const I = G.interiors;
+    for (const d of I?.room?.doors || []) {
+      const q = d.at && I._insidePos ? I._insidePos(d) : d, [x, y] = at(q.x, q.z);
+      drawBadge(ctx, 'door', x, y, 17 * ui, C.sun);
+    }
+    for (const t of G.missions?.triggers || []) {
+      if (t.space !== space.id || t.hidden || t.visibleNow === false) continue;
+      const [x, y] = at(t.x, t.z), k = markerGlyph(t);
+      if (k) drawBadge(ctx, k, x, y, 17 * ui, t.color); else drawLetterBadge(ctx, t.icon || 'M', x, y, 18 * ui, t.color || C.gold);
+    }
+    const py = P.position.y || 0;
+    for (const n of G.npcs?.list || []) {
+      if (!n?.alive || !n.position || Math.abs((n.position.y || 0) - py) > 6) continue;
+      const [x, y] = at(n.position.x, n.position.z);
+      if ((x - R) ** 2 + (y - R) ** 2 > R * R) continue;
+      ctx.beginPath(); ctx.arc(x, y, 3.4 * ui, 0, TAU);
+      ctx.fillStyle = n.kind === 'cop' ? '#4f86ff' : n.hostile || n.state === 'attack' || n.state === 'fight' ? '#ff3b4e' : '#fff0d6'; ctx.fill();
+    }
+    const tg = G.missions?.target;
+    if (tg && (tg.space === space.id || (Number.isFinite(tg.y) && Math.abs(tg.y - py) < 6))) { const [x, y] = at(tg.x, tg.z); ctx.save(); ctx.translate(x, y); targetBlip(ctx, 18 * ui, tg.color || C.gold, this._t); ctx.restore(); }
+    const [x, y] = at(P.position.x, P.position.z);
+    ctx.translate(x, y); ctx.rotate(yaw - (P.heading || 0)); playerArrow(ctx, 20 * ui);
+    ctx.restore();
+  }
+  // "Planta baja", "Azotea"...: label of the lift stop of this room, empty in buildings without a lift
+  _floorLabel(sp) {
+    const f = this.G.interiors?.room?.door?.floors;
+    if (!f?.length) return '';
+    return sp.floor == null ? 'Planta baja' : f.find((q) => q.id === sp.floor)?.label || '';
   }
 
   // ---------------------------------------------------------------- full map
@@ -2345,7 +2950,7 @@ export class HUD {
         this._uiSound('tick');
       });
     }
-    const toggleWaypoint = (cx, cy) => {
+    const toggleWaypoint = this._toggleWaypoint = (cx, cy) => {
       const w = this._mapToWorld(cx, cy);
       if (this.waypoint && Math.hypot(this.waypoint.x - w.x, this.waypoint.z - w.z) < 12 / M.zoom + 6) this.setWaypoint(null);
       else this.setWaypoint(w);
@@ -2420,23 +3025,23 @@ export class HUD {
   _renderLegend() {
     const M = this._map, MI = this.G.missions;
     const row = (k, l) => `<div class="r"><img alt="" src="${(this._legendIcons || (this._legendIcons = {}))[k] || (this._legendIcons[k] = iconDataURL(k, 22))}"><span>${esc(l)}</span></div>`;
-    const leg = [['player', 'Tú'], ['target', 'Objetivo'], ['mission', 'Misión de la historia'], ['waypoint', 'Destino marcado'], ['safehouse', 'Piso franco'],
-      ['gun', 'Armería Plomo'], ['spray', 'Pintura Exprés'], ['race', 'Carrera del Malecón'], ['delivery', 'Repartos Pollo Loco Loco'],
-      ['hospital', 'Hospital'], ['police', 'Comisaría'], ['garage', 'Taller'], ['policeUnit', 'Policía'], ['route', 'Ruta GPS']];
-    let html = `<h4 class="hd"><span>LEYENDA</span>${TOUCH ? '<b>▾</b>' : '<kbd>L</kbd>'}</h4><div class="rows">` + leg.map(([k, l]) => row(k, l)).join('');
+    const leg = [['player', 'Tú'], ['target', 'Objetivo'], ['mission', 'Misión de la historia'], ['extra', 'Encargo especial'], ['waypoint', 'Destino marcado'], ['safehouse', 'Piso franco'],
+      ['gun', 'Armería Plomo'], ['spray', 'Túnel La Espuma'], ['race', 'Carrera del Malecón'], ['delivery', 'Repartos Pollo Sin Frenos'],
+      ['plane', 'Aeropuerto'], ['heli', 'Helipuerto'], ['club', 'La Medusa Eléctrica'], ['hospital', 'Hospital'], ['police', 'Comisaría'], ['garage', 'Taller'], ['policeUnit', 'Policía'], ['route', 'Ruta GPS']];
+    let html = `<h4 class="hd"><span>LEYENDA</span>${DEV === 'kb' ? '<kbd>L</kbd>' : '<b>▾</b>'}</h4><div class="rows">` + leg.map(([k, l]) => row(k, l)).join('');
     if (M.coll && MI) {
       const sh = MI.shells || [], nf = sh.filter((x) => x?.found).length;
       const jd = MI.jumpsDone?.size ?? 0, jt = MI.jumps?.length ?? 0;
       html += '<div class="sep"></div><h4>COLECCIONABLES</h4>' + row('jump', `Salto único (${jd}/${jt})`) + row('jumpDone', 'Salto completado') +
         row('shellOpen', `Concha encontrada (${nf}/${sh.length})`) + (nf >= 10 ? row('shell', 'Concha por encontrar') : `<div class="tg">Encuentra 10 conchas para revelar el resto</div>`);
     }
-    html += `<div class="tg coll">${TOUCH ? '' : '<kbd>Tab</kbd> '}${M.coll ? 'Ocultar' : 'Mostrar'} coleccionables</div></div>`;
+    html += `<div class="tg coll">${DEV === 'kb' ? '<kbd>Tab</kbd> ' : DEV === 'pad' ? kbd('X') + ' ' : ''}${M.coll ? 'Ocultar' : 'Mostrar'} coleccionables</div></div>`;
     this.el.mapLegend.innerHTML = html;
     this._applyLegendState();
   }
   // legend: a sidebar on the right on wide screens (the map is fitted to the area left of it), collapsed to a small tab
   // on phones or when the player hides it (L / click on its header)
-  _legendOpen() { const M = this._map; return M.legendOpen ?? innerWidth >= 760; }
+  _legendOpen() { const M = this._map; return M.legendOpen ?? (innerWidth >= 760 && !this.touch); }
   _applyLegendState() {
     const open = this._legendOpen();
     this.el.map.classList.toggle('leg-closed', !open);
@@ -2464,18 +3069,24 @@ export class HUD {
     M.L = L;
     return L;
   }
-  // fit the whole city (x -600..530 incl. the beach, z -600..600) into the safe area, centred
+  // fit the whole city (x -600..530 incl. the beach, full z extent) into the safe area, centred
   _mapFit() {
-    const M = this._map, L = this._mapLayout(), pad = 14;
-    M.zoom = Math.max(0.05, Math.min((L.r - L.l - 2 * pad) / 1130, (L.b - L.t - 2 * pad) / 1200));
-    M.fitZoom = M.zoom; M.cx = -35; M.cz = 0; M.dirty = true;
+    const M = this._map, L = this._mapLayout(), pad = 14, b = this.G.world.bounds, x1 = Math.min(b.x1, 530);
+    M.zoom = Math.max(0.05, Math.min((L.r - L.l - 2 * pad) / (x1 - b.x0), (L.b - L.t - 2 * pad) / (b.z1 - b.z0)));
+    M.fitZoom = M.zoom; M.cx = (b.x0 + x1) / 2; M.cz = (b.z0 + b.z1) / 2; M.dirty = true;
   }
-  _mapMinZoom() { return Math.min(this._map.fitZoom || 1, Math.min(innerWidth, innerHeight) / 1300) * 0.9; }
+  // small screens: the fitted city would be a thin strip in the sea, so the map opens around the player instead
+  _mapNear() {
+    const M = this._map, P = this.G.player?.position; if (!P || M.fitZoom > 0.42) return;
+    const L = M.L, b = this.G.world.bounds, x1 = Math.min(b.x1, 530); M.zoom = Math.max(M.fitZoom, clamp((L.r - L.l) / (x1 - b.x0), 0.55, 0.8)); const hw = (L.r - L.l) / 2 / M.zoom, hh = (L.b - L.t) / 2 / M.zoom;
+    M.cx = hw * 2 > x1 - b.x0 ? (b.x0 + x1) / 2 : clamp(P.x, b.x0 + hw, x1 - hw); M.cz = hh * 2 > b.z1 - b.z0 ? (b.z0 + b.z1) / 2 : clamp(P.z, b.z0 + hh, b.z1 - hh); M.dirty = true;
+  }
+  _mapMinZoom() { return Math.min(this._map.fitZoom || 1, Math.min(innerWidth, innerHeight) / (this.G.world.bounds.z1 - this.G.world.bounds.z0 + 100)) * 0.9; }
   _mapToWorld(cx, cy) {
     const M = this._map, L = M.L || { cx: innerWidth / 2, cy: innerHeight / 2 };
     return { x: M.cx + (cx - L.cx) / M.zoom, z: M.cz + (cy - L.cy) / M.zoom };
   }
-  _clampMap() { const M = this._map; M.cx = clamp(M.cx, -600, 600); M.cz = clamp(M.cz, -600, 600); }
+  _clampMap() { const M = this._map, b = this.G.world.bounds; M.cx = clamp(M.cx, b.x0, b.x1); M.cz = clamp(M.cz, b.z0, b.z1); }
   _mapCenter() {
     const P = this.G.player?.position, M = this._map;
     if (P) { M.cx = P.x; M.cz = P.z; }
@@ -2487,9 +3098,9 @@ export class HUD {
     if (this._distLbl) return this._distLbl;
     const W = this.G.world;
     if (!W?.districtName || !W.roads?.length) return [];
-    const R = W.raster, hasR = R && R.length === 1440000, acc = new Map();
-    for (let z = -590; z <= 590; z += 20) for (let x = -590; x <= 590; x += 20) {
-      if (hasR && R[(z + 600) * 1200 + (x + 600)] === 4) continue;
+    const acc = new Map(), b = W.bounds;
+    for (let z = b.z0 + 10; z <= b.z1 - 10; z += 20) for (let x = b.x0 + 10; x <= b.x1 - 10; x += 20) {
+      if (W._rast?.(x, z) === 4) continue;
       const n = W.districtName(x, z);
       if (!n || n === 'Puerto Palmera') continue;
       let a = acc.get(n); if (!a) acc.set(n, a = { x: 0, z: 0, n: 0, pts: [] });
@@ -2516,7 +3127,12 @@ export class HUD {
       if (inp.down('KeyD') || inp.down('ArrowRight')) mx += sp;
       if (inp.down('KeyQ') || inp.down('Minus') || inp.down('NumpadSubtract')) { M.zoom = clamp(M.zoom * (1 - rdt * 1.5), this._mapMinZoom(), 5); M.dirty = true; }
       if (inp.down('KeyE') || inp.down('Equal') || inp.down('NumpadAdd')) { M.zoom = clamp(M.zoom * (1 + rdt * 1.5), this._mapMinZoom(), 5); M.dirty = true; }
-      if (inp.pad) { mx += (inp._padAxis?.(0) || 0) * sp; mz += (inp._padAxis?.(1) || 0) * sp; }
+      if (inp.padRaw) {
+        const ax = (i) => { const q = inp.padRaw.axes?.[i] || 0; return Math.abs(q) < 0.18 ? 0 : q; }, bt = (i) => inp.padRaw.buttons?.[i]?.value || 0;
+        mx += (ax(0) + ax(2)) * sp; mz += (ax(1) + ax(3)) * sp;
+        const zz = bt(7) - bt(6);
+        if (Math.abs(zz) > 0.1) { M.zoom = clamp(M.zoom * (1 + zz * rdt * 1.5), this._mapMinZoom(), 5); this._clampMap(); M.dirty = true; }
+      }
       if (mx || mz) { M.cx += mx; M.cz += mz; this._clampMap(); M.dirty = true; }
     }
     this._updateRoute(rdt);
@@ -2539,18 +3155,20 @@ export class HUD {
     const z = M.zoom * dpr;
     const ox = L.cx * dpr - M.cx * z, oy = L.cy * dpr - M.cz * z;
     const X = (x) => ox + x * z, Y = (zz) => oy + zz * z;
+    const wb = G.world.bounds;
     // ocean beyond the map edge to the east
-    ctx.fillStyle = '#123e5c'; ctx.fillRect(X(470), 0, W, H);
+    ctx.fillStyle = '#18547a'; ctx.fillRect(X(470), 0, W, H);
     if (this.base) {
       const K = this.baseK;
       ctx.imageSmoothingEnabled = z < K * 1.2;
-      ctx.drawImage(this.base, X(-600), Y(-600), 1200 * z, 1200 * z);
+      ctx.drawImage(this.base, X(wb.x0), Y(wb.z0), (wb.x1 - wb.x0) * z, (wb.z1 - wb.z0) * z);
       ctx.imageSmoothingEnabled = true;
     }
     // subtle grid
     ctx.strokeStyle = 'rgba(255,255,255,0.04)'; ctx.lineWidth = 1;
     ctx.beginPath();
-    for (let g = -600; g <= 600; g += 100) { ctx.moveTo(X(g), Y(-600)); ctx.lineTo(X(g), Y(600)); ctx.moveTo(X(-600), Y(g)); ctx.lineTo(X(600), Y(g)); }
+    for (let g = wb.x0; g <= wb.x1; g += 100) { ctx.moveTo(X(g), Y(wb.z0)); ctx.lineTo(X(g), Y(wb.z1)); }
+    for (let g = wb.z0; g <= wb.z1; g += 100) { ctx.moveTo(X(wb.x0), Y(g)); ctx.lineTo(X(wb.x1), Y(g)); }
     ctx.stroke();
     const u = dpr;
     // ---- label collision: icons are registered as obstacles, labels are placed by priority (first free candidate)
@@ -2584,10 +3202,12 @@ export class HUD {
     for (const key in places) {
       const p = places[key];
       if (!p || PLACE_ICONS[key] || !p.name) continue;
+      if (MINOR_PLACES.test(key)) { if (M.zoom > 1.3) addLabel({ text: p.name, x: X(p.x), y: Y(p.z), pri: 20, size: 13, weight: 600, col: '#ffe2c4', centre: true }); continue; }
       placeNames.push(p.name.toUpperCase());
       addLabel({ text: p.name.toUpperCase(), x: X(p.x), y: Y(p.z), pri: 50, size: clamp(11 + M.zoom * 3.5, 12, 16), font: 'Anton, Impact, sans-serif', weight: 400, col: '#ffe2c4', centre: true });
     }
     if (M.zoom < 1.4) {
+      if (M.zoom <= 0.75 && places.airport) addLabel({ text: 'AEROPUERTO PUNTA GARZA', x: X(places.airport.x), y: Y(places.airport.z + 60), pri: 55, size: 12, font: 'Anton, Impact, sans-serif', weight: 400, col: '#ffe2c4', centre: true });
       const a = clamp((1.4 - M.zoom) / 0.5, 0, 1);
       for (const d of this._districtLabels()) {
         const up = d.name.toUpperCase();
@@ -2622,11 +3242,12 @@ export class HUD {
     const mks = MI?.markers || [];
     const markerKinds = new Set();
     for (const mk of mks) if (mk && MARKER_PLACE[mk.icon]) markerKinds.add(MARKER_PLACE[mk.icon]);
-    const showIconLabels = M.zoom > 0.75;
+    const showIconLabels = M.zoom > 0.75, taken = [];
     for (const key in PLACE_ICONS) {
       const p = places[key], kind = PLACE_ICONS[key].kind;
       if (!p || (!p.x && !p.z) || markerKinds.has(kind)) continue;
       const x = X(p.x), y = Y(p.z), sz = clamp(18 + M.zoom * 5, 20, 24) * u;
+      if (taken.some((q) => Math.hypot(q[0] - x, q[1] - y) < sz * 0.8)) continue; taken.push([x, y]);   // the more important one stays until there is room
       drawBadge(ctx, kind, x, y, sz);
       icon(x, y, sz / 2);
       if (showIconLabels) addLabel({ text: PLACE_ICONS[key].label, x, y, r: sz / 2, pri: 60, size: 13, col: '#fff' });
@@ -2634,7 +3255,7 @@ export class HUD {
     const sortedMk = [...mks].sort((a, b) => (a?.icon === 'M') - (b?.icon === 'M'));
     for (const mk of sortedMk) {
       if (!mk || !Number.isFinite(mk.x)) continue;
-      const x = X(mk.x), y = Y(mk.z), kind = MARKER_PLACE[mk.icon], story = mk.icon === 'M';
+      const x = X(mk.x), y = Y(mk.z), kind = markerGlyph(mk), story = mk.icon === 'M';
       const sz = (kind ? 24 : story ? 30 : 26) * u * (M.zoom < 0.6 ? 0.85 : 1);
       if (kind) drawBadge(ctx, kind, x, y, sz, mk.color || ICON_COLORS[kind]);
       else drawLetterBadge(ctx, mk.icon || 'M', x, y, sz, mk.color || C.gold);
@@ -2642,6 +3263,11 @@ export class HUD {
       const lbl = mk.label || (kind && Object.values(PLACE_ICONS).find((pi) => pi.kind === kind)?.label);
       if (lbl && (showIconLabels || story)) addLabel({ text: lbl, x, y, r: sz / 2, pri: story ? 100 : 70, force: story, size: story ? 15 : kind ? 13 : 14, col: kind ? '#fff' : (mk.color || C.gold), plate: story });
     }
+    for (const a of (M.zoom > 0.9 && G.aircraft?.list) || []) {
+      if (!a || a === G.player?.vehicle || a.exploded) continue;
+      ctx.save(); ctx.translate(X(a.position.x), Y(a.position.z)); ctx.rotate(Math.PI - (a.heading || 0)); airPath(ctx, 0.9 * u, a); ctx.fillStyle = '#fff0d6cc'; ctx.fill(); ctx.restore();
+    }
+    if (M.zoom > 0.75) for (const h of G.world?.helipads || []) { drawLetterBadge(ctx, 'H', X(h.x), Y(h.z), 15 * u, '#fff0d6'); icon(X(h.x), Y(h.z), 8 * u); }
     // police
     const units = PO?.units || [];
     const ph = (this._t * 5) | 0;
@@ -2654,8 +3280,13 @@ export class HUD {
     if (this.waypoint) { drawBadge(ctx, 'flag', X(this.waypoint.x), Y(this.waypoint.z), 24 * u, ICON_COLORS.waypoint); icon(X(this.waypoint.x), Y(this.waypoint.z), 12 * u); }
     if (tgt && tgt !== this.waypoint) { ctx.save(); ctx.translate(X(tgt.x), Y(tgt.z)); targetBlip(ctx, 26 * u, tcol, this._t); ctx.restore(); icon(X(tgt.x), Y(tgt.z), 14 * u); }
     // player
-    const P = G.player;
-    if (P) {
+    const P = G.player, room = G.world?.space;
+    if (P && room) { // indoors: the door of the building, with its name
+      const d = room.door || P.position, x = X(d.ox ?? d.x), y = Y(d.oz ?? d.z);
+      ctx.beginPath(); ctx.arc(x, y, (20 + 3 * Math.sin(this._t * 5)) * u, 0, TAU); ctx.fillStyle = 'rgba(255,106,47,.25)'; ctx.fill();
+      drawBadge(ctx, 'door', x, y, 26 * u); icon(x, y, 14 * u);
+      addLabel({ text: 'Estás en: ' + (room.name || 'un interior'), x, y, r: 14 * u, pri: 110, force: true, size: 15, col: '#fff0d6', plate: true });
+    } else if (P) {
       const h = P.vehicle ? (P.vehicle.heading ?? P.heading) : P.heading;
       ctx.save(); ctx.translate(X(P.position.x), Y(P.position.z));
       // heading arrow pointing along (sin h, cos h) in map space: up(0,-1) rotated by (PI - h)
@@ -2680,6 +3311,12 @@ export class HUD {
       }
     }
     this._placeLabels(ctx, labels, obs, u, SL, ST, SR, SB);
+    // controller: aiming cross in the middle of the map, where A puts the destination
+    if (DEV === 'pad') {
+      const x = L.cx * dpr, y = L.cy * dpr;
+      ctx.beginPath(); ctx.arc(x, y, 11 * u, 0, TAU); for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { ctx.moveTo(x + a * 6 * u, y + b * 6 * u); ctx.lineTo(x + a * 18 * u, y + b * 18 * u); }
+      ctx.strokeStyle = '#1c0a20'; ctx.lineWidth = 5 * u; ctx.stroke(); ctx.strokeStyle = '#fff0d6'; ctx.lineWidth = 2 * u; ctx.stroke();
+    }
     // compass + scale bar, bottom-right of the safe area
     const cxp = SR - 40 * u, cyp = SB - 62 * u;
     ctx.save(); ctx.translate(cxp, cyp);

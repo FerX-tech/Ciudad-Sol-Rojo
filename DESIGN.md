@@ -1,5 +1,7 @@
 # SOL ROJO — Puerto Palmera  (design contract)
 
+> **v2:** `DESIGN-V2.md` extends this contract and wins where they disagree (map, interiors, aircraft, cars, club, missions, build plan).
+
 An ORIGINAL open-world crime/driving game for the browser, in the genre of
 third-person sandbox crime games. It must NOT copy any existing game: no names,
 characters, logos, missions, music, map layouts, HUD art, or catch-phrases from
@@ -32,10 +34,10 @@ All player-facing text is in **Spanish**.
   facades (lit windows at night), awnings, rooftops (AC units, water tanks,
   antennas), billboards with our fake brands, street lights, traffic lights,
   palm trees, benches, hydrants, parked cars.
-- Protagonist: **Nico Varela**, a getaway driver back in town. Contacts:
+- Protagonist: **Telmo Varela**, a getaway driver back in town. Contacts:
   **Marisol "La Jefa" Duarte** (fixer), **Tito Brava** (mechanic),
   **Inspector Ramos** (corrupt cop). Rival gang: **Los Tiburones**.
-- Fake brands: "Cerveza Faro", "Pollo Loco Loco", "Banco Palmera", "Mango Cola",
+- Fake brands: "Cerveza Faro", "Pollo Sin Frenos", "Banco Palmera", "Mango Cola",
   "Motel Flamenco", "Radio Ola", "Seguros Tortuga", "Cine Coral". Street-level shops (world.js shop atlas) add
   "Café Brisa", "Frutería La Huerta", "Panadería El Trigal", "Moda Coral", "Zapatos Pasito", "Electro Ola",
   "Peluquería Rosi", "Floristería Jazmín", "Libros La Gaviota", "Heladería Coco", "Surf Ola Alta", "Kiosco Mango",
@@ -61,7 +63,7 @@ js/util.js        helpers (core)                                   (core)
 js/input.js       keyboard / mouse (pointer lock) / gamepad / touch (core)
 js/world.js       city generation, roads graph, colliders, sky, day-night, water, lights, post FX
 js/camera.js      third-person camera rig (foot / aim / car), collision with buildings
-js/player.js      Nico: procedural character mesh + animation, on-foot movement, health
+js/player.js      Telmo: procedural character mesh + animation, on-foot movement, health
 js/vehicles.js    car models, arcade physics, damage/explosions, traffic AI, parked cars
 js/npcs.js        pedestrians (walk, flee, die, get run over, drop cash)
 js/police.js      wanted level 0-5, cops on foot + police cars, chase AI, arrest
@@ -123,7 +125,7 @@ y = +1 forward), `input.look()` → `{x, y}` look delta this frame (mouse+right 
 `input.action(name)` pressed this frame, `input.held(name)` for named actions:
 `'enter'(F/Y-btn) 'jump'(Space) 'sprint'(Shift) 'fire'(LMB/RT) 'aim'(RMB/LT)
 'handbrake'(Space) 'horn'(H) 'radio'(R) 'map'(M) 'pause'(Escape/P) 'camera'(C)
-'weaponNext'(wheel/E… ) 'weaponPrev' 'reload'(… ) 'interact'(E) 'lookBack'(V)
+'weaponNext'(wheel/E… ) 'weaponPrev' 'reload'(… ) 'interact'(G) 'lookBack'(V)
 'accelerate'(W/up/RT) 'brake'(S/down/LT) 'mission'(Enter / D-pad left; A also counts during a cutscene)'`.
 `input.weaponSlot()` → 1..5 if a digit was pressed this frame else 0.
 Input is sampled once per rendered frame; with `?steps=N` the extra sim sub-steps run with `input.mute(true)`
@@ -158,7 +160,7 @@ A click that only (re)acquires pointer lock does not fire. If the browser refuse
 - `world.randomSidewalkPoint(near?:{x,z}, radius?)`, `world.randomRoadPoint(near?, radius?)`
   → `{x, z, heading}` (heading along the road).
 - `world.nearestNode(x, z)` → node.
-- `world.spawn` = `{x, z, heading}` player start (near Nico's safehouse).
+- `world.spawn` = `{x, z, heading}` player start (near Telmo's safehouse).
 - `world.places`: named locations `{ safehouse, hospital, policeStation, garage, sprayShop,
   gunShop, beach, port, downtown, villas, airport? }` each `{x, z, name}` placed on sidewalks
   next to buildings (used by missions/hud/police).
@@ -258,7 +260,7 @@ A click that only (re)acquires pointer lock does not fire. If the browser refuse
 - Side content: hidden collectible "Conchas Doradas" (20 golden shells), 5 stunt jumps (ramps),
   a street race (checkpoints), taxi or delivery job, rampage optional.
 - Shops/places: "Armería Plomo" (gun shop: buy weapons/ammo with money via HUD menu),
-  "Pintura Exprés" (drive in to clear wanted for $250, outside police sight),
+  "Túnel La Espuma" (car wash: $100 wash, repair and coloured wax; with the police behind, $80 to hide standing still in the foam, one star cools down every 4 s),
   hospital (respawn on death, lose $100) & police station (respawn on arrest, lose weapons…).
   Safehouse save point (walk in marker to save — writes localStorage).
 - `missions.serialize()` / `deserialize()` hold progress, money, collectibles, weapons.
@@ -269,8 +271,8 @@ A click that only (re)acquires pointer lock does not fire. If the browser refuse
 - Pure DOM/CSS + one canvas for the radar (bottom-left, rotating with camera, roads drawn,
   blips: player arrow, mission markers, objective, police units with search radius,
   shops, safehouse). Health (green) & armor (blue) bars around/under radar.
-- Top-right: money, weapon icon + ammo, wanted stars (6 slots show 5 stars; flashing when
-  evading), clock.
+- Over the radar: money and clock. Around it: wanted level as red rays. Top-right: weapon icon + ammo (rays flash when
+  evading).
 - Subtitles bottom-centre ("<Nombre>: línea"), objective text, help box top-left
   (context hints: "Pulsa F para entrar al vehículo"), notifications, big centred messages
   (`hud.bigMessage(title, subtitle, ms)` e.g. "HAS CAÍDO", "ARRESTADO", "MISIÓN SUPERADA").

@@ -12,6 +12,13 @@ import { Combat } from './combat.js';
 import { Missions } from './missions.js';
 import { HUD } from './hud.js';
 import { Audio } from './audio.js';
+import { Gfx } from './gfx.js';
+import { Aircraft } from './aircraft.js';
+import { Boats } from './boats.js';
+import { Interiors } from './interiors.js';
+import { Club } from './club.js';
+import { Story2 } from './story2.js';
+import { Intro } from './intro.js';
 
 const SAVE_KEY = 'solrojo.save.v1';
 const SETTINGS_KEY = 'solrojo.settings.v1';
@@ -130,16 +137,25 @@ async function boot(hotData) {
   const order = [
     ['input', Input, 'Leyendo controles'],
     ['world', World, 'Construyendo Puerto Palmera'],
+    ['gfx', Gfx, 'Puliendo los reflejos'],
     ['cameraRig', CameraRig, 'Ajustando cámara'],
-    ['player', Player, 'Despertando a Nico'],
+    ['player', Player, 'Despertando a Telmo'],
     ['vehicles', Vehicles, 'Llenando las calles de coches'],
+    ['aircraft', Aircraft, 'Revisando los motores'],
+    ['boats', Boats, 'Soltando amarras'],
     ['npcs', NPCs, 'Sacando a la gente a pasear'],
     ['police', Police, 'Avisando a la policía'],
     ['combat', Combat, 'Cargando armas'],
+    ['interiors', Interiors, 'Abriendo las puertas'],
+    ['club', Club, 'Encendiendo los neones'],
     ['missions', Missions, 'Escribiendo la historia'],
+    ['story2', Story2, 'Atando cabos'],
+    ['intro', Intro, 'Ensayando la entrada'],
     ['hud', HUD, 'Pintando la interfaz'],
     ['audio', Audio, 'Afinando la radio'],
   ];
+  // systems added in v2: absent from old saves, so loading or resetting always calls their deserialize({})
+  const V2 = ['gfx', 'aircraft', 'interiors', 'club', 'story2', 'intro'];
   const systems = [];
   for (const [key, Cls] of order) {
     try { G[key] = new Cls(G); systems.push(key); }
@@ -152,11 +168,19 @@ async function boot(hotData) {
     try { await G[key].init?.(); }
     catch (e) { console.error(`[init ${key}]`, e); }
   }
+  // compile the shaders of the first street frame now (reflections included: they change the car programs), not when play starts
+  progress(100, 'Encendiendo las farolas…');
+  await new Promise((r) => setTimeout(r, 0));
+  try {
+    G.world?.update?.(0);
+    G.vehicles?._updateEnv?.(10);
+    if (G.post?.compile) G.post.compile(); else renderer.compile(scene, camera);
+  } catch (e) { console.warn('[warm-up]', e); }
   progress(100, 'Listo');
 
   // ---- save / load ----
   G.save = () => {
-    const data = { v: 1, money: G.state.money, hour: G.time.hour };
+    const data = { v: 1, savedAt: Date.now(), money: G.state.money, hour: G.time.hour };
     for (const key of systems) {
       try { const s = G[key]?.serialize?.(); if (s !== undefined) data[key] = s; } catch (e) { console.error(`[serialize ${key}]`, e); }
     }
@@ -168,8 +192,10 @@ async function boot(hotData) {
     if (typeof data.money === 'number') G.state.money = data.money;
     if (typeof data.hour === 'number') G.time.hour = data.hour;
     for (const key of systems) {
-      if (data[key] !== undefined) { try { G[key]?.deserialize?.(data[key]); } catch (e) { console.error(`[deserialize ${key}]`, e); } }
+      const part = data[key] ?? (V2.includes(key) ? {} : undefined);
+      if (part !== undefined) { try { G[key]?.deserialize?.(part); } catch (e) { console.error(`[deserialize ${key}]`, e); } }
     }
+    G.events.emit('game:load', { data });
     return true;
   };
   G.saveSettings = () => saveJSON(SETTINGS_KEY, G.settings);
@@ -186,6 +212,8 @@ async function boot(hotData) {
     G.state.mode = 'foot';
     G.time.hour = 17.5;
     G.time.scale = 1;
+    step('interiors', () => G.interiors?.forceExit?.());
+    for (const k of V2) step(k, () => G[k]?.deserialize?.({}));
     step('police', () => G.police?.clear?.(true));
     step('missions', () => {
       const M = G.missions; if (!M?.deserialize) return;
@@ -217,7 +245,7 @@ async function boot(hotData) {
     if ((p === 'paused' || p === 'map') && (prev === 'cutscene' || prev === 'playing')) resumeTo = prev;
     else if (p === 'playing' && (prev === 'paused' || prev === 'map') && resumeTo === 'cutscene') {
       const M = G.missions;
-      if (M?.cut || M?._seq) p = 'cutscene';
+      if (M?.cut || M?._seq || G.intro?.active) p = 'cutscene';
     }
     if (p !== 'paused' && p !== 'map') resumeTo = null;
     if (prev === p) return;
@@ -292,7 +320,7 @@ async function boot(hotData) {
     G.cameraRig?.clearCinematic?.();
     flow.kind = kind; flow.t = 0; flow.stage = 0; flow.slow = 1; flow.inT = 0;
     G.setPhase(kind === 'busted' ? 'busted' : 'dead');
-    if (kind === 'busted') G.hud?.bigMessage?.('ARRESTADO', 'El inspector Ramos te suelta tras una "donación" · −$250', 4200);
+    if (kind === 'busted') G.hud?.bigMessage?.('ARRESTADO', `${(G.missions?.storyIndex ?? 0) > (G.missions?.story?.findIndex?.((m) => m.id === 'quiroga') ?? 99) ? 'El sargento Pardo' : 'El inspector Ramos'} te suelta tras una "donación" · −$250`, 4200);
     else G.hud?.bigMessage?.('HAS CAÍDO', 'Te despiertas en el Hospital San Rafael · −$100', 4200);
     G.audio?.play?.('fail');
   };
@@ -397,8 +425,8 @@ async function boot(hotData) {
 
   // ---- loop ----
   const clock = new THREE.Clock();
-  const simOrder = ['world', 'player', 'vehicles', 'npcs', 'police', 'combat', 'missions'];
-  const alwaysOrder = ['cameraRig', 'hud', 'audio'];
+  const simOrder = ['world', 'player', 'vehicles', 'aircraft', 'boats', 'npcs', 'police', 'combat', 'interiors', 'club', 'missions', 'story2', 'intro'];
+  const alwaysOrder = ['cameraRig', 'gfx', 'hud', 'audio'];
   let fpsAcc = 0, fpsN = 0;
   G.fps = 60;
   G.time.scale = 1;          // gameplay time scale (other modules may set it, e.g. the weapon wheel)

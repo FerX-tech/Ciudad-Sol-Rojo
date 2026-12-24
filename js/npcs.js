@@ -1,11 +1,11 @@
 // SOL ROJO — Puerto Palmera · npcs.js
 // Pedestrians, Los Tiburones gang members, sunbathers and (body/AI shell for) cops on foot.
-// Rendering: every body part is ONE InstancedMesh shared by all peds (per-instance colour),
-// a tiny 16-joint procedural rig is evaluated on the CPU per ped and written into the
-// instance matrices -> ~26 draw calls for the whole crowd regardless of its size.
+// Rendering: a 16-joint procedural rig is evaluated on the CPU per ped and written to a float texture; the GPU skins one
+// smooth instanced body for everybody (1 draw + 1 shadow draw), plus one draw per kind of hair, hat, skirt or prop in use.
+// Rooms: people above y = 500 live in an interior: they path around its furniture, hide or run for the door, go back to
+// their post, and are removed with the room. The street crowd is frozen and hidden meanwhile.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { clamp, lerp, damp, dampAngle, wrapAngle, TAU } from './util.js';
+import { sameLevel, clamp, lerp, damp, dampAngle, wrapAngle, canvasTexture, makeRng, TAU } from './util.js';
 
 const MAX = 112;                 // ped slots (instances per part)
 const NJ = 16;
@@ -14,7 +14,7 @@ const PELVIS = 0, SPINE = 1, CHEST = 2, HEAD = 3, SHL = 4, ELL = 5, HANDL = 6, S
 const PARENT = [-1, 0, 1, 2, 2, 4, 5, 2, 7, 8, 0, 10, 11, 0, 13, 14];
 // left side of the body is +X (the figure faces +Z)
 const OFF = [
-  [0, 0, 0], [0, 0.06, 0], [0, 0.43, 0], [0, 0.075, 0],
+  [0, 0, 0], [0, 0.06, 0], [0, 0.43, 0], [0, 0.052, 0],
   [0.195, -0.015, 0], [0, -0.275, 0], [0, -0.255, 0],
   [-0.195, -0.015, 0], [0, -0.275, 0], [0, -0.255, 0],
   [0.092, -0.045, 0], [0, -0.43, 0], [0, -0.42, 0],
@@ -24,6 +24,8 @@ const HIP_H = 0.045 + 0.43 + 0.42 + 0.08;   // pelvis height when standing (scal
 const LIE_H = 0.13;                           // pelvis height when lying
 const CURB_H = 0.15;
 const GRAV = 19;
+// joint offsets (index of the x angle) handed to registered poses, see NPCs.registerPose
+const POSE_J = Object.fromEntries(Object.entries({ PELVIS, SPINE, CHEST, HEAD, SHL, ELL, HANDL, SHR, ELR, HANDR, HIPL, KNEEL, ANKL, HIPR, KNEER, ANKR }).map(([k, j]) => [k, j * 3]));
 
 const rand = Math.random;
 const rr = (a, b) => a + (b - a) * rand();
@@ -32,7 +34,7 @@ const chance = (p) => rand() < p;
 const ease = (t) => t * t * (3 - 2 * t);
 
 // ------------------------------------------------------------------ palettes (original)
-const SKIN = ['#f3d6c1', '#ecc4a8', '#e0ad8a', '#d29a74', '#c08660', '#a86e4b', '#915a3a', '#77452b', '#5c3320', '#f6e0cf', '#b97d58', '#e8b996'];
+const SKIN = ['#efc8ab', '#e8bb9b', '#e0ad8a', '#d29a74', '#c08660', '#a86e4b', '#915a3a', '#77452b', '#5c3320', '#f0cdb3', '#b97d58', '#e8b996'];
 const HAIR = ['#16110d', '#16110d', '#2e1c12', '#4a2c19', '#6b4429', '#8c5a32', '#c49a58', '#dcc591', '#7a2f17'];
 const HAIR_FUN = ['#e0558f', '#2aa8b8', '#8b5cf6', '#f2f2f2'];
 const HAIR_OLD = ['#bdb8b0', '#d9d5cf', '#8f8a84', '#eeeae4'];
@@ -53,120 +55,657 @@ const NEON = ['#ff3d8b', '#2de2e6', '#ffd23f', '#b14aed', '#ffffff', '#111111', 
 const GANG_TEAL = '#14b8a6';
 const COP_SHIRT = '#1c2b4d', COP_PANTS = '#141c33';
 
-// ------------------------------------------------------------------ geometry
 function T(geo, { s, r, t } = {}) {
   if (s) geo.scale(s[0], s[1], s[2]);
   if (r) { if (r[0]) geo.rotateX(r[0]); if (r[1]) geo.rotateY(r[1]); if (r[2]) geo.rotateZ(r[2]); }
   if (t) geo.translate(t[0], t[1], t[2]);
   return geo;
 }
-function M(list) {
-  const g = mergeGeometries(list, false);
-  for (const x of list) x.dispose();
-  return g;
-}
-function buildGeos() {
-  const PI = Math.PI;
-  const g = {};
-  // torso (lathe, origin at spine joint)
-  const prof = [[0, 0], [0.15, 0], [0.158, 0.08], [0.163, 0.19], [0.185, 0.32], [0.203, 0.4], [0.198, 0.45], [0.15, 0.495], [0.07, 0.52], [0, 0.525]]
-    .map(([x, y]) => new THREE.Vector2(x, y));
-  g.torso = T(new THREE.LatheGeometry(prof, 10), { s: [1, 1, 0.62] });
-  g.hips = T(new THREE.CylinderGeometry(0.163, 0.15, 0.2, 10), { s: [1, 1, 0.68], t: [0, -0.02, 0] });
-  g.skirt = T(new THREE.CylinderGeometry(0.17, 0.3, 0.5, 12, 1, true), { s: [1, 1, 0.82], t: [0, -0.19, 0] });
-  // head (neck + skull + nose + ears)
-  g.head = M([
-    T(new THREE.CylinderGeometry(0.048, 0.056, 0.12, 8), { t: [0, 0.03, 0] }),
-    T(new THREE.SphereGeometry(0.1, 10, 8), { s: [0.9, 1.1, 1.0], t: [0, 0.17, 0.01] }),
-    T(new THREE.BoxGeometry(0.024, 0.042, 0.03), { r: [0.25, 0, 0], t: [0, 0.158, 0.106] }),
-    T(new THREE.SphereGeometry(0.022, 6, 4), { s: [0.5, 1, 0.8], t: [0.09, 0.168, 0.0] }),
-    T(new THREE.SphereGeometry(0.022, 6, 4), { s: [0.5, 1, 0.8], t: [-0.09, 0.168, 0.0] }),
-    T(new THREE.SphereGeometry(0.06, 7, 4), { s: [1.05, 0.7, 0.9], t: [0, 0.112, 0.035] }), // jaw
-  ]);
-  g.face = M([
-    T(new THREE.SphereGeometry(0.013, 6, 4), { s: [1, 0.75, 0.6], t: [0.034, 0.186, 0.097] }),
-    T(new THREE.SphereGeometry(0.013, 6, 4), { s: [1, 0.75, 0.6], t: [-0.034, 0.186, 0.097] }),
-    T(new THREE.BoxGeometry(0.032, 0.007, 0.01), { r: [0, 0, 0.12], t: [0.036, 0.205, 0.096] }),
-    T(new THREE.BoxGeometry(0.032, 0.007, 0.01), { r: [0, 0, -0.12], t: [-0.036, 0.205, 0.096] }),
-    T(new THREE.BoxGeometry(0.036, 0.007, 0.01), { t: [0, 0.128, 0.1] }),
-  ]);
-  const cap = (rad, th, tilt, sc = [0.95, 1.08, 1.05], y = 0.175) =>
-    T(new THREE.SphereGeometry(rad, 10, 5, 0, TAU, 0, PI * th), { s: sc, r: [tilt, 0, 0], t: [0, y, 0.0] });
-  g.hairS = cap(0.108, 0.52, -0.38);
-  g.hairL = M([cap(0.109, 0.55, -0.3), T(new THREE.BoxGeometry(0.2, 0.3, 0.06), { t: [0, 0.085, -0.068] }),
-    T(new THREE.BoxGeometry(0.045, 0.2, 0.08), { t: [0.085, 0.12, -0.02] }), T(new THREE.BoxGeometry(0.045, 0.2, 0.08), { t: [-0.085, 0.12, -0.02] })]);
-  g.hairB = M([cap(0.108, 0.52, -0.35), T(new THREE.SphereGeometry(0.05, 8, 6), { t: [0, 0.255, -0.085] })]);
-  g.hairC = cap(0.13, 0.56, -0.5, [1, 0.95, 1], 0.185);
-  g.cap = M([T(new THREE.SphereGeometry(0.112, 12, 6, 0, TAU, 0, PI / 2), { s: [1, 0.75, 1.05], t: [0, 0.2, 0] }),
-    T(new THREE.BoxGeometry(0.16, 0.012, 0.11), { r: [-0.12, 0, 0], t: [0, 0.205, 0.125] })]);
-  g.sunhat = M([T(new THREE.CylinderGeometry(0.095, 0.11, 0.1, 12), { t: [0, 0.255, 0] }),
-    T(new THREE.CylinderGeometry(0.235, 0.235, 0.012, 16), { t: [0, 0.212, 0] })]);
-  g.copcap = M([T(new THREE.CylinderGeometry(0.118, 0.103, 0.085, 12), { t: [0, 0.25, 0] }),
-    T(new THREE.CylinderGeometry(0.122, 0.122, 0.015, 12), { t: [0, 0.295, 0] }),
-    T(new THREE.BoxGeometry(0.15, 0.012, 0.08), { r: [-0.25, 0, 0], t: [0, 0.215, 0.11] }),
-    T(new THREE.BoxGeometry(0.04, 0.03, 0.01), { t: [0, 0.255, 0.118] })]);
-  g.glasses = M([T(new THREE.BoxGeometry(0.15, 0.012, 0.012), { t: [0, 0.198, 0.103] }),
-    T(new THREE.BoxGeometry(0.052, 0.034, 0.012), { t: [0.036, 0.185, 0.105] }),
-    T(new THREE.BoxGeometry(0.052, 0.034, 0.012), { t: [-0.036, 0.185, 0.105] }),
-    T(new THREE.BoxGeometry(0.008, 0.008, 0.1), { t: [0.083, 0.192, 0.05] }),
-    T(new THREE.BoxGeometry(0.008, 0.008, 0.1), { t: [-0.083, 0.192, 0.05] })]);
-  g.bandana = M([cap(0.113, 0.5, -0.22, [0.98, 1.04, 1.07], 0.178),
-    T(new THREE.BoxGeometry(0.035, 0.11, 0.012), { r: [0.3, 0, 0.35], t: [0.025, 0.14, -0.118] }),
-    T(new THREE.BoxGeometry(0.035, 0.1, 0.012), { r: [0.3, 0, -0.3], t: [-0.02, 0.145, -0.118] })]);
-  g.uarm = T(new THREE.CapsuleGeometry(0.047, 0.19, 2, 7), { t: [0, -0.13, 0] });
-  g.sleeve = T(new THREE.CylinderGeometry(0.07, 0.063, 0.15, 8), { t: [0, -0.055, 0] });
-  g.farm = T(new THREE.CapsuleGeometry(0.04, 0.18, 2, 7), { t: [0, -0.12, 0] });
-  g.hand = T(new THREE.SphereGeometry(0.042, 6, 4), { s: [0.9, 1.35, 0.68], t: [0, -0.045, 0.006] });
-  g.thigh = T(new THREE.CylinderGeometry(0.084, 0.063, 0.45, 8), { t: [0, -0.2, 0] });
-  g.shin = T(new THREE.CylinderGeometry(0.062, 0.047, 0.43, 8), { t: [0, -0.2, 0] });
-  g.shoe = M([T(new THREE.BoxGeometry(0.095, 0.07, 0.2), { t: [0, -0.047, 0.03] }),
-    T(new THREE.CylinderGeometry(0.0475, 0.0475, 0.07, 8, 1, false, 0, PI), { r: [0, PI / 2, 0], t: [0, -0.047, 0.13] })]);
-  g.bag = M([T(new THREE.BoxGeometry(0.09, 0.26, 0.22), { t: [0, -0.24, 0] }),
-    T(new THREE.BoxGeometry(0.012, 0.11, 0.012), { t: [0, -0.07, 0.05] }), T(new THREE.BoxGeometry(0.012, 0.11, 0.012), { t: [0, -0.07, -0.05] })]);
-  g.phone = T(new THREE.BoxGeometry(0.014, 0.11, 0.056), { t: [0, -0.07, 0.02] });
-  g.gun = M([T(new THREE.BoxGeometry(0.03, 0.17, 0.042), { t: [0, -0.1, 0.01] }),
-    T(new THREE.BoxGeometry(0.026, 0.04, 0.09), { r: [0.25, 0, 0], t: [0, -0.045, -0.04] })]);
-  g.towel = M([T(new THREE.BoxGeometry(0.13, 0.34, 0.022), { t: [0.1, -0.13, 0.136] }),
-    T(new THREE.BoxGeometry(0.13, 0.34, 0.022), { t: [0.1, -0.13, -0.136] }),
-    T(new THREE.BoxGeometry(0.13, 0.025, 0.29), { t: [0.1, 0.045, 0] })]);
-  g.mat = T(new THREE.PlaneGeometry(0.85, 1.9), { r: [-PI / 2, 0, 0] });
-  g.pool = T(new THREE.CircleGeometry(0.5, 14), { r: [-PI / 2, 0, 0] });
-  return g;
+// ------------------------------------------------------------------ bodies
+// One smooth body (torso, limbs, hands, shoes, head) is modelled once in the bind pose, pelvis at the origin, as lofted
+// rings with two bone weights each. Every person is an instance: a row of a small float texture holds the 16 bone matrices
+// and the palette / clothing cut, so the whole crowd's bodies are ONE draw call (plus one for the shadow) and sleeves,
+// hems, necklines, prints and faces are decided per pixel. Hair, hats, skirts and props are further instanced parts on the
+// same bones: a part nobody wears costs nothing.
+const BIND = []; // joint positions in the bind pose
+for (let j = 0; j < NJ; j++) { const o = OFF[j], p = PARENT[j] < 0 ? [0, 0, 0] : BIND[PARENT[j]]; BIND.push([o[0] + p[0], o[1] + p[1], o[2] + p[2]]); }
+const HY = BIND[HEAD][1];
+const Z_TORSO = 0, Z_ARM = 1, Z_HAND = 2, Z_LEG = 3, Z_FOOT = 4, Z_HEAD = 5, Z_SKIRT = 6, Z_ACC = 7, Z_HAIR = 8, Z_APRON = 9;
+const RIG_W = 58;               // texels per person: 16 bones x 3 + 10 of looks
+
+class Loft {
+  constructor() { this.p = []; this.f = []; this.uv = []; this.b = []; this.c = []; this.idx = []; this.g = []; this.part = 0; }
+  // ring: { c: centre, u: half width, f / k: half depth front / back, b: [boneA, boneB, weightA], F: female overrides, ao,
+  //   U, V: axes (default x and z), e: roundness exponent }. Consecutive rings are joined; closed: pole at both ends.
+  add(rings, seg, zone, { capA = true, capB = true, col = null, mirror = false, uvr = null } = {}) {
+    const base = this.p.length / 3, part = this.part++, R = [];
+    const pole = (r) => { const q = { ...r, u: 1e-4, f: 1e-4, k: 1e-4, F: r.F ? { ...r.F, u: 1e-4, f: 1e-4, k: 1e-4 } : null }; return q; };
+    if (capA) R.push(pole(rings[0])); R.push(...rings); if (capB) R.push(pole(rings[rings.length - 1]));
+    const sx = mirror ? -1 : 1, mb = (j) => (mirror && j >= SHL ? (j <= HANDL || (j >= HIPL && j <= ANKL) ? j + 3 : j) : j);
+    const pt = (r, F, a) => {
+      const q = F && r.F ? { ...r, ...r.F } : r, U = q.U || [1, 0, 0], V = q.V || [0, 0, 1], e = q.e || 1;
+      let s = Math.sin(a), c = -Math.cos(a);
+      if (e !== 1) { s = Math.sign(s) * Math.pow(Math.abs(s), e); c = Math.sign(c) * Math.pow(Math.abs(c), e); }
+      const du = s * q.u, dv = c * (c > 0 ? q.f : q.k ?? q.f);
+      return [0, 1, 2].map((i) => q.c[i] + U[i] * du + V[i] * dv);
+    };
+    const start = this.idx.length;
+    R.forEach((r, ri) => {
+      for (let s = 0; s <= seg; s++) {
+        const a = s / seg * TAU, A = pt(r, false, a), B = pt(r, true, a);
+        this.p.push(A[0] * sx, A[1], A[2]); this.f.push(B[0] * sx, B[1], B[2]);
+        this.uv.push(mirror ? 1 - s / seg : s / seg, uvr ? uvr(r, ri / (R.length - 1)) : ri / (R.length - 1));
+        const b = r.b || [0, 0, 1]; this.b.push(mb(b[0]), mb(b[1]), b[2], zone);
+        const k = r.col || col; if (k) this.c.push(k[0], k[1], k[2], 1); else this.c.push(r.ao ?? 1, 1, 1, 0);
+        this.g.push(part);
+      }
+    });
+    const n = seg + 1; let vol = 0;
+    const tri = (a, b, c) => { this.idx.push(a, b, c); };
+    for (let r = 0; r < R.length - 1; r++) for (let s = 0; s < seg; s++) {
+      const a = base + r * n + s, b = a + 1, c = a + n, d = c + 1;
+      if (!(capA && r === 0)) tri(a, b, c);
+      if (!(capB && r === R.length - 2)) tri(b, d, c);
+    }
+    this._orient(start, base);
+    return this;
+  }
+  _orient(start, base) {
+    const P = this.p, I = this.idx; let vol = 0, cx = 0, cy = 0, cz = 0; const n = P.length / 3 - base;
+    for (let i = base; i < P.length / 3; i++) { cx += P[i * 3] / n; cy += P[i * 3 + 1] / n; cz += P[i * 3 + 2] / n; }
+    for (let i = start; i < I.length; i += 3) {
+      const [a, b, c] = [I[i] * 3, I[i + 1] * 3, I[i + 2] * 3];
+      const ax = P[a] - cx, ay = P[a + 1] - cy, az = P[a + 2] - cz, bx = P[b] - cx, by = P[b + 1] - cy, bz = P[b + 2] - cz, dx = P[c] - cx, dy = P[c + 1] - cy, dz = P[c + 2] - cz;
+      vol += ax * (by * dz - bz * dy) + ay * (bz * dx - bx * dz) + az * (bx * dy - by * dx);
+    }
+    if (vol < 0) for (let i = start; i < I.length; i += 3) { const t = I[i + 1]; I[i + 1] = I[i + 2]; I[i + 2] = t; }
+  }
+  // any three.js geometry, rigid on one bone; coordinates relative to that joint
+  geo(g, joint, zone, col = null) {
+    const G0 = g.index ? g.toNonIndexed() : g, a = G0.attributes, o = BIND[joint], base = this.p.length / 3, part = this.part++, start = this.idx.length;
+    for (let i = 0; i < a.position.count; i++) {
+      const x = a.position.getX(i) + o[0], y = a.position.getY(i) + o[1], z = a.position.getZ(i) + o[2];
+      this.p.push(x, y, z); this.f.push(x, y, z); this.uv.push(a.uv ? a.uv.getX(i) : 0, a.uv ? a.uv.getY(i) : 0); this.b.push(joint, joint, 1, zone);
+      if (col) this.c.push(col[0], col[1], col[2], col[3] ?? 1); else this.c.push(1, 1, 1, 0);
+      this.g.push(part + (G0.userData.flat ? i / 3 | 0 : 0) * 1e4); this.idx.push(base + i);
+    }
+    void start; g.dispose?.();
+    return this;
+  }
+  // smooth normals per part, seams welded by position; creases above ~70 degrees stay
+  _normals(P) {
+    const n = P.length / 3, N = new Float32Array(P.length), I = this.idx, F = [], at = new Map();
+    const key = (i) => this.g[i] + '|' + Math.round(P[i * 3] * 5000) + '|' + Math.round(P[i * 3 + 1] * 5000) + '|' + Math.round(P[i * 3 + 2] * 5000);
+    const keys = new Array(n); for (let i = 0; i < n; i++) keys[i] = key(i);
+    for (let i = 0; i < I.length; i += 3) {
+      const a = I[i] * 3, b = I[i + 1] * 3, c = I[i + 2] * 3;
+      const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
+      const f = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx], l = Math.hypot(...f) || 1; F.push([f[0], f[1], f[2], l]);
+      for (let k = 0; k < 3; k++) { const q = keys[I[i + k]]; let L = at.get(q); if (!L) at.set(q, L = []); L.push(F.length - 1); }
+    }
+    for (let i = 0; i < I.length; i++) {
+      const v = I[i], me = F[i / 3 | 0]; let x = 0, y = 0, z = 0;
+      for (const k of at.get(keys[v])) { const f = F[k]; if ((f[0] * me[0] + f[1] * me[1] + f[2] * me[2]) / (f[3] * me[3]) > 0.3) { x += f[0]; y += f[1]; z += f[2]; } }
+      const l = Math.hypot(x, y, z) || 1; N[v * 3] = x / l; N[v * 3 + 1] = y / l; N[v * 3 + 2] = z / l;
+    }
+    return N;
+  }
+  build(head = false) {
+    if (head) headScale(this, 0);
+    const g = { index: this.p.length / 3 > 65535 ? new Uint32Array(this.idx) : new Uint16Array(this.idx) };
+    g.position = [new Float32Array(this.p), 3]; g.normal = [this._normals(this.p), 3]; g.uv = [new Float32Array(this.uv), 2];
+    g.aPF = [new Float32Array(this.f), 3]; g.aNF = [this._normals(this.f), 3]; g.aB = [new Float32Array(this.b), 4]; g.aC = [new Float32Array(this.c), 4];
+    g.tris = this.idx.length / 3;
+    return g;
+  }
 }
 
-// name, geometry, joints (2 = bilateral), colour key, casts shadow, girth
-const PARTS = [
-  ['hips', [PELVIS], 'pants', true, 'h'],
-  ['skirt', [PELVIS], 'dress', true, 'h'],
-  ['torso', [SPINE], 'shirt', true, 't'],
-  ['head', [HEAD], 'skin', true, null],
-  ['face', [HEAD], 'face', false, null],
-  ['hairS', [HEAD], 'hair', false, null],
-  ['hairL', [HEAD], 'hair', true, null],
-  ['hairB', [HEAD], 'hair', false, null],
-  ['hairC', [HEAD], 'hair', false, null],
-  ['cap', [HEAD], 'hat', false, null],
-  ['sunhat', [HEAD], 'hat', true, null],
-  ['copcap', [HEAD], 'hat', false, null],
-  ['glasses', [HEAD], 'glasses', false, null],
-  ['bandana', [HEAD], 'bandana', false, null],
-  ['uarm', [SHL, SHR], 'uarm', true, null],
-  ['sleeve', [SHL, SHR], 'shirt', false, null],
-  ['farm', [ELL, ELR], 'farm', false, null],
-  ['hand', [HANDL, HANDR], 'skin', false, null],
-  ['thigh', [HIPL, HIPR], 'thigh', true, null],
-  ['shin', [KNEEL, KNEER], 'shin', true, null],
-  ['shoe', [ANKL, ANKR], 'shoe', false, null],
-  ['bag', [HANDL], 'bag', false, null],
-  ['phone', [HANDR], 'phone', false, null],
-  ['gun', [HANDR], 'gun', false, null],
-  ['towel', [CHEST], 'towel', false, null],
-];
-const PI_ = {}; PARTS.forEach((p, i) => { PI_[p[0]] = i; });
-const DENSE_PARTS = new Set(['hips', 'torso', 'head', 'face', 'uarm', 'farm', 'hand', 'thigh', 'shin', 'shoe']);
+// everything on the head is modelled at natural size and drawn a touch larger
+const HS = 1.075;
+function headScale(L, from) { for (const P of [L.p, L.f]) for (let i = from; i < P.length; i += 3) { P[i] *= HS; P[i + 1] = HY + (P[i + 1] - HY) * HS; P[i + 2] *= HS; } }
+// skull half sizes at height y above the head joint: [y, width, front, back]
+const SKULL = [[0.052, 0.028, 0.066, 0.02], [0.064, 0.043, 0.08, 0.042], [0.088, 0.058, 0.087, 0.062], [0.118, 0.069, 0.089, 0.08], [0.15, 0.0755, 0.0885, 0.092],
+  [0.183, 0.0785, 0.0855, 0.099], [0.212, 0.0795, 0.0885, 0.102], [0.243, 0.0765, 0.0845, 0.098], [0.272, 0.064, 0.07, 0.083], [0.292, 0.043, 0.047, 0.057], [0.303, 0.015, 0.016, 0.02]];
+function skull(y) {
+  const S = SKULL; if (y <= S[0][0]) return S[0]; for (let i = 1; i < S.length; i++) if (y <= S[i][0]) { const k = (y - S[i - 1][0]) / (S[i][0] - S[i - 1][0]); return S[i].map((v, q) => lerp(S[i - 1][q], v, k)); }
+  return S[S.length - 1];
+}
+// hair as a shell over the skull. edge(a): lower rim height, thick(a, t, y): volume; a = 0 at the back, PI in front
+function hairShell(L, { edge, thick, seg = 16, n = 6, soft = false, neckR = 0.1 }) {
+  const rows = [];
+  for (let r = 0; r <= n; r++) {
+    const row = [];
+    for (let s = 0; s <= seg; s++) {
+      const a = s / seg * TAU, t = r / n, e = edge(a), y = lerp(e, 0.3035, Math.pow(t, 0.8)), S = skull(Math.max(y, 0.13));
+      const c = -Math.cos(a), sn = Math.sin(a), d = c > 0 ? S[2] : Math.max(S[3], y < 0.13 ? neckR : 0);
+      let x = sn * S[1], z = c * d; const nx = x, ny = (y - 0.17) * (y > 0.17 ? 0.95 : 0), nz = z, l = Math.hypot(nx, ny, nz) || 1, k = thick(a, t, y);
+      row.push([x + nx / l * k, y + ny / l * k, z + nz / l * k, y]);
+    }
+    rows.push(row);
+  }
+  const base = L.p.length / 3, part = L.part++, start = L.idx.length;
+  for (const row of rows) for (let s = 0; s <= seg; s++) {
+    const [x, y, z, y0] = row[s], w = soft ? clamp((y0 + 0.02) / 0.14, 0, 1) : 1;
+    L.p.push(x, y + HY, z); L.f.push(x, y + HY, z); L.uv.push(s / seg, y0); L.b.push(HEAD, CHEST, 0.25 + 0.75 * w, Z_HAIR); L.c.push(0.82 + 0.18 * clamp((y0 - 0.1) * 6, 0, 1), 1, 1, 0); L.g.push(part);
+  }
+  for (let r = 0; r < n; r++) for (let s = 0; s < seg; s++) { const a = base + r * (seg + 1) + s, c = a + seg + 1; L.idx.push(a, a + 1, c, a + 1, c + 1, c); }
+  L._orient(start, base);
+  return L;
+}
 
+// Trunk and legs are separate lofts that cross at the hips. Both take their normals there from one smooth union of the
+// two shapes, so trousers and shirt hems shade as a single piece of cloth.
+function hipNormals(g, TR, LG) {
+  const at = (R, F, y) => { // ring at height y, rings run up or down
+    const up = R[1].c[1] > R[0].c[1], n = R.length; let i = 1; while (i < n - 1 && (up ? R[i].c[1] < y : R[i].c[1] > y)) i++;
+    const A = R[i - 1], B = R[i], k = clamp((y - A.c[1]) / (B.c[1] - A.c[1]), 0, 1), v = (r, q) => (F && r.F && r.F[q] !== undefined ? r.F[q] : r[q] ?? r.f), m = (q) => lerp(v(A, q), v(B, q), k);
+    const cA = v(A, 'c'), cB = v(B, 'c'); return { u: m('u'), f: m('f'), k: m('k'), e: lerp(A.e || 1, B.e || 1, k), x: lerp(cA[0], cB[0], k), z: lerp(cA[2], cB[2], k) };
+  };
+  const dist = (R, F, x, y, z, y0, y1) => {
+    const q = at(R, F, clamp(y, y0, y1)), dx = Math.abs(x - q.x) / q.u, dz = Math.abs(z - q.z) / (z > q.z ? q.f : q.k), p = 2 / q.e;
+    return (Math.pow(Math.pow(dx, p) + Math.pow(dz, p), 1 / p) - 1) * Math.min(q.u, q.f) + Math.max(0, y0 - y, y - y1) * 0.9;
+  };
+  const field = (F, x, y, z) => { const K = 26; return -Math.log(Math.exp(-K * dist(TR, F, x, y, z, -0.07, 0.4)) + Math.exp(-K * dist(LG, F, x, y, z, -0.8, 0)) + Math.exp(-K * dist(LG, F, -x, y, z, -0.8, 0))) / K; };
+  const sm = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }, aB = g.aB[0], h = 0.004;
+  for (const [P, N, F] of [[g.position[0], g.normal[0], false], [g.aPF[0], g.aNF[0], true]]) for (let i = 0; i < P.length / 3; i++) {
+    const z = aB[i * 4 + 3]; if (z !== Z_TORSO && z !== Z_LEG) continue;
+    const j = i * 3, x = P[j], y = P[j + 1], zz = P[j + 2], w = z === Z_TORSO ? 1 - sm(0.05, 0.12, y) : sm(-0.3, -0.16, y); if (w <= 0) continue;
+    const n = [field(F, x + h, y, zz) - field(F, x - h, y, zz), field(F, x, y + h, zz) - field(F, x, y - h, zz), field(F, x, y, zz + h) - field(F, x, y, zz - h)], l = Math.hypot(...n) || 1;
+    let s = 0; for (let a = 0; a < 3; a++) { n[a] = lerp(N[j + a], n[a] / l, w); s += n[a] * n[a]; } s = Math.sqrt(s) || 1; for (let a = 0; a < 3; a++) N[j + a] = n[a] / s;
+  }
+}
+
+// lo: the same people for background crowds, about a third of the triangles
+function buildGeos(lo = false) {
+  const PI = Math.PI, g = {}, S = lo ? { t: 8, a: 5, l: 6, h: 8 } : { t: 16, a: 9, l: 10, h: 16 };
+  const thin = (r) => (lo ? r.filter((q, i) => i === 0 || i === r.length - 1 || q.key || i % 2 === 0) : r);
+  // ---- body
+  const B = new Loft(), P = PELVIS, SP = SPINE, C = CHEST;
+  const tr = (y, u, f, k, fu, ff, fk, b, x = {}) => ({ c: [0, y, x.z || 0], u, f, k, b, ao: x.ao, key: x.key, e: x.e || 0.86, F: { u: fu, f: ff, k: fk, c: [0, y, x.fz ?? (x.z || 0)] } });
+  const TR = thin([
+    tr(-0.118, 0.045, 0.045, 0.05, 0.045, 0.045, 0.05, [P, P, 1], { ao: 0.8 }), tr(-0.092, 0.1, 0.064, 0.08, 0.105, 0.062, 0.088, [P, P, 1], { ao: 0.92 }),
+    tr(-0.045, 0.148, 0.082, 0.102, 0.155, 0.078, 0.113, [P, P, 1], { key: 1 }), tr(0.02, 0.16, 0.097, 0.112, 0.165, 0.088, 0.118, [P, P, 1]),
+    tr(0.08, 0.15, 0.096, 0.094, 0.138, 0.081, 0.09, [P, SP, 0.65], { key: 1, ao: 0.93 }), tr(0.145, 0.146, 0.094, 0.086, 0.12, 0.077, 0.076, [P, SP, 0.25], { ao: 0.95 }),
+    tr(0.215, 0.156, 0.1, 0.092, 0.127, 0.084, 0.082, [SP, SP, 1], { key: 1 }), tr(0.28, 0.17, 0.111, 0.102, 0.14, 0.108, 0.091, [SP, SP, 1]),
+    tr(0.34, 0.181, 0.119, 0.111, 0.146, 0.129, 0.099, [SP, SP, 1], { key: 1 }), tr(0.395, 0.186, 0.112, 0.114, 0.149, 0.117, 0.102, [SP, C, 0.8]),
+    tr(0.44, 0.196, 0.097, 0.107, 0.16, 0.093, 0.096, [SP, C, 0.5], { key: 1 }), tr(0.467, 0.191, 0.08, 0.093, 0.155, 0.074, 0.084, [SP, C, 0.25]),
+    tr(0.487, 0.163, 0.066, 0.081, 0.131, 0.06, 0.073, [C, C, 1], { key: 1, e: 0.92 }), tr(0.503, 0.107, 0.058, 0.071, 0.087, 0.051, 0.062, [C, C, 1], { e: 0.96 }), tr(0.519, 0.077, 0.052, 0.063, 0.062, 0.045, 0.055, [C, C, 1], { e: 1 }), tr(0.536, 0.06, 0.049, 0.057, 0.048, 0.041, 0.049, [C, HEAD, 0.8], { e: 1 }),
+  ]);
+  B.add(TR, S.t, Z_TORSO, { capB: false });
+  const nk = (y, r, fr, w, z) => ({ c: [0, y, z], u: r, f: r * 1.02, k: r * 1.05, b: [C, HEAD, w], ao: 0.88, F: { u: fr, f: fr, k: fr * 1.04 } });
+  B.add([nk(0.5, 0.062, 0.049, 0.8, -0.004), nk(0.55, 0.054, 0.0425, 0.4, 0.002), nk(0.59, 0.053, 0.042, 0.1, 0.007), nk(0.625, 0.054, 0.042, 0, 0.009)], lo ? 6 : 12, Z_HEAD, { capA: false, capB: false });
+  const h0 = B.p.length;
+  B.add(thin(SKULL.map(([y, u, f, k], i) => ({ c: [0, HY + y, 0], u, f, k, b: [HEAD, HEAD, 1], e: i < 5 ? 0.92 : 1, ao: i < 2 ? 0.75 : 1, key: i === 3 || i === 6 || i === 9, F: { u: u * [0.8, 0.8, 0.84, 0.89, 0.94, 0.97, 0.97, 0.97, 0.97, 0.97, 0.97][i], f: f * (i < 3 ? 0.95 : 0.98), k: k * 0.97 } }))), S.h, Z_HEAD);
+  if (!lo) {
+    // nose, ears
+    B.add([[0.2, 0.007, 0.003, 0.083], [0.17, 0.0085, 0.008, 0.086], [0.15, 0.0125, 0.0155, 0.086], [0.141, 0.0135, 0.013, 0.085], [0.136, 0.009, 0.003, 0.084]].map(([y, u, f, z]) => ({ c: [0, HY + y, z], u, f, k: 0.006, b: [HEAD, HEAD, 1], F: { u: u * 0.86, f: f * 0.88 } })), 7, Z_HEAD);
+  }
+  headScale(B, h0);
+  const arm = (y, r, fr, b, x = {}) => ({ c: [0.193 + (x.x || 0), y, x.z || 0], u: r * (x.k || 1), f: r, b, key: x.key, ao: x.ao, F: { u: fr * (x.k || 1), f: fr, c: [0.176 + (x.x || 0) + (0.193 - 0.176) * clamp((0.3 - y) * 4, 0, 1), y, x.z || 0] } });
+  let LG = null;
+  for (const mirror of [false, true]) {
+    B.add(thin([
+      arm(0.502, 0.018, 0.014, [SHL, C, 0.85], { x: -0.034 }), arm(0.494, 0.04, 0.032, [SHL, C, 0.85], { x: -0.024 }), arm(0.475, 0.0565, 0.045, [SHL, C, 0.95], { x: -0.011, key: 1 }), arm(0.44, 0.0605, 0.0475, [SHL, SHL, 1], { x: -0.004 }),
+      arm(0.395, 0.0575, 0.0445, [SHL, SHL, 1], { key: 1 }), arm(0.32, 0.05, 0.0385, [SHL, SHL, 1]), arm(0.245, 0.0435, 0.035, [SHL, ELL, 0.85], { key: 1 }), arm(0.2, 0.041, 0.0335, [SHL, ELL, 0.5], { z: -0.003 }),
+      arm(0.155, 0.042, 0.034, [SHL, ELL, 0.12], { key: 1 }), arm(0.095, 0.041, 0.0325, [ELL, ELL, 1]), arm(0.02, 0.034, 0.0265, [ELL, ELL, 1], { key: 1 }), arm(-0.03, 0.028, 0.022, [ELL, HANDL, 0.9], { k: 0.86 }), arm(-0.06, 0.0265, 0.0215, [ELL, HANDL, 0.4], { k: 0.8 }), arm(-0.074, 0.019, 0.015, [ELL, HANDL, 0.2], { k: 0.8 }),
+    ]), S.a, Z_ARM, { mirror });
+    // hand: palm towards the thigh, relaxed fingers curling in, thumb in front
+    const hd = (y, w, t, x, z = 0, ao) => ({ c: [0.193 + x, y, z], u: t, f: w, k: w, b: [HANDL, HANDL, 1], ao, e: 0.8, F: { u: t * 0.86, f: w * 0.84, k: w * 0.84 } });
+    B.add([hd(-0.045, 0.012, 0.01, 0), hd(-0.062, 0.027, 0.0195, 0), hd(-0.083, 0.037, 0.021, 0), hd(-0.118, 0.0405, 0.0205, 0, 0.001), hd(-0.146, 0.039, 0.0175, -0.004, 0.001), hd(-0.182, 0.034, 0.0145, -0.015, 0, 0.92), hd(-0.21, 0.025, 0.0115, -0.029, -0.002, 0.88), hd(-0.222, 0.014, 0.008, -0.036, -0.003, 0.85)].filter((q, i) => !lo || i % 2 === 0), lo ? 5 : 8, Z_HAND, { mirror });
+    if (!lo) B.add([[-0.078, 0.022, 0.0125, 0], [-0.105, 0.043, 0.0125, -0.004], [-0.133, 0.053, 0.0105, -0.012], [-0.153, 0.055, 0.007, -0.018]].map(([y, z, r, x]) => ({ c: [0.193 + x, y, z], u: r, f: r, b: [HANDL, HANDL, 1], V: [0, 0.45, 0.9] })), 5, Z_HAND, { mirror });
+    const lg = (y, u, f, k, b, x = {}) => ({ c: [0.09 + (x.x || 0), y, x.z || 0], u, f, k, b, key: x.key, ao: x.ao, F: { u: u * (x.fu || 0.94), f: f * (x.ff || 0.93), k: k * (x.fk || 0.95) } });
+    LG = thin([
+      lg(0.018, 0.071, 0.078, 0.092, [P, HIPL, 0.8], { x: -0.006 }), lg(-0.045, 0.082, 0.089, 0.108, [P, HIPL, 0.5], { fu: 1.03, fk: 1.08, key: 1 }), lg(-0.1, 0.0855, 0.09, 0.102, [P, HIPL, 0.22], { fu: 1.04, fk: 1.06, ao: 0.96 }), lg(-0.17, 0.0835, 0.088, 0.093, [HIPL, HIPL, 1], { fu: 1.02, fk: 1.02, key: 1 }),
+      lg(-0.27, 0.0735, 0.079, 0.079, [HIPL, HIPL, 1]), lg(-0.37, 0.0625, 0.068, 0.064, [HIPL, HIPL, 1], { key: 1 }), lg(-0.435, 0.057, 0.063, 0.054, [HIPL, KNEEL, 0.82]), lg(-0.475, 0.055, 0.062, 0.049, [HIPL, KNEEL, 0.5], { key: 1 }),
+      lg(-0.515, 0.053, 0.055, 0.053, [HIPL, KNEEL, 0.18]), lg(-0.58, 0.0545, 0.049, 0.066, [KNEEL, KNEEL, 1], { key: 1 }), lg(-0.66, 0.05, 0.043, 0.064, [KNEEL, KNEEL, 1]), lg(-0.76, 0.04, 0.037, 0.047, [KNEEL, KNEEL, 1], { key: 1 }), lg(-0.85, 0.034, 0.035, 0.038, [KNEEL, ANKL, 0.9]), lg(-0.91, 0.034, 0.036, 0.039, [KNEEL, ANKL, 0.4]),
+    ]);
+    B.add(LG, S.l, Z_LEG, { mirror });
+    // shoe: rings along the foot, flat sole at -0.975
+    const sole = -0.975, fr = (z, w, h, x = 0, l = 0) => ({ c: [0.09 + x, sole + l + h * 0.42, z], u: w, f: h * 0.58, k: h * 0.42, U: [1, 0, 0], V: [0, 1, 0], e: 0.62, b: [ANKL, ANKL, 1], key: 1, F: { u: w * 0.86, f: h * 0.54, k: h * 0.42 } });
+    B.add([fr(-0.078, 0.024, 0.06, 0, 0.012), fr(-0.066, 0.037, 0.088), fr(-0.02, 0.041, 0.105), fr(0.03, 0.043, 0.092), fr(0.085, 0.048, 0.07, 0.003), fr(0.135, 0.046, 0.056, 0.004), fr(0.172, 0.036, 0.046, 0.002, 0.003), fr(0.19, 0.018, 0.028, 0, 0.009)].filter((q, i) => !lo || i % 2 === 0 || i === 7), lo ? 6 : 9, Z_FOOT, { mirror });
+  }
+  g.body = B.build(); hipNormals(g.body, TR, LG);
+
+  // ---- hair (rim heights above the head joint; a = 0 back, PI front)
+  const front = (a) => 0.5 - 0.5 * Math.cos(a), mk = (o) => hairShell(new Loft(), { ...o, seg: lo ? 9 : o.seg || 18, n: lo ? 3 : o.n || 6 });
+  const line = (back, side, hair, k = 1) => (a) => { const f = front(a), s = Math.abs(Math.sin(a)); let y = lerp(back, side, clamp(f * 2, 0, 1)); if (f > 0.5) y = lerp(side, hair, smooth(0.56, 0.8, f)); return y + (f > 0.93 ? 0.004 : 0) * k + 0 * s; };
+  const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+  const rim = (t) => smooth(0, 0.22, t); // hair starts thin at the hairline
+  g.hairS = mk({ edge: line(0.075, 0.15, 0.247), thick: (a, t) => (0.006 + 0.014 * rim(t)) * (front(a) > 0.6 ? 0.8 : 1) + 0.01 * smooth(0.6, 1, front(a)) * smooth(0.1, 0.5, t) }).build(true);
+  g.hairQ = mk({ edge: line(0.085, 0.165, 0.25), n: 7, thick: (a, t) => 0.004 + 0.007 * rim(t) + smooth(0.45, 1, front(a)) * smooth(0.05, 0.35, t) * (0.034 - 0.018 * t) + 0.022 * smooth(0.5, 1, t) + Math.sin(a * 9 + 1) * 0.0022 * t }).build(true);
+  g.hairL = mk({ edge: (a) => { const f = front(a); return f > 0.72 ? lerp(0.0, 0.247, smooth(0.72, 0.8, f)) : lerp(-0.155, 0.0, smooth(0.2, 0.72, f)) + Math.sin(a * 7) * 0.008; }, n: 9, seg: 22, soft: true, neckR: 0.093,
+    thick: (a, t, y) => 0.012 + 0.012 * rim(t) + Math.sin(a * 11) * 0.0035 * (1 - t) + 0.012 * smooth(0.25, -0.05, y) * (front(a) < 0.7 ? 1 : 0.4) }).build(true);
+  g.hairW = mk({ edge: (a) => { const f = front(a); return f > 0.7 ? lerp(0.055, 0.243, smooth(0.7, 0.8, f)) : lerp(0.03, 0.055, f); }, n: 8, seg: 22, neckR: 0.093, thick: (a, t, y) => 0.014 + 0.014 * rim(t) + 0.016 * smooth(0.2, 0.05, y) + Math.sin(a * 8 + y * 40) * 0.003 }).build(true);
+  const slick = (L) => hairShell(L, { edge: line(0.085, 0.155, 0.25), seg: lo ? 9 : 18, n: lo ? 3 : 5, thick: (a, t) => 0.005 + 0.007 * rim(t) + Math.sin(a * 13) * 0.0012 });
+  const ball = (r, x, y, z, s = [1, 1, 1]) => T(new THREE.SphereGeometry(r, lo ? 6 : 11, lo ? 4 : 8), { s, t: [x, y, z] });
+  g.hairB = slick(new Loft()).geo(ball(0.046, 0, 0.275, -0.085, [1.05, 0.95, 1]), HEAD, Z_HAIR).geo(T(new THREE.TorusGeometry(0.03, 0.007, 5, 10), { r: [0.8, 0, 0], t: [0, 0.255, -0.068] }), HEAD, Z_HAIR).build(true);
+  { const L = slick(new Loft()), q = (y, z, r, w) => ({ c: [0, HY + y, z], u: r, f: r * 0.8, b: [HEAD, CHEST, w] });
+    L.add([q(0.245, -0.09, 0.016, 1), q(0.25, -0.125, 0.028, 1), q(0.2, -0.155, 0.036, 0.95), q(0.12, -0.152, 0.035, 0.75), q(0.04, -0.138, 0.029, 0.5), q(-0.04, -0.13, 0.02, 0.35), q(-0.085, -0.13, 0.006, 0.3)], lo ? 5 : 9, Z_HAIR); g.hairP = L.build(true); }
+  g.hairC = mk({ edge: line(0.07, 0.14, 0.243), seg: 20, n: 7, thick: (a, t, y) => (0.014 + 0.036 * rim(t)) * (1 + 0.16 * Math.sin(a * 7 + y * 60) * Math.cos(y * 85 + a * 3)) }).build(true);
+  // variety-star set: high front roll and side waves
+  { const L = new Loft(); hairShell(L, { edge: (a) => { const f = front(a); return f > 0.72 ? lerp(0.07, 0.25, smooth(0.72, 0.82, f)) : lerp(0.045, 0.07, f); }, seg: lo ? 9 : 22, n: lo ? 3 : 8, neckR: 0.092, thick: (a, t, y) => 0.016 + 0.012 * rim(t) + 0.02 * smooth(0.2, 0.08, y) + 0.018 * smooth(0.3, 0.9, t) + Math.sin(a * 5 + y * 45) * 0.004 });
+    L.geo(T(new THREE.TorusGeometry(0.05, 0.027, lo ? 5 : 8, lo ? 8 : 14, PI * 1.15), { s: [1.15, 0.72, 1], r: [0.35, 0, -0.24], t: [0, 0.268, 0.052] }), HEAD, Z_HAIR); g.hairM = L.build(true); }
+  // beard
+  { const L = new Loft(), part = L.part++, seg = lo ? 8 : 16, n = 4, base = 0;
+    for (let r = 0; r <= n; r++) for (let s = 0; s <= seg; s++) {
+      const a = lerp(PI * 0.42, PI * 1.58, s / seg), f = front(a), t = r / n, top = f > 0.93 ? 0.094 : lerp(0.165, 0.112, smooth(0.45, 0.9, f)), y = lerp(0.052, top, t), S0 = skull(y), k = 0.011 * Math.sin(Math.min(1, t * 1.15) * PI * 0.94) + 0.002 + (r === 0 ? 0.002 : 0);
+      const x = Math.sin(a) * (S0[1] + k), z = -Math.cos(a) * ((f > 0.5 ? S0[2] : S0[3]) + k); L.p.push(x, HY + y - (1 - t) * 0.008, z); L.f.push(x, HY + y, z); L.uv.push(s / seg, t); L.b.push(HEAD, HEAD, 1, Z_HAIR); L.c.push(0.9, 1, 1, 0); L.g.push(part);
+    }
+    for (let r = 0; r < n; r++) for (let s = 0; s < seg; s++) { const a = base + r * (seg + 1) + s, c = a + seg + 1; L.idx.push(a, a + 1, c, a + 1, c + 1, c); }
+    L._orient(0, 0); g.beard = L.build(true); }
+
+  // ---- hats and head gear
+  const box = (w, h, d, x, y, z, r) => T(new THREE.BoxGeometry(w, h, d), { r, t: [x, y, z] });
+  const cyl = (a, b, h, n, x, y, z, r, s) => T(new THREE.CylinderGeometry(a, b, h, lo ? Math.min(n, 8) : n), { s, r, t: [x, y, z] });
+  const dome = (L, inf, low, brow, col) => { hairShell(L, { edge: (a) => lerp(low, brow, smooth(0.3, 0.75, front(a))), seg: lo ? 9 : 18, n: lo ? 3 : 5, thick: (a, t) => inf + 0.004 * smooth(0.3, 0.8, t) }); const n = L.b.length; for (let i = 3; i < n; i += 4) if (L.b[i] === Z_HAIR) L.b[i] = Z_ACC; if (col) void col; return L; };
+  g.cap = dome(new Loft(), 0.027, 0.165, 0.226)
+    .add([[0.075, 0.093, 0.226], [0.082, 0.125, 0.224], [0.075, 0.16, 0.216], [0.05, 0.182, 0.208]].map(([w, z, y]) => ({ c: [0, HY + y, z], u: w, f: 0.005, k: 0.003, U: [1, 0, 0], V: [0, 1, 0], b: [HEAD, HEAD, 1], e: 0.6 })), 8, Z_ACC).geo(ball(0.011, 0, 0.338, 0), HEAD, Z_ACC).build(true);
+  { const L = dome(new Loft(), 0.037, 0.19, 0.212); L.add([[0.105, 0.206], [0.16, 0.2], [0.215, 0.186]].map(([r, y]) => ({ c: [0, HY + y, 0], u: r, f: r * 1.08, b: [HEAD, HEAD, 1] })), lo ? 10 : 20, Z_ACC, { capA: false, capB: false });
+    L.add([[0.119, 0.205], [0.115, 0.238]].map(([r, y]) => ({ c: [0, HY + y, -0.006], u: r, f: r * 1.1, k: r * 1.24, b: [HEAD, HEAD, 1] })), lo ? 9 : 18, Z_ACC, { capA: false, capB: false, col: [0.2, 0.1, 0.12] }); g.sunhat = L.build(true); }
+  // peaked cap (police, pilots, doormen)
+  g.copcap = new Loft().add([[0.2, 0.096, 0.104, 0.118], [0.235, 0.098, 0.106, 0.12], [0.27, 0.124, 0.134, 0.13], [0.3, 0.128, 0.14, 0.132], [0.318, 0.1, 0.108, 0.1]].map(([y, u, f, k], i) => ({ c: [0, HY + y + (i > 1 ? 0.006 : 0), 0], u, f, k, b: [HEAD, HEAD, 1], ao: i < 1 ? 0.7 : 1 })), lo ? 9 : 18, Z_ACC)
+    .add([[0.2, 0.0975, 0.106, 0.12], [0.226, 0.0995, 0.108, 0.122]].map(([y, u, f, k]) => ({ c: [0, HY + y, 0], u: u + 0.002, f: f + 0.002, k: k + 0.002, b: [HEAD, HEAD, 1] })), lo ? 9 : 18, Z_ACC, { capA: false, capB: false, col: [0.03, 0.03, 0.04] })
+    .add([[0.074, 0.09, 0.208], [0.074, 0.12, 0.2], [0.055, 0.146, 0.19]].map(([w, z, y]) => ({ c: [0, HY + y, z], u: w, f: 0.004, k: 0.003, U: [1, 0, 0], V: [0, 1, 0], b: [HEAD, HEAD, 1], e: 0.6 })), 8, Z_ACC, { col: [0.02, 0.02, 0.025] })
+    .geo(T(new THREE.OctahedronGeometry(0.017, 0), { s: [1, 1.2, 0.5], t: [0, 0.257, 0.131] }), HEAD, Z_ACC, [0.95, 0.72, 0.25]).build(true);
+  { const L = dome(new Loft(), 0.04, 0.195, 0.222); L.add([[0.088, 0.206], [0.112, 0.202], [0.127, 0.196], [0.127, 0.19], [0.1, 0.194]].map(([r, y]) => ({ c: [0, HY + y, 0.008], u: r, f: r * 1.2, k: r * 1.08, b: [HEAD, HEAD, 1] })), lo ? 9 : 16, Z_ACC, { capA: false, capB: false }); L.geo(box(0.02, 0.012, 0.17, 0, 0.336, 0), HEAD, Z_ACC); g.hardhat = L.build(true); }
+  g.toque = new Loft().add([[0.2, 0.088, 1], [0.27, 0.09, 1], [0.3, 0.125, 0.9], [0.36, 0.13, 1], [0.395, 0.095, 1], [0.4, 0.03, 0.9]].map(([y, r, ao]) => ({ c: [0, HY + y, -0.006], u: r, f: r * 1.08, k: r * 1.14, b: [HEAD, HEAD, 1], ao })), lo ? 8 : 16, Z_ACC).build(true);
+  { // rounded wrap-round lenses, bridge, temples that follow the head to the ears
+    const L = new Loft(), yaw = 0.3, c = Math.cos(yaw), sn = Math.sin(yaw);
+    for (const m of [1, -1]) {
+      L.add([[-0.0025, 0.024, 0.0165, 0.0185], [0.001, 0.0275, 0.0185, 0.021], [0.0035, 0.025, 0.017, 0.019]].map(([d, u, up, dn]) => ({ c: [m * (0.0345 + d * sn), HY + 0.183, 0.0955 + d * c], u, f: up, k: dn, U: [c, 0, -m * sn], V: [0, 1, 0], e: 0.74, b: [HEAD, HEAD, 1] })), lo ? 8 : 14, Z_ACC);
+      L.geo(box(0.004, 0.007, 0.1, m * 0.0735, 0.1885, 0.037, [0, -m * 0.2, 0]), HEAD, Z_ACC);
+    }
+    g.glasses = L.geo(box(0.018, 0.005, 0.006, 0, 0.19, 0.099), HEAD, Z_ACC).build(true);
+  }
+  g.bandana = dome(new Loft(), 0.024, 0.17, 0.222).geo(box(0.03, 0.12, 0.007, 0.022, 0.125, -0.122, [0.2, 0, 0.3]), HEAD, Z_ACC).geo(box(0.03, 0.105, 0.007, -0.018, 0.13, -0.122, [0.2, 0, -0.25]), HEAD, Z_ACC).geo(ball(0.018, 0, 0.183, -0.12), HEAD, Z_ACC).build(true);
+  // headphones / headset (iCol = colour of the cups)
+  g.phones = new Loft().geo(T(new THREE.TorusGeometry(0.105, 0.0085, 5, lo ? 8 : 16, PI), { s: [0.93, 1.14, 1.4], t: [0, 0.192, -0.008] }), HEAD, Z_ACC, [0.04, 0.04, 0.05])
+    .geo(cyl(0.036, 0.036, 0.03, 12, 0.094, 0.172, -0.004, [0, 0, PI / 2]), HEAD, Z_ACC).geo(cyl(0.036, 0.036, 0.03, 12, -0.094, 0.172, -0.004, [0, 0, PI / 2]), HEAD, Z_ACC).build(true);
+  // ---- skirt: v = 0 waist .. 1 hem; length and flare are applied in the shader
+  { const L = new Loft(), n = lo ? 3 : 7, rings = []; for (let i = 0; i <= n; i++) { const t = i / n; rings.push({ c: [0, 0.09, -0.004 * t], u: 1, f: 1, b: [PELVIS, PELVIS, 1], t }); }
+    const seg = lo ? 14 : 28, part = L.part++;
+    for (const r of rings) for (let s = 0; s <= seg; s++) {
+      const a = s / seg * TAU, x = Math.sin(a), z = -Math.cos(a); L.p.push(x, 0.09 - r.t, z); L.f.push(x, 0.09 - r.t, z); L.uv.push(s / seg, r.t);
+      L.b.push(PELVIS, x >= 0 ? HIPL : HIPR, 1 - smooth(0.02, 0.6, r.t) * lerp(0.5, 0.86, Math.min(1, Math.abs(x) * 1.5)), Z_SKIRT); L.c.push(1, 1, 1, 0); L.g.push(part);
+    }
+    for (let r = 0; r < n; r++) for (let s = 0; s < seg; s++) { const a = r * (seg + 1) + s, c = a + seg + 1; L.idx.push(a, c, a + 1, a + 1, c, c + 1); }
+    L._orient(0, 0); g.skirt = L.build(); }
+  // ---- apron: a front panel over chest and thighs
+  { const L = new Loft(), n = 7, seg = lo ? 4 : 8, part = L.part++;
+    for (let r = 0; r <= n; r++) for (let s = 0; s <= seg; s++) {
+      const t = r / n, y = lerp(0.36, -0.34, t), w = y > 0.1 ? lerp(0.5, 0.85, clamp((0.36 - y) * 5, 0, 1)) : 1.15, a = PI + (s / seg - 0.5) * 2 * w;
+      const bust = Math.max(0, 1 - Math.abs(y - 0.33) * 9), R0 = y > 0.02 ? [0.176, 0.122 + bust * 0.014] : [0.214, 0.126 + (0.02 - y) * 0.08], x = Math.sin(a) * R0[0], z = -Math.cos(a) * R0[1];
+      L.p.push(x, y, z); L.f.push(x * 0.93, y, z * (y > 0.22 ? 1.1 : 0.98)); L.uv.push(s / seg, t);
+      const low = clamp((0.02 - y) / 0.3, 0, 1); if (y > 0.13) L.b.push(SPINE, PELVIS, clamp((y - 0.08) * 6, 0, 1), Z_APRON); else L.b.push(PELVIS, x >= 0 ? HIPL : HIPR, 1 - low * 0.62, Z_APRON);
+      L.c.push(1, 1, 1, 0); L.g.push(part);
+    }
+    for (let r = 0; r < n; r++) for (let s = 0; s < seg; s++) { const a = r * (seg + 1) + s, c = a + seg + 1; L.idx.push(a, c, a + 1, a + 1, c, c + 1); }
+    L._orient(0, 0); g.apron = L.build(); }
+  // ---- carried things (relative to the hand joint: -Y fingers, +Z thumb side)
+  g.bag = new Loft().geo(box(0.085, 0.25, 0.22, 0, -0.27, 0), HANDL, Z_ACC).geo(box(0.01, 0.1, 0.01, 0, -0.11, 0.05), HANDL, Z_ACC).geo(box(0.01, 0.1, 0.01, 0, -0.11, -0.05), HANDL, Z_ACC).geo(box(0.087, 0.03, 0.222, 0, -0.158, 0), HANDL, Z_ACC, [0.12, 0.08, 0.06]).build();
+  g.gun = new Loft().geo(box(0.03, 0.17, 0.042, 0, -0.16, 0.012), HANDR, Z_ACC).geo(box(0.026, 0.04, 0.09, 0, -0.105, -0.038, [0.25, 0, 0]), HANDR, Z_ACC).build();
+  g.towel = new Loft().geo(box(0.13, 0.36, 0.02, 0.105, -0.15, 0.115), CHEST, Z_ACC).geo(box(0.13, 0.36, 0.02, 0.105, -0.15, -0.125), CHEST, Z_ACC).geo(box(0.13, 0.024, 0.255, 0.105, 0.035, -0.005), CHEST, Z_ACC).build();
+  g.badge = new Loft().geo(box(0.05, 0.034, 0.012, 0.075, 0.3, 0.117, [-0.1, 0.25, 0]), SPINE, Z_ACC).build();
+  // props: one geometry with every object; uv.x of each vertex block = its id, the instance shows one of them
+  g.prop = buildProps(lo);
+  return g;
+}
+const PROPS = ['phone', 'glass', 'bottle', 'shaker', 'mic', 'tray', 'cloth', 'clipboard', 'cup', 'wrench', 'broom', 'baton', 'fork', 'radio', 'lamp'];
+function buildProps(lo) {
+  const PI = Math.PI, L = new Loft();
+  const box = (w, h, d, x, y, z, r) => T(new THREE.BoxGeometry(w, h, d), { r, t: [x, y, z] });
+  const cyl = (a, b, h, x, y, z, r, n = 8) => T(new THREE.CylinderGeometry(a, b, h, lo ? 6 : n), { r, t: [x, y, z] });
+  const put = (id, geo, col) => { const a = geo.attributes.uv; for (let i = 0; i < a.count; i++) a.setXY(i, PROPS.indexOf(id), 0); L.geo(geo, HANDR, Z_ACC, col); };
+  // hand frame: fingers point to -Y, thumb to +Z, palm to +X for the right hand. Things held upright use +Z as "up".
+  put('phone', box(0.012, 0.13, 0.064, 0.026, -0.125, 0.012), [0.03, 0.035, 0.045]); put('phone', box(0.002, 0.115, 0.056, 0.033, -0.125, 0.012), [0.35, 0.6, 0.85]);
+  put('glass', cyl(0.034, 0.028, 0.1, 0.045, -0.12, 0.012, [PI / 2, 0, 0]), [0.95, 0.42, 0.3]); put('glass', cyl(0.036, 0.0345, 0.035, 0.045, -0.12, 0.078, [PI / 2, 0, 0]), [0.8, 0.9, 0.95]); put('glass', box(0.004, 0.004, 0.09, 0.06, -0.125, 0.085, [0.3, 0.2, 0]), [1, 0.85, 0.2]);
+  put('bottle', cyl(0.034, 0.034, 0.16, 0.045, -0.12, 0.0, [PI / 2, 0, 0]), [0.06, 0.3, 0.16]); put('bottle', cyl(0.012, 0.03, 0.06, 0.045, -0.12, 0.11, [PI / 2, 0, 0]), [0.06, 0.3, 0.16]); put('bottle', cyl(0.013, 0.013, 0.06, 0.045, -0.12, 0.165, [PI / 2, 0, 0]), [0.85, 0.65, 0.25]); put('bottle', cyl(0.0348, 0.0348, 0.07, 0.045, -0.12, -0.005, [PI / 2, 0, 0]), [0.95, 0.9, 0.75]);
+  put('shaker', cyl(0.043, 0.034, 0.13, 0.045, -0.12, -0.01, [PI / 2, 0, 0], 12), [0.75, 0.78, 0.82]); put('shaker', cyl(0.024, 0.043, 0.05, 0.045, -0.12, 0.08, [PI / 2, 0, 0], 12), [0.85, 0.88, 0.92]); put('shaker', cyl(0.02, 0.022, 0.025, 0.045, -0.12, 0.115, [PI / 2, 0, 0], 12), [0.6, 0.63, 0.68]);
+  put('mic', cyl(0.014, 0.018, 0.16, 0.035, -0.12, 0.02, [PI / 2, 0, 0]), [0.04, 0.04, 0.05]); put('mic', T(new THREE.SphereGeometry(0.03, lo ? 6 : 10, lo ? 4 : 8), { t: [0.035, -0.12, 0.12] }), [0.75, 0.76, 0.8]); put('mic', cyl(0.024, 0.024, 0.01, 0.035, -0.12, 0.1, [PI / 2, 0, 0]), [0.95, 0.72, 0.3]);
+  // tray on the flat palm: palm normal +X is up
+  put('tray', cyl(0.185, 0.175, 0.012, 0.036, -0.1, 0, [0, 0, PI / 2], 20), [0.2, 0.2, 0.24]); put('tray', cyl(0.026, 0.02, 0.09, 0.085, -0.03, 0.07, [0, 0, PI / 2]), [0.95, 0.45, 0.35]); put('tray', cyl(0.026, 0.02, 0.09, 0.085, -0.16, 0.05, [0, 0, PI / 2]), [0.35, 0.85, 0.8]); put('tray', cyl(0.03, 0.012, 0.1, 0.09, -0.11, -0.08, [0, 0, -PI / 2]), [0.95, 0.85, 0.35]);
+  put('cloth', box(0.018, 0.13, 0.12, 0.026, -0.13, 0.01, [0, 0.1, 0.1]), [0.88, 0.9, 0.92]);
+  put('clipboard', box(0.008, 0.29, 0.21, 0.028, -0.16, 0.05), [0.36, 0.22, 0.12]); put('clipboard', box(0.003, 0.25, 0.18, 0.034, -0.17, 0.05), [0.93, 0.93, 0.9]); put('clipboard', box(0.012, 0.03, 0.08, 0.034, -0.03, 0.05), [0.7, 0.72, 0.75]);
+  put('cup', cyl(0.036, 0.027, 0.085, 0.045, -0.12, 0.01, [PI / 2, 0, 0]), [0.95, 0.95, 0.93]); put('cup', cyl(0.037, 0.037, 0.012, 0.045, -0.12, 0.056, [PI / 2, 0, 0]), [0.35, 0.2, 0.12]);
+  put('wrench', box(0.01, 0.03, 0.24, 0.028, -0.12, 0.05), [0.62, 0.65, 0.7]); put('wrench', box(0.014, 0.065, 0.05, 0.028, -0.12, 0.18), [0.62, 0.65, 0.7]);
+  put('broom', cyl(0.012, 0.012, 1.35, 0.035, -0.12, -0.18, [PI / 2, 0, 0], 6), [0.62, 0.42, 0.22]); put('broom', box(0.07, 0.36, 0.13, 0.035, -0.12, -0.9), [0.85, 0.68, 0.3]);
+  put('baton', cyl(0.016, 0.014, 0.52, 0.03, -0.12, 0.16, [PI / 2, 0, 0]), [0.03, 0.03, 0.035]);
+  put('fork', box(0.004, 0.012, 0.19, 0.025, -0.13, 0.06), [0.8, 0.82, 0.85]);
+  put('radio', box(0.03, 0.06, 0.12, 0.035, -0.12, 0.02), [0.05, 0.05, 0.06]); put('radio', cyl(0.004, 0.004, 0.12, 0.035, -0.14, 0.13, [PI / 2, 0, 0], 5), [0.05, 0.05, 0.06]);
+  put('lamp', cyl(0.018, 0.018, 0.12, 0.035, -0.12, 0.02, [PI / 2, 0, 0]), [0.05, 0.05, 0.06]); put('lamp', cyl(0.028, 0.02, 0.04, 0.035, -0.12, 0.1, [PI / 2, 0, 0]), [1.6, 1.5, 1.2]);
+  return L.build();
+}
+
+// ------------------------------------------------------------------ painted atlases
+// faces: 4 x 4 cells, x -0.085..0.085 and y 0.045..0.265 above the head joint. Alpha over the skin colour.
+const FACES = ['m0', 'm1', 'mSmile', 'mStern', 'mOld', 'mStache', 'mTired', 'mWink', 'f0', 'f1', 'fSmile', 'fStern', 'fOld', 'fMake', 'fStage', 'fShy'];
+function faceAtlas() {
+  const N = 256;
+  return canvasTexture(N * 4, N * 4, (c) => {
+    FACES.forEach((name, i) => {
+      const fem = i >= 8, X = (x) => (x + 0.085) / 0.17 * N, Y = (y) => N - (y - 0.045) / 0.22 * N, K = N / 0.17;
+      c.save(); c.translate((i % 4) * N, (i / 4 | 0) * N); c.beginPath(); c.rect(1, 1, N - 2, N - 2); c.clip(); c.lineCap = 'round'; c.lineJoin = 'round';
+      const blob = (x, y, rx, ry, col) => { const g = c.createRadialGradient(0, 0, 0, 0, 0, 1); g.addColorStop(0, col); g.addColorStop(1, col.replace(/[\d.]+\)$/, '0)')); c.save(); c.translate(X(x), Y(y)); c.scale(rx * K, ry * N / 0.22); c.fillStyle = g; c.beginPath(); c.arc(0, 0, 1, 0, 7); c.fill(); c.restore(); };
+      const smile = /Smile|Wink|Stage|Shy/.test(name) ? 1 : /Stern/.test(name) ? -0.7 : 0.15, make = /Make|Stage/.test(name), old = /Old|Tired/.test(name);
+      // soft modelling: sockets, cheeks, nose, chin
+      for (const s of [-1, 1]) { blob(s * 0.033, 0.192, 0.026, 0.02, 'rgba(60,22,14,0.32)'); blob(s * 0.05, 0.135, 0.028, 0.024, fem ? 'rgba(214,70,70,0.17)' : 'rgba(170,60,45,0.13)'); blob(s * 0.013, 0.143, 0.012, 0.012, 'rgba(50,18,12,0.3)'); }
+      blob(0, 0.131, 0.024, 0.009, 'rgba(50,18,12,0.32)'); blob(0, 0.088, 0.026, 0.008, 'rgba(50,18,12,0.26)'); blob(0, 0.056, 0.05, 0.012, 'rgba(40,14,10,0.25)');
+      if (/Stache|Tired|m1/.test(name)) { blob(0, 0.085, 0.07, 0.045, 'rgba(30,22,22,0.3)'); blob(0.045, 0.1, 0.03, 0.05, 'rgba(30,22,22,0.22)'); blob(-0.045, 0.1, 0.03, 0.05, 'rgba(30,22,22,0.22)'); }
+      const irisC = ['#3b2415', '#4a2f1a', '#2f4d33', '#2b3f57', '#3b2415', '#51361d'][i % 6];
+      for (const s of [-1, 1]) {
+        const ex = s * 0.0325, ey = 0.1835, w = fem ? 0.0192 : 0.0168, h = (fem ? 0.0108 : 0.0084) * (/Stern|Tired/.test(name) ? 0.8 : 1), closed = name === 'mWink' && s > 0;
+        if (make) { blob(ex, ey + 0.009, 0.026, 0.016, name === 'fStage' ? 'rgba(30,150,190,0.75)' : 'rgba(150,60,120,0.5)'); }
+        const eye = () => { c.beginPath(); c.moveTo(X(ex - w), Y(ey - 0.001)); c.quadraticCurveTo(X(ex - s * 0.002), Y(ey + h * 2.05), X(ex + w), Y(ey + (s > 0 ? 0.0025 : -0.001))); c.quadraticCurveTo(X(ex), Y(ey - h * 1.45), X(ex - w), Y(ey - 0.001)); };
+        if (!closed) {
+          eye(); c.fillStyle = '#efe9e2'; c.fill(); c.save(); eye(); c.clip();
+          c.fillStyle = irisC; c.beginPath(); c.arc(X(ex), Y(ey + 0.001), (fem ? 0.0092 : 0.008) * K, 0, 7); c.fill(); c.fillStyle = '#0c0807'; c.beginPath(); c.arc(X(ex), Y(ey + 0.001), 0.0042 * K, 0, 7); c.fill();
+          c.fillStyle = 'rgba(255,255,255,0.95)'; c.beginPath(); c.arc(X(ex + 0.0025), Y(ey + 0.0038), 0.0017 * K, 0, 7); c.fill(); c.fillStyle = 'rgba(30,12,8,0.35)'; c.fillRect(X(ex - w), Y(ey + h * 1.6), 2 * w * K, h * 0.55 * N / 0.22); c.restore();
+        }
+        c.strokeStyle = fem ? '#140a0a' : 'rgba(35,18,12,0.9)'; c.lineWidth = fem ? 4.4 : 3.2; c.beginPath(); c.moveTo(X(ex - w - (fem && s < 0 ? 0.004 : 0)), Y(ey + (s < 0 && fem ? 0.0028 : -0.0008)));
+        c.quadraticCurveTo(X(ex - s * 0.002), Y(ey + (closed ? -h : h) * 2.1), X(ex + w + (fem && s > 0 ? 0.004 : 0)), Y(ey + (s > 0 && fem ? 0.0028 : 0))); c.stroke();
+        c.strokeStyle = 'rgba(50,20,14,0.4)'; c.lineWidth = 1.6; c.beginPath(); c.moveTo(X(ex - w * 0.8), Y(ey + h * 1.55)); c.quadraticCurveTo(X(ex), Y(ey + h * 2.6), X(ex + w * 0.8), Y(ey + h * 1.6)); c.stroke();
+        // brows: inner end low when stern
+        const inn = /Stern/.test(name) ? -0.004 : /Shy|Tired/.test(name) ? 0.004 : 0, by = 0.2075 + (fem ? 0.0035 : 0); c.strokeStyle = old && name !== 'mTired' ? 'rgba(150,140,132,0.9)' : 'rgba(26,15,10,0.86)'; c.lineWidth = fem ? 4.2 : 7.4;
+        c.beginPath(); c.moveTo(X(s * 0.014), Y(by + inn)); c.quadraticCurveTo(X(s * 0.034), Y(by + 0.0085), X(s * 0.053), Y(by - 0.001)); c.stroke();
+        if (old) { c.strokeStyle = 'rgba(70,30,22,0.35)'; c.lineWidth = 2; c.beginPath(); c.moveTo(X(s * 0.02), Y(0.168)); c.quadraticCurveTo(X(s * 0.034), Y(0.162), X(s * 0.05), Y(0.17)); c.moveTo(X(s * 0.024), Y(0.142)); c.quadraticCurveTo(X(s * 0.037), Y(0.125), X(s * 0.034), Y(0.105)); c.stroke(); }
+        if (smile > 0.5) { c.strokeStyle = 'rgba(70,28,20,0.3)'; c.lineWidth = 2; c.beginPath(); c.moveTo(X(s * 0.024), Y(0.136)); c.quadraticCurveTo(X(s * 0.036), Y(0.122), X(s * 0.035), Y(0.108)); c.stroke(); }
+      }
+      // nostrils and mouth
+      c.fillStyle = 'rgba(35,12,8,0.55)'; for (const s of [-1, 1]) { c.beginPath(); c.ellipse(X(s * 0.0062), Y(0.1385), 3.4, 2, 0, 0, 7); c.fill(); }
+      const my = 0.1095, mw = (fem ? 0.0205 : 0.0225) * (smile > 0.5 ? 1.16 : 1), cu = smile * 0.0052, lip = make ? (name === 'fStage' ? 'rgba(200,16,60,0.95)' : 'rgba(178,24,52,0.9)') : fem ? 'rgba(186,62,70,0.66)' : 'rgba(140,58,50,0.42)';
+      c.fillStyle = lip; c.beginPath(); c.moveTo(X(-mw), Y(my + cu)); c.quadraticCurveTo(X(-0.008), Y(my + (fem ? 0.0095 : 0.0068)), X(0), Y(my + (fem ? 0.0062 : 0.0045))); c.quadraticCurveTo(X(0.008), Y(my + (fem ? 0.0095 : 0.0068)), X(mw), Y(my + cu)); c.quadraticCurveTo(X(0), Y(my - (fem ? 0.0165 : 0.0125)), X(-mw), Y(my + cu)); c.fill();
+      if (/Smile|Stage/.test(name)) { c.fillStyle = '#f4efe8'; c.beginPath(); c.moveTo(X(-mw * 0.8), Y(my + cu * 0.7)); c.quadraticCurveTo(X(0), Y(my + 0.001), X(mw * 0.8), Y(my + cu * 0.7)); c.quadraticCurveTo(X(0), Y(my - 0.0105), X(-mw * 0.8), Y(my + cu * 0.7)); c.fill(); }
+      c.strokeStyle = 'rgba(50,14,12,0.85)'; c.lineWidth = 2.6; c.beginPath(); c.moveTo(X(-mw), Y(my + cu)); c.quadraticCurveTo(X(0), Y(my - cu * 0.9 + 0.0005), X(mw), Y(my + cu)); c.stroke();
+      if (name === 'mStache') { c.fillStyle = 'rgba(28,17,11,0.95)'; c.beginPath(); c.moveTo(X(0), Y(0.1265)); c.quadraticCurveTo(X(0.02), Y(0.131), X(0.031), Y(0.108)); c.quadraticCurveTo(X(0.015), Y(0.115), X(0), Y(0.1145)); c.quadraticCurveTo(X(-0.015), Y(0.115), X(-0.031), Y(0.108)); c.quadraticCurveTo(X(-0.02), Y(0.131), X(0), Y(0.1265)); c.fill(); }
+      if (name === 'fStage') { c.fillStyle = '#fff6c8'; for (const s of [-1, 1]) for (let k = 0; k < 3; k++) { c.beginPath(); c.arc(X(s * (0.052 + k * 0.006)), Y(0.178 - k * 0.009), 2.6, 0, 7); c.fill(); } }
+      c.restore();
+    });
+  });
+}
+// prints: 4 x 4 cells wrapped round the torso (front at the centre), y -0.15..0.51. R = accent colour, G = white, B = dark.
+const PRINTS = ['plain', 'stripes', 'hawaii', 'shirt', 'suit', 'vest', 'hivis', 'police', 'security', 'sunset', 'open', 'led', 'tux', 'dots', 'overall', 'scrub'];
+function printAtlas() {
+  const N = 256, RND = makeRng(77);
+  return canvasTexture(N * 8, N * 8, (c, W, H) => {
+    c.fillStyle = '#000'; c.fillRect(0, 0, W, H); c.globalCompositeOperation = 'source-over';
+    PRINTS.forEach((name, i) => {
+      c.save(); c.scale(2, 2); c.translate((i % 4) * N, (i / 4 | 0) * N); c.beginPath(); c.rect(0, 0, N, N); c.clip();
+      const Y = (y) => N - (y + 0.15) / 0.66 * N, A = '#f00', Wh = '#0f0', D = '#00f', M = N / 2; // x: 1 px = 1.4 degrees
+      const poly = (col, pts) => { c.fillStyle = col; c.beginPath(); pts.forEach(([x, y], k) => (k ? c.lineTo(M + x, Y(y)) : c.moveTo(M + x, Y(y)))); c.fill(); };
+      const line = (col, w, pts) => { c.strokeStyle = col; c.lineWidth = w; c.beginPath(); pts.forEach(([x, y], k) => (k ? c.lineTo(M + x, Y(y)) : c.moveTo(M + x, Y(y)))); c.stroke(); };
+      const dot = (col, x, y, r) => { c.fillStyle = col; c.beginPath(); c.arc(M + x, Y(y), r, 0, 7); c.fill(); };
+      const text = (t, x, y, px, col = Wh) => { c.fillStyle = col; c.font = `bold ${px}px Arial, sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle'; for (const o of [0, -N, N]) c.fillText(t, M + x + o, Y(y)); };
+      const vee = (col, w, top, bot) => poly(col, [[-w, top], [w, top], [0, bot]]), D3 = 'rgba(0,0,90,1)', faint = 'rgb(0,0,60)';
+      if (name === 'stripes') for (let y = -0.13; y < 0.5; y += 0.058) { c.fillStyle = A; c.fillRect(0, Y(y + 0.026), N, 10); }
+      if (name === 'hawaii') for (let k = 0; k < 46; k++) { const x = RND() * N, y = RND() * N, r = 7 + RND() * 6; c.fillStyle = k % 3 ? 'rgb(235,0,0)' : 'rgb(0,220,0)'; for (let q = 0; q < 5; q++) { const a = q / 5 * TAU + k; c.beginPath(); c.ellipse(x + Math.cos(a) * r * 0.62, y + Math.sin(a) * r * 0.62, r * 0.5, r * 0.32, a, 0, 7); c.fill(); } c.fillStyle = faint; c.beginPath(); c.arc(x, y, 1.8, 0, 7); c.fill(); }
+      if (name === 'dots') for (let y = 0, r = 0; y < N; y += 17, r++) for (let x = (r % 2) * 9; x < N; x += 18) { c.fillStyle = 'rgb(0,230,0)'; c.beginPath(); c.arc(x, y, 3.4, 0, 7); c.fill(); }
+      const placket = () => { line(faint, 2, [[0, 0.46], [0, -0.15]]); for (let y = 0.4; y > -0.1; y -= 0.075) dot('rgb(0,0,120)', 0, y, 1.8); };
+      const tie = (col) => poly(col, [[-5, 0.485], [5, 0.485], [3, 0.455], [8, 0.17], [0, 0.135], [-8, 0.17], [-3, 0.455]]);
+      const collar = (col = 'rgb(0,0,46)') => { line(col, 2.5, [[-22, 0.5], [-14, 0.435], [0, 0.48], [14, 0.435], [22, 0.5]]); };
+      if (name === 'shirt') { placket(); tie(A); collar(); line(faint, 1.5, [[20, 0.36], [38, 0.36], [38, 0.29], [29, 0.275], [20, 0.29], [20, 0.36]]); }
+      const jacket = (lap, tieCol, bow) => {
+        poly(Wh, [[-26, 0.52], [26, 0.52], [0, 0.18]]); if (bow) poly(tieCol, [[-13, 0.482], [0, 0.467], [13, 0.482], [13, 0.446], [0, 0.46], [-13, 0.446]]); else tie(tieCol);
+        for (const s of [-1, 1]) { poly(lap, [[s * 24, 0.52], [s * 37, 0.5], [s * 38, 0.38], [s * 31, 0.375], [s * 31, 0.35], [0, 0.17], [s * 1, 0.2]]); line('rgb(0,0,110)', 1.6, [[s * 37, 0.5], [s * 38, 0.38], [s * 31, 0.375], [s * 31, 0.35], [0, 0.17]]); line(faint, 2, [[s * 30, 0.02], [s * 50, 0.02]]); }
+        line('rgb(0,0,110)', 2, [[0, 0.17], [2, -0.15]]); dot('rgb(0,0,200)', 4, 0.14, 2.4); dot('rgb(0,0,200)', 4, 0.07, 2.4);
+      };
+      if (name === 'suit') { jacket('rgb(0,0,24)', A); poly('rgb(0,170,0)', [[30, 0.36], [40, 0.365], [40, 0.345], [30, 0.345]]); }
+      if (name === 'tux') jacket('rgb(150,0,60)', 'rgb(0,0,255)', true);
+      if (name === 'vest') { c.fillStyle = Wh; c.fillRect(0, 0, N, Y(0.36)); poly(Wh, [[-34, 0.52], [34, 0.52], [0, 0.23]]); poly('#000', [[-37, 0.52], [-64, 0.52], [-64, 0.3], [0, 0.2], [64, 0.3], [64, 0.52], [37, 0.52], [0, 0.235]]); poly('#000', [[-128, 0.5], [-90, 0.5], [-64, 0.3], [64, 0.3], [90, 0.5], [128, 0.5], [128, 0.3], [-128, 0.3]].slice(0)); poly(Wh, [[-33, 0.52], [33, 0.52], [0, 0.24]]); poly(A, [[-13, 0.485], [0, 0.468], [13, 0.485], [13, 0.445], [0, 0.46], [-13, 0.445]]); line('rgb(0,0,110)', 1.6, [[0, 0.235], [0, -0.15]]); for (let y = 0.2; y > -0.02; y -= 0.06) dot('rgb(200,0,0)', 3, y, 2.2); line(faint, 2, [[-34, 0.1], [-18, 0.095]]); line(faint, 2, [[18, 0.095], [34, 0.1]]); }
+      if (name === 'hivis') { for (const y of [0.3, 0.1]) { c.fillStyle = 'rgb(0,200,0)'; c.fillRect(0, Y(y), N, 15); } for (const x of [-46, 46]) { c.fillStyle = 'rgb(0,200,0)'; c.fillRect(M + x - 7, 0, 14, Y(0.3)); } for (const x of [18, 238]) { c.fillStyle = 'rgb(0,200,0)'; c.fillRect(x - 7, 0, 14, Y(0.3)); } line('rgb(0,0,150)', 2.5, [[0, 0.5], [0, -0.15]]); }
+      if (name === 'police') { placket(); collar('rgb(0,0,110)'); for (const s of [-1, 1]) { line('rgb(0,0,110)', 2, [[s * 20, 0.35], [s * 42, 0.35], [s * 42, 0.26], [s * 20, 0.26], [s * 20, 0.35]]); line('rgb(0,0,110)', 2, [[s * 20, 0.33], [s * 42, 0.33]]); } poly(A, [[26, 0.42], [36, 0.42], [37, 0.39], [31, 0.365], [25, 0.39]]); poly('rgb(0,200,0)', [[-42, 0.375], [-20, 0.375], [-20, 0.36], [-42, 0.36]]); text('POLICÍA', 128, 0.36, 21); c.fillStyle = 'rgb(0,0,255)'; c.fillRect(0, Y(0.085), N, 15); poly('rgb(210,60,0)', [[-7, 0.083], [7, 0.083], [7, 0.05], [-7, 0.05]]); for (const x of [-52, 48, 70, -78]) { c.fillStyle = 'rgb(0,0,230)'; c.fillRect(M + x, Y(0.08), 15, 28); } }
+      if (name === 'security') { text('SEGURIDAD', 128, 0.37, 19); text('SEGURIDAD', 31, 0.36, 7); }
+      if (name === 'sunset') { c.save(); c.beginPath(); c.arc(M, Y(0.29), 27, 0, 7); c.clip(); c.fillStyle = A; c.fillRect(0, 0, N, N); c.fillStyle = '#000'; for (let k = 0; k < 5; k++) c.fillRect(0, Y(0.265) + k * 7, N, 1.5 + k * 0.8); c.restore(); line('rgb(0,230,0)', 3, [[-32, 0.2], [-16, 0.213], [0, 0.2], [16, 0.213], [32, 0.2]]); }
+      if (name === 'open') { poly(Wh, [[-24, 0.52], [24, 0.52], [15, 0.2], [19, -0.15], [-19, -0.15], [-15, 0.2]]); for (const s of [-1, 1]) { line('rgb(0,0,120)', 3, [[s * 24, 0.52], [s * 15, 0.2], [s * 19, -0.15]]); line(faint, 2, [[s * 26, 0.33], [s * 46, 0.33], [s * 46, 0.24], [s * 26, 0.24], [s * 26, 0.33]]); } }
+      if (name === 'led') { for (const s of [-1, 1]) { line(A, 7, [[s * 8, 0.5], [s * 40, 0.34], [s * 22, 0.12], [s * 40, -0.02], [s * 40, -0.15]]); line(A, 5, [[s * 128, 0.45], [s * 96, 0.3], [s * 112, 0.05], [s * 100, -0.15]]); } line(A, 5, [[-22, 0.12], [0, 0.2], [22, 0.12]]); }
+      if (name === 'overall') { c.fillStyle = A; c.fillRect(0, Y(0.13), N, N); poly(A, [[-32, 0.33], [32, 0.33], [48, 0.12], [-48, 0.12]]); for (const s of [-1, 1]) { line(A, 11, [[s * 26, 0.32], [s * 36, 0.52]]); line(A, 11, [[s * 128, 0.2], [s * 92, 0.52]]); dot('rgb(0,220,0)', s * 26, 0.31, 4); } line('rgb(150,0,110)', 2, [[-17, 0.27], [17, 0.27], [15, 0.17], [-15, 0.17], [-17, 0.27]]); }
+      if (name === 'scrub') { line('rgb(0,0,90)', 3, [[-22, 0.52], [0, 0.36], [22, 0.52]]); line(faint, 2, [[22, 0.33], [42, 0.33], [42, 0.24], [22, 0.24], [22, 0.33]]); poly(Wh, [[26, 0.345], [30, 0.345], [30, 0.3], [26, 0.3]]); line('rgb(0,0,150)', 4, [[-20, 0.5], [-26, 0.3], [-12, 0.2]]); line('rgb(0,0,150)', 4, [[20, 0.5], [15, 0.36], [4, 0.24]]); }
+      c.restore();
+    });
+  }, { srgb: false });
+}
+
+// ------------------------------------------------------------------ shaders
+const PED_VERT = `
+attribute vec4 aB; attribute vec3 aPF; attribute vec3 aNF; attribute vec4 aC; attribute float iRow; attribute vec4 iCol;
+uniform highp sampler2D uRig;
+flat varying int vRow; flat varying vec4 vICol; varying vec4 vPC; varying vec3 vBind; varying vec2 vPu; varying float vZone;
+vec4 pTex( int i ) { return texelFetch( uRig, ivec2( i, int( iRow + 0.5 ) ), 0 ); }
+void pedSkin( inout vec3 P, inout vec3 N ) {
+  vec4 p3 = pTex( 51 ), p4 = pTex( 52 ), p5 = pTex( 53 );
+  float z = aB.w, fem = p3.w;
+  P = mix( position, aPF, fem ); N = normalize( mix( normal, aNF, fem ) );
+  vRow = int( iRow + 0.5 ); vICol = iCol; vPC = aC; vPu = uv; vZone = z;
+  if ( z == 6.0 ) { // skirt: unit tube -> waist .. hem
+    vec4 p8 = pTex( 56 ); float t = uv.y, w = smoothstep( 0.0, 0.3, t );
+    float a = atan( P.x, -P.z ), fold = cos( a * 9.0 ) * 0.016 * t * p8.y * 6.0;
+    float ru = mix( mix( 0.16, 0.146, fem ), 0.19, w ) + p8.y * t + fold, rf = mix( 0.094, 0.12, w ) + p8.y * t + fold, rb = mix( 0.102, 0.146, w ) + p8.y * t + fold;
+    vec3 n0 = normalize( vec3( P.x / ru, 0.0, P.z / ( P.z > 0.0 ? rf : rb ) ) + vec3( 0.0, p8.y * 0.8, 0.0 ) + vec3( -sin( a * 9.0 ) * cos( a ), 0.0, -sin( a * 9.0 ) * sin( a ) ) * -0.35 * t * step( 0.03, p8.y ) );
+    P = vec3( P.x * ru, 0.105 - t * p8.x, P.z * ( P.z > 0.0 ? rf : rb ) ); N = n0;
+  }
+  vBind = P;
+  float hip = 1.0 - smoothstep( 0.0, 0.26, P.y );
+  if ( z == 0.0 || z == 6.0 || z == 9.0 ) P.xz *= mix( p4.w, p5.w, hip );
+  if ( z == 3.0 ) { P.xz += ( p5.w - 1.0 ) * vec2( P.x - sign( P.x ) * 0.02, P.z ) * smoothstep( -0.5, -0.1, P.y ); }
+  if ( z == 1.0 ) P.x += sign( P.x ) * ( p4.w - 1.0 ) * 0.13;
+  if ( z == 2.0 ) { // fingers close round what they hold: iCol.x left hand, iCol.y right hand, 0 flat .. 1 fist
+    float g = P.x > 0.0 ? iCol.x : iCol.y, d = -0.108 - P.y;
+    if ( g > 0.02 && d > 0.0 ) {
+      float s = sign( P.x ), R = 0.036 / g, th = d / R, o = R + ( abs( P.x ) - 0.193 ) + 2.6 * d * d, ct = cos( th ), st = sin( th );
+      P.y = -0.108 - o * st; P.x = s * ( 0.193 + o * ct - R );
+      vec2 q = vec2( N.x * s, N.y ); N.x = s * ( q.x * ct + q.y * st ); N.y = q.y * ct - q.x * st;
+    }
+  }
+  // cloth stands off the skin
+  vec4 p0 = pTex( 48 ), p1 = pTex( 49 ), p2 = pTex( 50 ), p7 = pTex( 55 );
+  float o = 0.0;
+  if ( z == 0.0 ) { o = P.y > p1.w ? 0.005 + 0.009 * ( 1.0 - smoothstep( p1.w, p1.w + 0.14, P.y ) ) : P.y < 0.08 ? 0.003 : 0.0; if ( P.y > 0.47 ) o *= 0.3; }
+  else if ( z == 1.0 ) { if ( P.y > p0.w ) o = 0.002 + 0.003 * smoothstep( 0.47, 0.4, P.y ) + 0.008 * ( 1.0 - smoothstep( p0.w, p0.w + 0.1, P.y ) ); }
+  else if ( z == 3.0 ) { if ( P.y > p1.w && p1.w < 0.03 ) o = 0.006 + 0.007 * ( 1.0 - smoothstep( p1.w, p1.w + 0.1, P.y ) ); else if ( P.y > p2.w ) o = 0.004 + p7.w * smoothstep( -0.2, -0.85, P.y ) + 0.006 * ( 1.0 - smoothstep( p2.w, p2.w + 0.08, P.y ) ); }
+  P += N * o;
+  int a = int( aB.x + 0.5 ) * 3, b = int( aB.y + 0.5 ) * 3;
+  if ( z == 7.0 && iCol.w >= 0.0 && iCol.x > 0.5 ) { P.x = -P.x; N = vec3( N.x, -N.y, -N.z ); a = b = 18; } // the other hand: mirrored (winding flips, so does the normal)
+  vec4 r0 = mix( pTex( b ), pTex( a ), aB.z ), r1 = mix( pTex( b + 1 ), pTex( a + 1 ), aB.z ), r2 = mix( pTex( b + 2 ), pTex( a + 2 ), aB.z );
+  vec4 q = vec4( P, 1.0 );
+  if ( z == 7.0 && iCol.w >= 0.0 && abs( uv.x - iCol.w ) > 0.4 ) q = vec4( 0.0 ), r0 = r1 = r2 = vec4( 0.0 );
+  P = vec3( dot( r0, q ), dot( r1, q ), dot( r2, q ) );
+  N = normalize( vec3( dot( r0.xyz, N ), dot( r1.xyz, N ), dot( r2.xyz, N ) ) + vec3( 0.0, 1e-6, 0.0 ) );
+}
+`;
+const PED_FRAG = `
+uniform highp sampler2D uRig; uniform sampler2D uFace, uPrint; uniform float uNightLift, uPedT;
+flat varying int vRow; flat varying vec4 vICol; varying vec4 vPC; varying vec3 vBind; varying vec2 vPu; varying float vZone;
+vec3 pedGlow = vec3( 0.0 ); float pedRough = 0.8, pedMetal = 0.0;
+vec4 pTexF( int i ) { return texelFetch( uRig, ivec2( i, vRow ), 0 ); }
+vec4 cell( sampler2D t, float id, vec2 u, float den ) { u = clamp( u, 0.004, 0.996 ); vec2 c = vec2( mod( id, 4.0 ), 3.0 - floor( id / 4.0 ) ); return textureLod( t, ( c + u ) / 4.0, clamp( log2( max( length( dFdx( vBind.xy ) ), length( dFdy( vBind.xy ) ) ) * den ), 0.0, 4.0 ) ); }
+vec3 pedColor() {
+  float z = floor( vZone + 0.5 ), y = vBind.y, ax = abs( vBind.x ); vec4 p0 = pTexF( 48 ); vec3 skin = p0.rgb, c = skin; float ao = vPC.r;
+  if ( z == 7.0 || z == 9.0 ) { pedRough = vPC.a > 0.5 ? 0.45 : 0.62; c = vPC.a > 0.5 ? vPC.rgb : vICol.rgb * vPC.r; if ( vPC.a > 0.5 && vPC.r > 1.3 ) pedGlow = vPC.rgb; return c; }
+  if ( z == 8.0 ) { c = pTexF( 52 ).rgb; pedRough = 0.55; c *= vPC.r * ( 0.86 + 0.14 * sin( vPu.x * 210.0 ) * sin( vPu.x * 77.0 + vBind.y * 9.0 ) ); return c; }
+  vec4 p1 = pTexF( 49 ), p2 = pTexF( 50 ), p3 = pTexF( 51 ), p5 = pTexF( 53 ), p6 = pTexF( 54 ), p7 = pTexF( 55 ), p8 = pTexF( 56 ), p9 = pTexF( 57 );
+  pedRough = 0.62; bool cloth = false; float led = 0.0;
+  float fr = step( 0.0, vBind.z );
+  if ( z == 0.0 ) {
+    float nk = p7.y, sk = 0.0;
+    float cr = step( 0.46, y ) * step( length( vec2( ax, vBind.z * 1.2 ) ), 0.082 ); // round the neck, not by height: the shoulders are nearly flat
+    if ( nk < 0.5 ) sk = cr;
+    else if ( nk < 1.5 ) sk = max( cr, fr * step( 0.405 + ax * 1.35, y ) * step( ax, 0.1 ) );
+    else if ( nk < 2.5 ) sk = max( step( 0.4 + smoothstep( 0.15, 0.118, ax ) * 0.2, y ), step( ax, 0.078 ) * step( mix( 0.462, 0.415, fr ) + ax * ax * 10.0, y ) );
+    else if ( nk < 3.5 ) sk = 0.0;
+    else sk = step( 0.415 + 0.01 * cos( ax * 40.0 ), y );
+    if ( y < p1.w ) { sk = y > 0.085 ? 1.0 : 0.0; if ( sk < 0.5 ) { c = p2.rgb; cloth = true; if ( y > 0.045 && p1.w > 0.03 && p1.w < 0.1 ) { c = p9.rgb; pedRough = 0.4; } } }
+    else if ( sk < 0.5 ) {
+      c = p1.rgb; cloth = true; vec4 t = cell( uPrint, p6.w, vec2( 1.0 - vPu.x, ( y + 0.15 ) / 0.66 ), 700.0 );
+      if ( p7.z > 0.0 ) led = t.r; else c = mix( c, p5.rgb, t.r );
+      c = mix( c, vec3( 0.86, 0.87, 0.88 ), t.g ); c = mix( c, c * 0.12, t.b ); c *= 1.0 - 0.18 * ( 1.0 - smoothstep( p1.w, p1.w + 0.012, y ) );
+    }
+    if ( sk > 0.5 ) c = skin;
+  } else if ( z == 1.0 ) {
+    if ( y > p0.w ) { c = p6.rgb; cloth = true; c *= 1.0 - 0.25 * ( 1.0 - smoothstep( p0.w, p0.w + 0.01, y ) ); if ( p6.w == 6.0 && y < 0.36 && y > 0.32 ) c = vec3( 0.8 ); if ( p7.z > 0.0 ) led = max( smoothstep( 0.035, 0.015, abs( vPu.x - 0.5 ) ), smoothstep( 0.012, 0.006, abs( mod( y + 0.05, 0.17 ) - 0.085 ) ) ); }
+  } else if ( z == 2.0 ) { c = skin * mix( 1.0, 0.74, smoothstep( -0.128, -0.15, y ) * smoothstep( 0.0035, 0.001, abs( mod( vBind.z + 0.009, 0.019 ) - 0.0095 ) ) ); if ( p9.a < -0.5 ) { c = vec3( 0.86 ); cloth = true; } }
+  else if ( z == 3.0 ) {
+    if ( y > p1.w && p1.w < 0.03 ) { c = p1.rgb * ( 1.0 - 0.18 * ( 1.0 - smoothstep( p1.w, p1.w + 0.012, y ) ) ); if ( p6.w == 14.0 ) c = p5.rgb; if ( p6.w == 1.0 ) c = mix( c, p5.rgb, cell( uPrint, 1.0, vec2( 0.5, ( y + 0.15 ) / 0.66 ), 700.0 ).r ); cloth = true; }
+    else if ( y > p2.w ) { c = p2.rgb; cloth = true; c *= 1.0 - 0.2 * ( 1.0 - smoothstep( p2.w, p2.w + 0.01, y ) ); if ( p7.z > 0.0 ) led = max( smoothstep( 0.035, 0.015, abs( vPu.x - 0.5 ) ), smoothstep( 0.012, 0.006, abs( mod( y, 0.21 ) - 0.1 ) ) ); }
+    else if ( y < p9.a - 1.0 ) { c = vec3( 0.88 ); cloth = true; }
+  } else if ( z == 4.0 ) { c = p3.rgb; pedRough = 0.42; if ( y < -0.957 && distance( c, skin ) > 0.02 ) c = mix( c * 0.35, vec3( 0.85 ), step( 0.32, dot( c, vec3( 0.33 ) ) ) ); else c *= 0.82 + 0.18 * smoothstep( -0.88, -0.93, y ); }
+  else if ( z == 5.0 ) {
+    float h = ( y - ${HY.toFixed(4)} ) / ${HS}, buzz = p8.w; vec3 hb = vBind / ${HS};
+    if ( y < 0.552 && p7.y > 2.5 && p7.y < 3.5 ) { c = p1.rgb; if ( p6.w == 3.0 || p6.w == 4.0 || p6.w == 5.0 || p6.w == 12.0 ) c = p6.w == 3.0 ? p1.rgb * 0.94 : vec3( 0.84 ); cloth = true; }
+    else {
+      if ( hb.z > 0.012 && h > 0.045 ) {
+        vec4 f = cell( uFace, p7.x, vec2( ( hb.x + 0.085 ) / 0.17, ( h - 0.045 ) / 0.22 ), 1100.0 );
+        float bl = fract( uPedT * 0.21 + float( vRow ) * 0.377 ), lid = step( bl, 0.028 );
+        if ( lid > 0.5 && h > 0.17 && h < 0.2 && ax > 0.012 && ax < 0.058 ) f = vec4( 0.16, 0.06, 0.04, smoothstep( 0.004, 0.001, abs( h - 0.178 ) ) * 0.8 + 0.16 );
+        c = mix( c, f.rgb, f.a * smoothstep( 0.012, 0.035, hb.z ) );
+      }
+      if ( buzz > 0.0 ) c = mix( c, pTexF( 52 ).rgb, buzz * smoothstep( 0.0, 0.02, h - mix( 0.1 + 0.05 * smoothstep( -0.08, 0.03, hb.z ), 0.246, smoothstep( 0.03, 0.05, hb.z ) ) ) );
+    }
+  } else if ( z == 6.0 ) { c = p2.rgb; if ( p6.w == 13.0 ) c = mix( c, vec3( 0.86 ), cell( uPrint, 13.0, vec2( fract( vPu.x * 1.6 ), fract( vPu.y * p8.x * 1.5 ) ), 700.0 ).g ); cloth = true; c *= 0.82 + 0.18 * cos( ( vPu.x - 0.5 ) * 56.55 ) * min( 1.0, p8.y * 8.0 ) * vPu.y; c *= 1.0 - 0.18 * step( 0.975, vPu.y ); if ( !gl_FrontFacing ) c *= 0.5; }
+  if ( cloth ) {
+    pedRough = 0.86;
+    if ( p8.z > 0.0 ) { // sequins
+      vec2 q = z == 0.0 || z == 6.0 ? vec2( vPu.x * ( z == 6.0 ? 74.0 + 90.0 * vPu.y : 74.0 ), vBind.y * 95.0 ) : vec2( vPu.x * 30.0, vBind.y * 95.0 ); q.x += 0.5 * mod( floor( q.y ), 2.0 ); vec2 id = floor( q ); float h = fract( sin( dot( id, vec2( 12.9898, 78.233 ) ) ) * 43758.5453 );
+      float fw = clamp( 1.6 - 1.7 * max( fwidth( vBind.y ) * 95.0, 0.0 ), 0.0, 1.0 ), d = smoothstep( 0.52, 0.4, length( fract( q ) - 0.5 ) ); pedRough = mix( 0.6, 0.18 + h * 0.3, p8.z ); pedMetal = 0.55 * p8.z; c = mix( c, c * mix( 0.95, ( 0.6 + 0.8 * h ) * ( 0.65 + 0.35 * d ), fw ), p8.z );
+      float tw = pow( max( 0.0, sin( h * 40.0 + uPedT * ( 1.5 + h * 3.0 ) + vBind.x * 30.0 ) ), 40.0 ); pedGlow += ( c * 1.6 + 0.12 ) * tw * mix( 0.12, d, fw ) * p8.z;
+    }
+    if ( led > 0.0 && p7.z > 0.0 ) { pedGlow += p5.rgb * led * p7.z; c = mix( c, p5.rgb, led ); }
+  }
+  return c * ao;
+}
+`;
+function pedMaterial(U, side) {
+  const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8, metalness: 0, side });
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, U);
+    sh.vertexShader = PED_VERT + sh.vertexShader.replace('#include <beginnormal_vertex>', 'vec3 pedP, objectNormal; pedSkin( pedP, objectNormal );').replace('#include <begin_vertex>', 'vec3 transformed = pedP;');
+    sh.fragmentShader = PED_FRAG + sh.fragmentShader.replace('#include <color_fragment>', 'diffuseColor.rgb = pedColor();')
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = pedRough;').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = pedMetal;')
+      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += diffuseColor.rgb * uNightLift * ( 1.0 + 1.1 * pow( 1.0 - abs( dot( normalize( vViewPosition ), normal ) ), 2.0 ) ) + pedGlow;');
+  };
+  m.customProgramCacheKey = () => 'ped2';
+  return m;
+}
+function pedDepth(U) {
+  const m = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+  m.onBeforeCompile = (sh) => { sh.uniforms.uRig = U.uRig; sh.vertexShader = PED_VERT + sh.vertexShader.replace('#include <begin_vertex>', 'vec3 transformed, pedN; pedSkin( transformed, pedN );'); };
+  m.customProgramCacheKey = () => 'ped2d';
+  return m;
+}
+// ------------------------------------------------------------------ one crowd renderer (street + rooms, or a background crowd)
+const PART_DEF = { // parts beside the body: colour key, casts shadow
+  hairS: ['hair', 0], hairQ: ['hair', 0], hairL: ['hair', 0], hairW: ['hair', 0], hairB: ['hair', 0], hairP: ['hair', 0], hairC: ['hair', 0], hairM: ['hair', 0], beard: ['hair', 0],
+  cap: ['hatCol', 0], sunhat: ['hatCol', 1], copcap: ['hatCol', 0], hardhat: ['hatCol', 0], toque: ['hatCol', 1], glasses: ['glassCol', 0], bandana: ['bandCol', 0], phones: ['phonesCol', 0],
+  skirt: ['pants', 1], apron: ['apronCol', 0], bag: ['bagCol', 0], gun: ['gunCol', 0], towel: ['towelCol', 0], badge: ['badgeCol', 0], propR: [null, 0], propL: [null, 0],
+};
+const PART_NAMES = Object.keys(PART_DEF);
+const _colors = new Map();
+const colorOf = (hex) => { let c = _colors.get(hex); if (!c) { c = new THREE.Color(hex); _colors.set(hex, c); } return c; };
+const Shared = {}; // geometry data and atlases, built once
+
+const BODY = ['bodyFar', 'bodyLo', 'body'];
+class PeopleMesh {
+  constructor(parent, cap, { lo = false, shadows = false, lift = { value: 0 }, clock = { value: 0 } } = {}) {
+    const k = lo ? 'lo' : 'hi';
+    this.data = Shared[k] || (Shared[k] = buildGeos(lo));
+    Shared.face = Shared.face || faceAtlas(); Shared.print = Shared.print || printAtlas();
+    this.cap = cap; this.group = new THREE.Group(); this.group.name = 'people'; parent.add(this.group);
+    this.rig = new Float32Array(RIG_W * cap * 4);
+    this.tex = new THREE.DataTexture(this.rig, RIG_W, cap, THREE.RGBAFormat, THREE.FloatType);
+    this.tex.minFilter = this.tex.magFilter = THREE.NearestFilter; this.tex.generateMipmaps = false; this.tex.needsUpdate = true;
+    const U = { uRig: { value: this.tex }, uFace: { value: Shared.face }, uPrint: { value: Shared.print }, uNightLift: lift, uPedT: clock };
+    this.mats = [pedMaterial(U, THREE.FrontSide), pedMaterial(U, THREE.DoubleSide), pedDepth(U)];
+    this.parts = {};
+    this._part('body', this.data.body, shadows, this.mats[0]);
+    if (!lo) { Shared.lo = Shared.lo || buildGeos(true); this._part('bodyLo', Shared.lo.body, shadows, this.mats[0]); this._part('bodyFar', Shared.lo.body, false, this.mats[0]); } // see NPCs._lod
+    for (const n of PART_NAMES) this._part(n, this.data[n.startsWith('prop') ? 'prop' : n], shadows && PART_DEF[n][1], this.mats[1]);
+  }
+  _part(name, d, shadow, mat) {
+    const g = new THREE.InstancedBufferGeometry(), cap = this.cap;
+    g.setIndex(new THREE.BufferAttribute(d.index, 1));
+    for (const a of ['position', 'normal', 'uv', 'aPF', 'aNF', 'aB', 'aC']) g.setAttribute(a, new THREE.BufferAttribute(d[a][0], d[a][1]));
+    const row = new THREE.InstancedBufferAttribute(new Float32Array(cap), 1), col = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4);
+    g.setAttribute('iRow', row); g.setAttribute('iCol', col); g.instanceCount = 0;
+    const m = new THREE.Mesh(g, mat); m.name = 'ped_' + name; m.frustumCulled = false; m.castShadow = !!shadow; m.receiveShadow = true; m.visible = false;
+    if (shadow) m.customDepthMaterial = this.mats[2];
+    this.group.add(m);
+    this.parts[name] = { m, g, row, col, at: new Int16Array(cap).fill(-1), slots: [] };
+  }
+  // compact instance lists: a part's instance count is the number of people wearing it
+  show(slot, name, on, r = 1, g = 1, b = 1, w = -1) {
+    const p = this.parts[name], i = p.at[slot];
+    if (on) {
+      const k = i < 0 ? p.slots.length : i;
+      if (i < 0) { p.slots.push(slot); p.at[slot] = k; p.row.array[k] = slot; p.row.needsUpdate = true; }
+      p.col.array.set([r, g, b, w], k * 4); p.col.needsUpdate = true;
+    } else if (i >= 0) {
+      const last = p.slots.length - 1, ls = p.slots[last];
+      if (i !== last) { p.slots[i] = ls; p.at[ls] = i; p.row.array[i] = ls; p.col.array.copyWithin(i * 4, last * 4, last * 4 + 4); p.row.needsUpdate = p.col.needsUpdate = true; }
+      p.slots.pop(); p.at[slot] = -1;
+    }
+    p.g.instanceCount = p.slots.length; p.m.visible = p.slots.length > 0;
+  }
+  clear(slot) { for (const n in this.parts) if (this.parts[n].at[slot] >= 0) this.show(slot, n, false); }
+  // palette and cut of a look (see wear())
+  setLook(slot, L) {
+    const R = this.rig, base = (slot * RIG_W + 48) * 4, put = (i, c, w) => { R[base + i * 4] = c.r; R[base + i * 4 + 1] = c.g; R[base + i * 4 + 2] = c.b; R[base + i * 4 + 3] = w; };
+    const raw = (i, a, b, c, d) => { R[base + i * 4] = a; R[base + i * 4 + 1] = b; R[base + i * 4 + 2] = c; R[base + i * 4 + 3] = d; };
+    const top = colorOf(L.dress ? L.dressCol : L.shirt), pants = colorOf(L.dress ? L.dressCol : L.pants);
+    put(0, colorOf(L.skin), L.sleeveEnd); put(1, top, L.hem); put(2, pants, L.legEnd); put(3, colorOf(L.shoe), L.female ? 1 : 0);
+    put(4, colorOf(L.hair), L.female ? L.gT / 0.9 : L.gT); put(5, colorOf(L.acc), L.female ? L.gH * 0.985 : L.gH); put(6, colorOf(L.sleeveCol || (L.dress ? L.dressCol : L.shirt)), PRINTS.indexOf(L.print));
+    raw(7, FACES.indexOf(L.faceId), L.neck, L.glow || 0, L.pantW); raw(8, L.skirtLen || 0, L.flare || 0, L.sequin || 0, L.buzz || 0); put(9, colorOf(L.belt), L.gloves ? -1 : L.sock || 0);
+    this.tex.needsUpdate = true;
+  }
+  // J: world matrices of the 16 joints
+  setBones(slot, J) {
+    const R = this.rig; let o = slot * RIG_W * 4;
+    for (let j = 0; j < NJ; j++) {
+      const e = J[j].elements, b = BIND[j];
+      R[o] = e[0]; R[o + 1] = e[4]; R[o + 2] = e[8]; R[o + 3] = e[12] - e[0] * b[0] - e[4] * b[1] - e[8] * b[2];
+      R[o + 4] = e[1]; R[o + 5] = e[5]; R[o + 6] = e[9]; R[o + 7] = e[13] - e[1] * b[0] - e[5] * b[1] - e[9] * b[2];
+      R[o + 8] = e[2]; R[o + 9] = e[6]; R[o + 10] = e[10]; R[o + 11] = e[14] - e[2] * b[0] - e[6] * b[1] - e[10] * b[2];
+      o += 12;
+    }
+    this.tex.needsUpdate = true;
+  }
+  // world position of a point of a joint's frame (offsets in metres from the joint, bind orientation)
+  point(slot, j, x, y, z, out) {
+    const R = this.rig, o = (slot * RIG_W + j * 3) * 4, b = BIND[j]; x += b[0]; y += b[1]; z += b[2];
+    return out.set(R[o] * x + R[o + 1] * y + R[o + 2] * z + R[o + 3], R[o + 4] * x + R[o + 5] * y + R[o + 6] * z + R[o + 7], R[o + 8] * x + R[o + 9] * y + R[o + 10] * z + R[o + 11]);
+  }
+  dispose() { this.group.parent?.remove(this.group); for (const n in this.parts) this.parts[n].g.dispose(); for (const m of this.mats) m.dispose(); this.tex.dispose(); }
+}
+// which parts a look wears permanently
+function partsOf(L) {
+  const s = { body: 1 }, h = L.hairStyle, hat = L.hat;
+  if (L.dress || L.skirt) s.skirt = 1;
+  if (h && h !== 'N') {
+    let k = h; if (L.bandana && !L.female) k = null; else if (hat || L.bandana) { if (k === 'C' || k === 'Q' || k === 'M' || k === 'P' && hat === 'toque') k = 'S'; if (hat === 'copcap' && k === 'L') k = 'B'; if (hat && k === 'B') k = hat === 'copcap' ? 'P' : 'S'; }
+    if (k) s['hair' + k] = 1;
+  }
+  if (hat && PART_DEF[hat]) s[hat] = 1;
+  for (const [a, b] of [['glasses', 'glasses'], ['bandana', 'bandana'], ['bag', 'bag'], ['towel', 'towel'], ['apron', 'apron'], ['beard', 'beard'], ['phones', 'phones'], ['badge', 'badge']]) if (L[a]) s[b] = 1;
+  return s;
+}
+// skeleton of a person from root matrix + 48 joint angles
+const _joints = []; for (let i = 0; i < NJ; i++) _joints.push(new THREE.Matrix4());
+function solveJoints(root, A) {
+  const J = _joints;
+  _eu.set(A[0], A[1], A[2], 'XYZ'); _ml.makeRotationFromEuler(_eu); J[0].multiplyMatrices(root, _ml);
+  for (let j = 1; j < NJ; j++) {
+    _eu.set(A[j * 3], A[j * 3 + 1], A[j * 3 + 2], 'XYZ'); _ml.makeRotationFromEuler(_eu);
+    const o = OFF[j], e = _ml.elements; e[12] = o[0]; e[13] = o[1]; e[14] = o[2];
+    J[j].multiplyMatrices(J[PARENT[j]], _ml);
+  }
+  return J;
+}
 // ------------------------------------------------------------------ looks
-function makeLook(arch) {
+// Archetypes. Street: business tourist beach jogger elder worker party gang cop swimmer casual. Rooms: bartender waiter dj
+// bouncer guard dancer performer perla receptionist clerk shopkeeper cook nurse doctor mechanic pilot groundcrew lift clubber.
+export const ARCHETYPES = ['casual', 'business', 'tourist', 'beach', 'jogger', 'elder', 'worker', 'party', 'gang', 'cop', 'swimmer', 'bartender', 'waiter', 'dj', 'bouncer', 'guard', 'dancer',
+  'performer', 'perla', 'receptionist', 'clerk', 'shopkeeper', 'cook', 'nurse', 'doctor', 'mechanic', 'pilot', 'groundcrew', 'clubber'];
+// people who work in a room: under threat they duck behind their counter instead of running for the door
+const STAFF = new Set(['bartender', 'waiter', 'dj', 'bouncer', 'guard', 'performer', 'dancer', 'perla', 'receptionist', 'clerk', 'shopkeeper', 'cook', 'nurse', 'doctor', 'mechanic', 'pilot', 'groundcrew']);
+const SECURITY = new Set(['bouncer', 'guard']);
+export function makeLook(arch) {
   const L = {
     arch, female: chance(0.5), scale: rr(0.93, 1.06), gT: 1, gH: 1,
     skin: pick(SKIN), hair: pick(HAIR), hairStyle: 'S', shirt: pick(SHIRT), sleeve: true, longSleeve: false,
@@ -174,25 +713,27 @@ function makeLook(arch) {
     glasses: chance(0.15), bandana: false, bag: false, bagCol: pick(BAGS), towel: false, towelCol: pick(TOWELS),
     walk: rr(1.1, 1.5), face: '#24160f', glassCol: '#101114',
   };
-  if (chance(0.08)) L.hair = pick(HAIR_FUN);
-  if (L.female) { L.scale *= 0.955; L.gT = rr(0.86, 0.94); L.gH = rr(1.0, 1.07); L.hairStyle = pick(['L', 'L', 'B', 'S', 'C', 'L']); L.walk *= 1.02; }
-  else { L.gT = rr(0.98, 1.12); L.gH = rr(0.97, 1.06); L.hairStyle = pick(['S', 'S', 'S', 'C', 'N', 'S']); }
+  if (chance(0.06)) L.hair = pick(HAIR_FUN);
+  if (L.female) { L.scale *= 0.955; L.gT = rr(0.86, 0.94); L.gH = rr(1.0, 1.07); L.hairStyle = pick(['L', 'L', 'B', 'W', 'C', 'P', 'P', 'W', 'S']); L.walk *= 1.02; }
+  else { L.gT = rr(0.98, 1.12); L.gH = rr(0.97, 1.06); L.hairStyle = pick(['S', 'S', 'Q', 'Q', 'C', 'N', 'S']); if (chance(0.15)) L.beard = true; }
   if (chance(0.16)) { L.gT *= 1.15; L.gH *= 1.13; L.walk *= 0.9; }
-  const casualBottom = () => { if (L.female && chance(0.32)) { L.dress = true; L.dressCol = pick(DRESS); } else if (chance(0.35)) { L.shorts = true; L.pants = pick(SHORTS); } };
+  const casualBottom = () => { if (L.female && chance(0.32)) { L.dress = true; L.dressCol = pick(DRESS); if (chance(0.4)) L.print = 'dots'; } else if (chance(0.35)) { L.shorts = true; L.pants = pick(SHORTS); } };
+  const uniform = (o) => { L.hat = null; L.bag = L.towel = L.dress = L.shorts = false; L.glasses = L.glasses && chance(0.5); if (HAIR_FUN.includes(L.hair)) L.hair = pick(HAIR); Object.assign(L, o); };
   switch (arch) {
     case 'business':
       L.longSleeve = true; L.shirt = pick(BUSINESS_SHIRT); L.pants = pick(BUSINESS_PANTS); L.shoe = pick(['#1c1c1c', '#3b2416', '#1c1c1c']);
       if (L.female && chance(0.3)) { L.dress = true; L.dressCol = pick(['#2b2d42', '#540d6e', '#8d0801', '#1b2233', '#f7f7f7']); L.longSleeve = false; L.sleeve = false; }
+      else if (chance(0.55)) { L.shirt = L.pants; L.print = 'suit'; }
       if (chance(0.3)) { L.bag = true; L.bagCol = pick(['#2a1e16', '#1c1c1c', '#5a3a22']); }
       L.glasses = chance(0.1); L.walk = rr(1.3, 1.6);
       break;
     case 'tourist':
-      L.shirt = pick(HAWAII); L.shorts = chance(0.75); L.pants = L.shorts ? pick(SHORTS) : pick(PANTS);
+      L.shirt = pick(HAWAII); L.print = 'hawaii'; L.shorts = chance(0.75); L.pants = L.shorts ? pick(SHORTS) : pick(PANTS);
       if (chance(0.6)) { L.hat = chance(0.5) ? 'sunhat' : 'cap'; L.hatCol = L.hat === 'sunhat' ? pick(STRAW) : pick(HATS); }
       L.glasses = chance(0.55); L.bag = chance(0.35); L.shoe = pick(['#b08d63', '#f2f2f2', '#c9b79c']); L.walk = rr(0.95, 1.25);
       break;
     case 'beach':
-      L.sleeve = !chance(0.6); L.shorts = true; L.pants = pick(SHORTS);
+      L.sleeve = !chance(0.6); L.shorts = true; L.pants = pick(SHORTS); if (chance(0.3)) L.print = pick(['stripes', 'hawaii', 'sunset']);
       if (L.female && chance(0.35)) { L.dress = true; L.dressCol = pick(DRESS); L.sleeve = false; }
       if (chance(0.35)) { L.hat = chance(0.6) ? 'sunhat' : 'cap'; L.hatCol = L.hat === 'sunhat' ? pick(STRAW) : pick(HATS); }
       L.glasses = chance(0.6); L.towel = chance(0.5); L.shoe = chance(0.5) ? L.skin : pick(['#b08d63', '#ff3d8b', '#2de2e6']);
@@ -200,49 +741,365 @@ function makeLook(arch) {
       break;
     case 'jogger':
       L.sleeve = !chance(0.6); L.shorts = true; L.dress = false; L.pants = pick(['#111111', '#25262b', '#118ab2', '#ef476f', '#6b6b6b']);
-      L.shirt = pick(['#fee440', '#00bbf9', '#f15bb5', '#ffffff', '#06d6a0', '#ff6f61', '#111111']);
+      L.shirt = pick(['#fee440', '#00bbf9', '#f15bb5', '#ffffff', '#06d6a0', '#ff6f61', '#111111']); L.sock = 0.17;
       L.shoe = pick(['#f2f2f2', '#ff3d8b', '#2de2e6', '#fee440']); if (chance(0.3)) { L.hat = 'cap'; L.hatCol = pick(HATS); }
-      L.glasses = chance(0.25); L.walk = rr(3.0, 3.7); L.jog = true; if (L.female && L.hairStyle === 'L') L.hairStyle = 'B';
+      L.glasses = chance(0.25); L.walk = rr(3.0, 3.7); L.jog = true; if (L.female && (L.hairStyle === 'L' || L.hairStyle === 'W')) L.hairStyle = 'P';
       break;
     case 'elder':
       L.hair = pick(HAIR_OLD); L.scale *= 0.97; L.walk = rr(0.8, 1.05); L.shirt = pick(['#e9e2d0', '#a8b5a2', '#c9d6e8', '#d8b4a0', '#8ecae6', '#f8f4e3']);
       L.pants = pick(['#c2a878', '#8a8478', '#5b6b3a', '#3d3a35']); if (L.female && chance(0.4)) { L.dress = true; L.dressCol = pick(['#8ecae6', '#cdb4db', '#a8b5a2', '#f7f7f7']); }
       if (chance(0.45)) { L.hat = chance(0.5) ? 'sunhat' : 'cap'; L.hatCol = L.hat === 'sunhat' ? pick(STRAW) : '#f2f2f2'; }
-      L.glasses = chance(0.3); L.bag = chance(0.25); if (!L.female && chance(0.4)) L.hairStyle = 'N';
+      L.glasses = chance(0.3); L.bag = chance(0.25); if (!L.female) L.hairStyle = chance(0.4) ? 'N' : 'S'; else L.hairStyle = pick(['W', 'B', 'C', 'S']);
       break;
     case 'worker':
-      L.female = L.female && chance(0.4); L.shirt = pick(['#ff8c1a', '#f2c230', '#ff8c1a', '#5c677d']); L.pants = pick(['#2f4a7a', '#3d3a35', '#1f2f4f']);
-      L.shoe = pick(['#5a3a22', '#3b2416']); if (chance(0.6)) { L.hat = 'cap'; L.hatCol = pick(['#f2c230', '#ffffff', '#ff8c1a']); }
-      L.walk = rr(1.1, 1.35); L.gT *= 1.05;
+      L.female = L.female && chance(0.4); L.shirt = pick(['#ff8c1a', '#f2c230', '#ff8c1a', '#5c677d']); L.print = L.shirt === '#5c677d' ? 'overall' : 'hivis'; L.pants = pick(['#2f4a7a', '#3d3a35', '#1f2f4f']);
+      L.shoe = pick(['#5a3a22', '#3b2416']); if (chance(0.6)) { L.hat = chance(0.6) ? 'hardhat' : 'cap'; L.hatCol = pick(['#f2c230', '#ffffff', '#ff8c1a']); }
+      L.walk = rr(1.1, 1.35); L.gT *= 1.05; if (!L.female) L.hairStyle = pick(['S', 'Q', 'N']);
       break;
+    case 'clubber':
     case 'party':
-      L.shirt = pick(NEON); if (L.female && chance(0.55)) { L.dress = true; L.dressCol = pick(NEON); L.sleeve = false; } else casualBottom();
-      L.glasses = chance(0.15); L.walk = rr(1.0, 1.3);
+      L.shirt = pick(NEON); if (L.female && chance(0.55)) { L.dress = true; L.dressCol = pick(NEON); L.sleeve = false; L.skirtLen = rr(0.42, 0.6); L.flare = rr(0.015, 0.07); if (chance(0.4)) L.sequin = 0.8; } else casualBottom();
+      if (!L.dress) { if (L.female) { L.sleeve = chance(0.35); if (chance(0.55)) L.hem = 0.17; L.pants = pick(['#17171d', '#2b2d42', '#f2f2f2', '#6d1f4a']); L.shorts = false; } else { L.print = pick(['open', 'stripes', 'hawaii', 'sunset', 'plain']); L.shorts = false; L.pants = pick(['#17171d', '#25262b', '#2f4a7a', '#e8e4da']); } }
+      if (L.female) L.faceId = pick(['fMake', 'fSmile', 'fMake']);
+      L.glasses = chance(0.12); L.walk = rr(1.0, 1.3);
       break;
     case 'gang':
       L.female = chance(0.15); L.sleeve = !chance(0.75); L.shirt = pick(['#f4f4f4', '#151515', '#3a3f44', '#0f766e', '#f4f4f4']);
-      L.pants = pick(['#1f2f4f', '#151515', '#3a3f44', '#2f4a7a']); L.shorts = chance(0.2); L.shoe = pick(['#f2f2f2', '#151515', '#f2f2f2']);
-      L.bandana = true; L.glasses = chance(0.35); L.gT = L.female ? 0.92 : rr(1.06, 1.16); L.hairStyle = L.female ? 'B' : pick(['S', 'N', 'S']);
+      L.pants = pick(['#1f2f4f', '#151515', '#3a3f44', '#2f4a7a']); L.shorts = chance(0.2); L.shoe = pick(['#f2f2f2', '#151515', '#f2f2f2']); L.pantW = 0.022;
+      L.bandana = true; L.glasses = chance(0.35); L.gT = L.female ? 0.92 : rr(1.06, 1.16); L.hairStyle = L.female ? 'P' : pick(['S', 'N', 'S']); L.faceId = L.female ? 'fStern' : pick(['mStern', 'mTired']);
       L.walk = rr(1.1, 1.3); L.dress = false;
       break;
     case 'cop':
-      L.female = chance(0.25); L.shirt = COP_SHIRT; L.pants = COP_PANTS; L.shoe = '#101010'; L.hat = 'copcap'; L.hatCol = COP_PANTS;
-      L.dress = false; L.shorts = false; L.sleeve = true; L.longSleeve = false; L.glasses = chance(0.2); L.gT = L.female ? 0.95 : rr(1.04, 1.14);
-      if (L.hairStyle === 'L') L.hairStyle = 'B'; L.walk = rr(1.2, 1.4); L.bag = false;
+      L.female = chance(0.25); L.shirt = COP_SHIRT; L.pants = COP_PANTS; L.shoe = '#101010'; L.hat = 'copcap'; L.hatCol = COP_PANTS; L.print = 'police'; L.acc = '#e7b83c'; L.belt = '#0c0c0e';
+      L.dress = false; L.shorts = false; L.sleeve = true; L.longSleeve = false; L.glasses = chance(0.2); L.gT = L.female ? 0.95 : rr(1.04, 1.14); L.faceId = L.female ? 'fStern' : pick(['mStern', 'mStern', 'mStache', 'm0']);
+      if (L.hairStyle !== 'N') L.hairStyle = L.female ? 'P' : 'S'; L.beard = false; L.walk = rr(1.2, 1.4); L.bag = false; if (HAIR_FUN.includes(L.hair)) L.hair = '#2e1c12';
       break;
     case 'swimmer':
       L.sleeve = false; L.shorts = true; L.dress = false; L.shirt = pick(TOWELS); L.pants = chance(0.5) ? L.shirt : pick(SHORTS);
       L.shoe = L.skin; L.glasses = chance(0.45); if (chance(0.25)) { L.hat = 'sunhat'; L.hatCol = pick(STRAW); }
       break;
+    // ---- staff
+    case 'bartender': case 'waiter':
+      uniform({ print: 'vest', shirt: '#17151d', sleeveCol: '#e9e6e2', longSleeve: true, pants: '#17171c', shoe: '#111114', acc: pick(['#ff3d8b', '#2de2e6', '#c81e4a']), faceId: L.female ? 'fSmile' : 'mSmile' });
+      if (arch === 'bartender') L.sleeveEnd = 0.14; else L.carry = 'tray'; L.hairStyle = L.female ? pick(['B', 'P', 'W']) : pick(['Q', 'S', 'Q']);
+      if (chance(0.4)) { L.apron = true; L.apronCol = '#26222c'; L.apronWaist = true; L.apron = false; }
+      break;
+    case 'dj':
+      uniform({ shirt: '#14121a', print: 'sunset', acc: '#ff3d8b', pants: '#20202a', shoe: '#f2f2f2', phones: true, phonesCol: '#2de2e6', glasses: chance(0.5), glassCol: '#2a1030', hem: -0.09, pantW: 0.02 }); L.hairStyle = L.female ? pick(['P', 'W']) : pick(['Q', 'C', 'S']);
+      break;
+    case 'bouncer':
+      L.female = chance(0.2); uniform({ shirt: '#101014', print: chance(0.5) ? 'suit' : 'security', acc: '#1a1a20', longSleeve: true, pants: '#101014', shoe: '#0c0c0e', gT: L.female ? 1.02 : rr(1.16, 1.26), gH: rr(1.04, 1.1), scale: rr(1.05, 1.11), faceId: L.female ? 'fStern' : 'mStern', hairStyle: L.female ? 'B' : pick(['N', 'N', 'S']), glasses: false, walk: 1.2, badge: true, badgeCol: '#e9c46a' }); L.sleeve = true; if (L.print === 'security') L.longSleeve = false;
+      break;
+    case 'guard':
+      L.female = chance(0.3); uniform({ shirt: '#4d6078', print: 'security', pants: '#23304a', shoe: '#101010', hat: 'copcap', hatCol: '#23304a', belt: '#0c0c0e', hem: 0.07, neck: 3, faceId: L.female ? 'fStern' : pick(['mStache', 'mTired', 'mStern']), hairStyle: L.female ? 'P' : 'S', badge: true, badgeCol: '#e9c46a', walk: 1.1 });
+      break;
+    case 'dancer':
+      uniform({ faceId: L.female ? 'fMake' : 'mSmile', scale: rr(0.97, 1.03), gT: L.female ? 0.89 : 1.03, gH: 1, sequin: 1, shoe: '#e9e2ea', pants: '#1b1630', shirt: '#1fb6c9', acc: '#ff3d8b', longSleeve: true, neck: 1, hem: 0.08, belt: '#ffcf5a', hairStyle: L.female ? 'P' : 'Q', beard: false, pantW: 0.004 });
+      if (L.female) { L.skirt = true; L.pants = '#ff3d8b'; L.skirtLen = 0.36; L.flare = 0.09; }
+      break;
+    case 'performer': // LED suit: dark cloth, glowing lines (glow > 0; colour = acc)
+      uniform({ faceId: L.female ? 'fMake' : 'mStern', scale: rr(0.98, 1.03), gT: L.female ? 0.9 : 1.04, gH: 1, shirt: '#0c0b12', pants: '#0c0b12', shoe: '#0c0b12', print: 'led', longSleeve: true, gloves: true, glow: 0.75, acc: pick(['#2de2e6', '#ff3d8b', '#ffb13d']), neck: 3, hem: -0.13, hairStyle: L.female ? 'B' : 'S', beard: false });
+      break;
+    case 'perla': // Doña Perla Montiel: ex variety star, sequinned suit, silver pompadour
+      uniform({ female: true, scale: 0.99, gT: 0.97, gH: 1.07, skin: '#c98f6b', hair: '#e8e2ee', hairStyle: 'M', faceId: 'fStage', shirt: '#7a1fa2', pants: '#7a1fa2', print: 'tux', acc: '#ffd23f', longSleeve: true, sequin: 1, shoe: '#f2d27a', glasses: false, walk: 1.05, hem: -0.13, pantW: 0.03 });
+      break;
+    case 'receptionist':
+      uniform({ shirt: pick(['#8d1f3c', '#1f3d5a', '#1d6b63']), print: 'suit', acc: '#ffd23f', longSleeve: true, pants: '#23232b', shoe: '#141416', badge: true, badgeCol: '#e9c46a', faceId: L.female ? 'fSmile' : 'mSmile', hairStyle: L.female ? pick(['B', 'W', 'P']) : 'Q' });
+      break;
+    case 'clerk':
+      uniform({ shirt: pick(['#f4f4f4', '#dfe8f5', '#f7e1d7']), print: 'shirt', acc: pick(['#8d1f3c', '#1f3d5a', '#2a7d5f']), longSleeve: true, pants: pick(BUSINESS_PANTS), shoe: '#1c1c1c', glasses: chance(0.4), hem: 0.07 }); L.glassCol = '#5a4632';
+      break;
+    case 'shopkeeper':
+      uniform({ apron: true, apronCol: pick(['#2a7d5f', '#b8432f', '#33415c', '#c98a1b']), print: pick(['plain', 'stripes', 'shirt']), acc: '#ffffff', shoe: pick(['#5a3a22', '#1c1c1c']), pants: pick(['#2f4a7a', '#25262b', '#6b6b6b']) }); if (L.print === 'shirt') L.print = 'plain';
+      break;
+    case 'cook':
+      uniform({ shirt: '#f2f1ee', print: 'tux', acc: '#c81e4a', longSleeve: true, pants: '#3a3d45', hat: 'toque', hatCol: '#f6f5f2', shoe: '#1c1c1c', apron: true, apronCol: '#f0efea' }); L.print = 'plain'; L.neck = 3;
+      break;
+    case 'nurse': case 'doctor':
+      uniform({ shirt: arch === 'nurse' ? pick(['#4fb3bf', '#7aa6d8', '#7fc4a4']) : '#f3f5f7', pants: arch === 'nurse' ? '#4fb3bf' : pick(['#3a4a63', '#4a4e57']), print: arch === 'nurse' ? 'scrub' : 'open', neck: 1, longSleeve: arch === 'doctor', shoe: '#f2f2f2', hem: arch === 'doctor' ? -0.14 : -0.06, hairStyle: L.female ? pick(['B', 'P', 'W']) : L.hairStyle, badge: true, badgeCol: '#f4f4f4' }); if (arch === 'nurse') L.pants = L.shirt;
+      break;
+    case 'mechanic':
+      L.female = L.female && chance(0.5); uniform({ shirt: pick(['#8b9099', '#c9b79c', '#5c677d']), print: 'overall', acc: pick(['#2f4a7a', '#8a3324', '#3f5b3a']), shoe: '#3b2416', hat: chance(0.5) ? 'cap' : null, hatCol: pick(['#8a3324', '#25262b']) }); L.pants = L.acc;
+      break;
+    case 'pilot':
+      uniform({ shirt: '#f4f4f4', print: 'shirt', acc: '#1b2233', sleeveCol: '#f4f4f4', pants: '#1b2233', shoe: '#101010', hat: 'copcap', hatCol: '#1b2233', hem: 0.07, badge: true, badgeCol: '#e9c46a', faceId: L.female ? 'fSmile' : pick(['mStache', 'mSmile']) }); if (L.female) L.hairStyle = 'P';
+      break;
+    case 'groundcrew':
+      uniform({ shirt: pick(['#ff8c1a', '#d7f23c']), print: 'hivis', pants: '#2b3550', shoe: '#3b2416', phones: true, phonesCol: '#f2c230', hat: null, longSleeve: chance(0.4) });
+      break;
     default: // casual
-      if (chance(0.3)) L.sleeve = false;
+      if (chance(0.3)) L.sleeve = false; else L.print = pick(['plain', 'plain', 'stripes', 'sunset', 'open', 'dots']);
       casualBottom(); if (chance(0.15)) { L.hat = 'cap'; L.hatCol = pick(HATS); } L.bag = chance(0.14);
       break;
   }
-  if (L.dress) { L.shorts = false; if (!L.sleeve) L.sleeve = false; }
+  if (L.dress) L.shorts = false;
   return L;
 }
+// Fills in what a look leaves open (also the plain look objects of missions.js). Fields, all optional:
+// print (PRINTS) acc neck 0 crew 1 V 2 tank 3 collar 4 bare shoulders · hem (height where the top ends, 0.07 tucked, 0.17 cropped)
+// sleeveEnd legEnd (bind-pose heights) · sleeveCol belt sock gloves pantW · skirt skirtLen flare · sequin glow · faceId (FACES)
+// hairStyle S short Q quiff L long W bob B bun P ponytail C curly M stage set N shaved · beard phones badge apron
+// hat cap sunhat copcap hardhat toque · carry (prop held while walking: 'tray', 'clipboard', 'cup')
+function wear(L) {
+  const a = L.arch, d = (k, v) => { if (L[k] === undefined) L[k] = v; };
+  const formal = ['business', 'cop', 'clerk', 'pilot', 'guard', 'receptionist'].includes(a);
+  d('print', L.dress ? 'plain' : a === 'business' ? (colorOf(L.shirt).equals(colorOf(L.pants)) || a === 'business' && L.hat === 'sunhat' ? 'suit' : 'shirt') : a === 'worker' ? 'overall' : 'plain');
+  if (L.dress && L.print !== 'dots') L.print = 'plain';
+  const jacket = L.print === 'suit' || L.print === 'tux';
+  d('acc', L.female && L.print === 'suit' && a !== 'bouncer' ? '#e9e6e2' : L.print === 'stripes' || L.print === 'hawaii' ? pick(['#ffffff', '#ffd166', '#1d3557', '#ef476f', '#2a9d8f']) : L.print === 'overall' ? L.pants : L.print === 'sunset' ? '#ff9f5a' : pick(['#8d1f3c', '#1f3d5a', '#5a2a6b', '#25262b']));
+  if (L.print === 'open') { if (L.hem === undefined) L.hem = -0.07; }
+  d('neck', L.dress ? (L.sleeve ? 1 : chance(0.3) ? 4 : 2) : !L.sleeve ? 2 : formal || jacket || L.longSleeve || L.print === 'vest' || L.print === 'police' || L.print === 'open' ? 3 : chance(0.25) ? 1 : 0);
+  d('hem', L.dress ? -0.2 : jacket ? -0.12 : formal || L.print === 'vest' ? 0.07 : a === 'worker' ? 0.0 : a === 'swimmer' && L.female ? 0.2 : -0.045);
+  d('sleeveEnd', L.longSleeve ? -0.045 : L.sleeve ? 0.345 : 1);
+  if (L.dress || L.skirt) { d('skirtLen', L.dress ? pick([0.42, 0.5, 0.58, 0.8]) : 0.45); d('flare', rr(0.03, 0.14)); d('legEnd', -0.16); }
+  d('legEnd', L.shorts ? (L.female ? -0.26 : -0.41) : -0.9);
+  d('pantW', L.female ? 0.004 : 0.012); d('belt', jacket || L.dress ? L.pants : pick(['#2b1b12', '#111111', '#5a3a22'])); d('sock', L.shorts && !L.dress && L.shoe !== L.skin && !L.female ? 0.12 : 0);
+  if (L.female) L.beard = false;
+  const old = a === 'elder';
+  d('faceId', L.female ? (old ? 'fOld' : pick(['f0', 'f1', 'fSmile', 'f0', 'fShy', 'fMake'])) : old ? 'mOld' : pick(['m0', 'm1', 'mSmile', 'm0', 'mStern', 'mTired']));
+  if (L.hairStyle === 'N') d('buzz', L.hair === L.skin ? 0 : 0.55); d('buzz', 0.35);
+  d('phonesCol', '#2de2e6'); d('apronCol', '#33415c'); d('badgeCol', '#e9c46a'); d('bandCol', GANG_TEAL); d('gunCol', '#1d1f24');
+  return L;
+}
+// ------------------------------------------------------------------ pose kit
+// rig(ped, Tg, S) turns a readable body description into joint angles: the feet stay where they are put (two-bone IK), the
+// hands reach points, the pelvis moves over the feet. That is what makes dancing, serving and sitting look planted.
+// S = { root: [x, y, z] pelvis offset from standing (metres, scale 1), yaw: turn of the whole body,
+//   pel / spi / che: [pitch, yaw, roll] of pelvis, waist and shoulders, look: [pitch, yaw, roll] of the head in body space,
+//   fL / fR: { x, z, y: lift, yaw: toe out +, pitch: heel up + / toe up -, knee: extra knee-out },
+//   hL / hR: { x, y, z: palm centre, s: 'b' body space (floor = 0) or 'c' from the base of the neck (default), tw: + palm down,
+//              pole: elbow direction, w: [x, y, z] wrist } }. +X = the person's left, +Z = forward. Returns { exact: true, ... }.
+const _k1 = new THREE.Matrix4(), _k2 = new THREE.Matrix4(), _k3 = new THREE.Matrix4(), _k4 = new THREE.Matrix4(), _k5 = new THREE.Matrix4(), _ke = new THREE.Euler();
+const _a1 = new THREE.Vector3(), _a2 = new THREE.Vector3(), _a3 = new THREE.Vector3(), _a4 = new THREE.Vector3(), _a5 = new THREE.Vector3(), _a6 = new THREE.Vector3(), _a7 = new THREE.Vector3();
+const eul = (m, a, b, c) => m.makeRotationFromEuler(_ke.set(a, b, c, 'XYZ'));
+// limb whose bones hang along -Y: rotation that brings the end to d (parent frame) with the joint bending towards f.
+// sign +1 knee (shin folds back), -1 elbow (forearm folds forward). Writes euler to Tg[j], flexion to Tg[j + 3].
+function limb(Tg, j, d, f, l1, l2, sign) {
+  const D = clamp(d.length(), 0.12, l1 + l2 - 0.0015), c = clamp((l1 * l1 + l2 * l2 - D * D) / (2 * l1 * l2), -1, 1), K = Math.PI - Math.acos(c);
+  // rest-frame direction of the end, flexed
+  const u = _a4.set(0, -l1 - l2 * Math.cos(K), -sign * l2 * Math.sin(K)).normalize(), dn = _a5.copy(d).normalize();
+  const X = _a6.crossVectors(f, dn); if (X.lengthSq() < 1e-6) X.set(1, 0, 0); X.normalize();
+  const F = _a7.crossVectors(dn, X);
+  _k2.makeBasis(X, dn, F);                                        // target frame (columns)
+  const Fs = _a3.set(1, 0, 0).crossVectors(u, _a3.set(1, 0, 0));  // rest frame
+  _k3.makeBasis(_a2.set(1, 0, 0), u, Fs).transpose();
+  _k2.multiply(_k3); _ke.setFromRotationMatrix(_k2, 'XYZ');
+  Tg[j] = _ke.x; Tg[j + 1] = _ke.y; Tg[j + 2] = _ke.z; Tg[j + 3] = sign * K; Tg[j + 4] = 0; Tg[j + 5] = 0;
+  return _k2;
+}
+const O3 = [0, 0, 0];
+function rig(p, Tg, S) {
+  const r = S.root || O3, pe = S.pel || O3, sp = S.spi || O3, ch = S.che || O3;
+  const seat = !!p.seat; // in vehicles there is no floor under the feet frame: heights are relative to the seat
+  const P0x = r[0], P0y = HIP_H + r[1], P0z = r[2];
+  const Rp = eul(_k1, pe[0], pe[1], pe[2]); void seat;
+  for (let i = 0; i < 3; i++) { Tg[PELVIS * 3 + i] = pe[i]; Tg[SPINE * 3 + i] = sp[i]; Tg[CHEST * 3 + i] = ch[i]; }
+  const Ri = _k5.copy(Rp).transpose();
+  for (const s of [1, -1]) {
+    const f = (s > 0 ? S.fL : S.fR) || { x: s * 0.1, z: 0 }, hip = s > 0 ? HIPL : HIPR, yaw = s * (f.yaw ?? 0.16), pt = f.pitch || 0;
+    const cp = Math.cos(pt), sn = Math.sin(pt), zz = pt >= 0 ? 0.115 - 0.115 * cp + 0.08 * sn : -0.06 + 0.06 * cp + 0.08 * sn, ay = pt >= 0 ? 0.08 * cp + 0.115 * sn : 0.08 * cp - 0.06 * sn;
+    const h = _a1.set(s * 0.092, -0.045, 0).applyMatrix4(Rp);
+    const d = _a1.set((f.x ?? s * 0.1) + Math.sin(yaw) * zz - P0x - h.x, (f.y || 0) + ay - P0y - h.y, (f.z || 0) + Math.cos(yaw) * zz - P0z - h.z).applyMatrix4(Ri);
+    const ky = yaw + s * (f.knee ?? 0.06), fw = new THREE.Vector3(Math.sin(ky), 0.0, Math.cos(ky)).applyMatrix4(Ri);
+    const Rh = limb(Tg, hip * 3, d, fw, 0.43, 0.42, 1);
+    // ankle: keep the sole as asked
+    _k3.copy(Rp).multiply(Rh).multiply(eul(_k4, Tg[hip * 3 + 3], 0, 0)).transpose();
+    eul(_k4, 0, yaw, 0); _k3.multiply(_k4).multiply(eul(_k4, pt, 0, f.roll || 0));
+    _ke.setFromRotationMatrix(_k3, 'XYZ'); Tg[hip * 3 + 6] = clamp(_ke.x, -1, 1.1); Tg[hip * 3 + 7] = clamp(_ke.y, -0.6, 0.6); Tg[hip * 3 + 8] = clamp(_ke.z, -0.5, 0.5);
+  }
+  // chest frame in body space
+  const C = new THREE.Matrix4().makeTranslation(P0x, P0y, P0z).multiply(Rp).multiply(_k4.makeTranslation(0, 0.06, 0)).multiply(eul(_k3, sp[0], sp[1], sp[2])).multiply(_k4.makeTranslation(0, 0.43, 0)).multiply(eul(_k3, ch[0], ch[1], ch[2]));
+  const Ci = C.clone().invert();
+  for (const s of [1, -1]) {
+    const h = s > 0 ? S.hL : S.hR, sh = s > 0 ? SHL : SHR; if (!h) continue;
+    const d = _a1.set(h.x, h.y, h.z); if (h.s === 'b') d.applyMatrix4(Ci); d.x -= s * 0.195; d.y += 0.015;
+    const pole = h.pole || [s * 0.55, -1, -0.45], f = new THREE.Vector3(-pole[0], -pole[1], -pole[2]).normalize();
+    limb(Tg, sh * 3, d, f, 0.275, 0.335, -1);
+    Tg[sh * 3 + 4] = -s * (h.tw || 0); const w = h.w || O3; Tg[sh * 3 + 6] = w[0]; Tg[sh * 3 + 7] = s * w[1]; Tg[sh * 3 + 8] = s * w[2];
+  }
+  const L = S.look || O3, H = HEAD * 3;
+  Tg[H] = clamp(L[0] - (pe[0] + sp[0] + ch[0]) * 0.8, -0.7, 0.7); Tg[H + 1] = clamp(L[1] - pe[1] - sp[1] - ch[1], -1.25, 1.25); Tg[H + 2] = clamp(L[2] - (pe[2] + sp[2] + ch[2]) * 0.7, -0.5, 0.5);
+  return { exact: true, rootX: P0x, rootY: r[1], rootZ: P0z, rootYaw: S.yaw || 0, prop: S.prop, propL: S.propL, look: S.follow, gripL: S.hL?.g ?? (S.propL ? PROP_GRIP[S.propL] ?? 0.95 : S.hL?.tw > 1 ? 0.06 : 0.28), gripR: S.hR?.g ?? (S.prop ? PROP_GRIP[S.prop] ?? 0.95 : S.hR?.tw > 1 ? 0.06 : 0.28) };
+}
+const PROP_GRIP = { tray: 0.05, clipboard: 0.45, cloth: 0.35, phone: 0.8 }; // how far the fingers close (default 0.95)
+const hand = (x, y, z, tw = 0, o) => ({ x, y, z, tw, ...o });
+const bodyHand = (x, y, z, tw = 0, o) => ({ x, y, z, tw, s: 'b', ...o });
 
+// keyframes [beat, ...values]: every key is REACHED on its beat after a move of `w` beats, then held. Loops over `len`.
+function track(keys, len, b, w = 0.6, out = []) {
+  b = ((b % len) + len) % len; let i = keys.length - 1; while (i >= 0 && keys[i][0] > b) i--;
+  const a = keys[i < 0 ? keys.length - 1 : i], n = keys[(i + 1) % keys.length], tn = n[0] <= b ? n[0] + len : n[0], k0 = clamp(1 - (tn - b) / Math.min(w, Math.max(0.05, tn - (a[0] > b ? a[0] - len : a[0]))), 0, 1), k = k0 * k0 * (3 - 2 * k0);
+  for (let q = 1; q < a.length; q++) out[q - 1] = lerp(a[q], n[q] ?? a[q], k);
+  out.k = k0; return out;
+}
+const flip = (rows, idx) => rows.map((r) => r.map((v, i) => (idx.includes(i) ? -v : v)));
+/*
+ * Dance moves. All positions in metres, beats on the clock of the club. L and R feet: [beat, x, z, yaw, pitch] (steps get a small arc),
+ * hands [beat, x, y, z, twist] from the base of the neck, root [beat, x, y, z], pel / spi / che [beat, pitch, yaw, roll].
+ * dip = how much the knees give on every beat.
+ */
+const MOVES = {
+  step: { len: 4, dip: 0.045, L: [[0, 0.25, 0.02, 0.25, 0], [3, -0.03, 0.05, 0.1, 0.35]], R: [[1, 0.03, 0.05, 0.1, 0.35], [2, -0.25, 0.02, 0.25, 0]],
+    root: [[0, 0.13, 0, 0], [1, 0.16, 0, 0.01], [2, -0.13, 0, 0], [3, -0.16, 0, 0.01]], pel: [[0, 0, 0.12, 0.05], [1, 0, 0.16, -0.09], [2, 0, -0.12, -0.05], [3, 0, -0.16, 0.09]], che: [[0, 0.04, -0.2, -0.05], [1, 0.02, -0.1, 0.08], [2, 0.04, 0.2, 0.05], [3, 0.02, 0.1, -0.08]],
+    hL: [[0, 0.33, -0.36, 0.06, 0.4], [1, 0.12, -0.17, 0.32, 0.4], [2, 0.3, -0.3, 0.16, 0.3], [3, 0.2, -0.34, 0.2, 0.4]], hR: [[0, -0.3, -0.3, 0.16, 0.3], [1, -0.2, -0.34, 0.2, 0.4], [2, -0.33, -0.36, 0.06, 0.4], [3, -0.12, -0.17, 0.32, 0.4]] },
+  up: { len: 4, dip: 0.07, L: [[0, 0.17, 0.03, 0.3, 0.12]], R: [[0, -0.17, -0.02, 0.3, 0.12]], root: [[0, 0.05, 0, 0], [2, -0.05, 0, 0]], pel: [[0, 0.03, 0.05, 0.06], [2, 0.03, -0.05, -0.06]], che: [[0, -0.06, 0.1, -0.06], [2, -0.06, -0.1, 0.06]], look: [-0.16, 0, 0],
+    hL: [[0, 0.25, 0.4, 0.12, 0.2], [0.5, 0.3, 0.25, 0.16, 0.2], [1, 0.22, 0.42, 0.13, 0.2], [1.5, 0.3, 0.26, 0.16, 0.2], [2, 0.26, 0.4, 0.13, 0.2], [2.5, 0.3, 0.25, 0.16, 0.2], [3, 0.24, 0.42, 0.12, 0.2], [3.5, 0.3, 0.25, 0.16, 0.2]],
+    hR: [[0, -0.16, -0.22, 0.27, 0.6], [1, -0.18, -0.16, 0.27, 0.6], [2, -0.16, -0.22, 0.27, 0.6], [3, -0.18, -0.16, 0.27, 0.6]] },
+  hips: { len: 4, dip: 0.025, L: [[0, 0.13, 0.04, 0.35, 0], [1, 0.13, 0.04, 0.35, 0.42]], R: [[0, -0.13, -0.02, 0.35, 0.42], [1, -0.13, -0.02, 0.35, 0]].map((r) => r), loop: 2,
+    root: [[0, 0.075, -0.015, 0], [1, -0.075, -0.015, 0.01]], pel: [[0, 0.03, 0.2, 0.15], [1, 0.03, -0.2, -0.15]], spi: [[0, 0, -0.14, -0.1], [1, 0, 0.14, 0.1]], che: [[0, -0.02, -0.12, -0.09], [1, -0.02, 0.12, 0.09]],
+    hL: [[0, 0.2, 0.3, 0.12, 0.2], [2, 0.06, 0.38, 0.06, 0.6]], hR: [[0, -0.27, -0.42, 0.1, 0.9], [2, -0.22, -0.3, 0.24, 1.2]], ease: 1.6 },
+  twist: { len: 2, dip: 0.03, low: -0.09, L: [[0, 0.13, 0.05, 0.75, 0.28], [1, 0.13, 0.05, -0.45, 0.28]], R: [[0, -0.13, -0.03, -0.45, 0.28], [1, -0.13, -0.03, 0.75, 0.28]], slide: true, pel: [[0, 0.06, 0.38, 0], [1, 0.06, -0.38, 0]], spi: [[0, 0.06, -0.42, 0.04], [1, 0.06, 0.42, -0.04]], che: [[0, 0, -0.2, 0], [1, 0, 0.2, 0]],
+    hL: [[0, 0.36, -0.28, 0.02, 0.5], [1, 0.2, -0.24, 0.32, 0.5]], hR: [[0, -0.2, -0.24, 0.32, 0.5], [1, -0.36, -0.28, 0.02, 0.5]] },
+  house: { len: 4, dip: 0.055, low: -0.03, L: [[0, 0.16, 0.06, 0.25, 0], [1, 0.16, 0.0, 0.25, 0.3], [2, 0.26, 0.02, 0.4, 0], [3, 0.14, 0.02, 0.25, 0]], R: [[0, -0.16, 0.0, 0.25, 0.3], [1, -0.26, 0.02, 0.4, 0], [2, -0.14, 0.02, 0.25, 0], [3, -0.16, 0.06, 0.25, 0]],
+    root: [[0, 0.04, 0, 0.03], [0.5, 0.02, 0, -0.03], [1, -0.06, 0, 0.03], [1.5, 0, 0, -0.03], [2, 0.06, 0, 0.03], [2.5, 0.03, 0, -0.03], [3, -0.02, 0, 0.03], [3.5, 0.02, 0, -0.03]], spi: [[0, 0.2, 0, 0], [0.5, -0.08, 0, 0], [1, 0.2, 0, 0], [1.5, -0.08, 0, 0], [2, 0.2, 0, 0], [2.5, -0.08, 0, 0], [3, 0.2, 0, 0], [3.5, -0.08, 0, 0]], che: [[0, -0.1, 0.1, 0], [0.5, 0.1, 0, 0], [1, -0.1, -0.1, 0], [1.5, 0.1, 0, 0], [2, -0.1, 0.1, 0], [2.5, 0.1, 0, 0], [3, -0.1, -0.1, 0], [3.5, 0.1, 0, 0]],
+    hL: [[0, 0.3, -0.2, 0.22, 0.9], [1, 0.33, -0.1, 0.14, 0.9], [2, 0.26, -0.24, 0.27, 0.9], [3, 0.33, -0.12, 0.12, 0.9]], hR: [[0, -0.33, -0.1, 0.14, 0.9], [1, -0.26, -0.24, 0.27, 0.9], [2, -0.33, -0.12, 0.12, 0.9], [3, -0.3, -0.2, 0.22, 0.9]] },
+  run: { len: 2, dip: 0.03, lift: 0.17, L: [[0, 0.1, 0.17, 0.1, 0], [1, 0.1, -0.17, 0.1, 0.45]], R: [[0, -0.1, -0.17, 0.1, 0.45], [1, -0.1, 0.17, 0.1, 0]], root: [[0, 0.02, 0, 0], [1, -0.02, 0, 0]], pel: [[0, 0.08, -0.12, 0], [1, 0.08, 0.12, 0]], che: [[0, 0.02, 0.24, 0], [1, 0.02, -0.24, 0]], spi: [[0, 0.06, 0, 0]],
+    hL: [[0, 0.25, -0.34, -0.06, 0.1], [1, 0.16, -0.14, 0.32, 0.1]], hR: [[0, -0.16, -0.14, 0.32, 0.1], [1, -0.25, -0.34, -0.06, 0.1]] },
+  salsa: { len: 8, dip: 0.02, L: [[0, 0.1, 0.22, 0.15, 0], [2, 0.11, 0.0, 0.2, 0], [4, 0.11, 0.0, 0.2, 0.0], [5, 0.12, 0.02, 0.25, 0.1]], R: [[1, -0.12, 0.0, 0.25, 0], [4, -0.1, -0.22, 0.2, 0.3], [6, -0.11, 0.0, 0.2, 0]], root: [[0, 0.05, 0, 0.12], [1, -0.05, 0, 0.02], [2, 0.05, 0, 0], [4, -0.05, 0, -0.1], [5, 0.05, 0, -0.01], [6, -0.05, 0, 0]],
+    pel: [[0, 0, -0.18, 0.11], [1, 0, 0.12, -0.12], [2, 0, 0, 0.13], [4, 0, 0.18, -0.12], [5, 0, -0.1, 0.12], [6, 0, 0, -0.13]], che: [[0, 0, 0.16, -0.07], [1, 0, -0.1, 0.07], [2, 0, 0, -0.08], [4, 0, -0.16, 0.07], [5, 0, 0.1, -0.07], [6, 0, 0, 0.08]],
+    hL: [[0, 0.24, -0.2, 0.2, 0.3], [1, 0.22, -0.22, 0.26, 0.3], [4, 0.2, -0.2, 0.33, 0.3], [5, 0.24, -0.22, 0.24, 0.3]], hR: [[0, -0.2, -0.2, 0.33, 0.3], [1, -0.24, -0.22, 0.24, 0.3], [4, -0.24, -0.2, 0.2, 0.3], [5, -0.22, -0.22, 0.26, 0.3]] },
+  disco: { len: 4, dip: 0.03, L: [[0, 0.2, 0.0, 0.4, 0]], R: [[0, -0.2, 0.04, 0.5, 0.0], [1, -0.18, 0.04, 0.1, 0.4], [2, -0.2, 0.04, 0.5, 0], [3, -0.18, 0.04, 0.1, 0.4]], root: [[0, -0.08, 0, 0], [1, 0.1, 0, 0], [2, -0.08, 0, 0], [3, 0.1, 0, 0]], pel: [[0, 0, -0.1, -0.13], [1, 0, 0.18, 0.12], [2, 0, -0.1, -0.13], [3, 0, 0.18, 0.12]], che: [[0, -0.06, -0.25, 0.16], [1, 0.1, 0.35, -0.1], [2, -0.06, -0.25, 0.16], [3, 0.1, 0.35, -0.1]],
+    look: null, hR: [[0, -0.42, 0.34, 0.12, 0.3], [1, 0.2, -0.42, 0.2, 0.6], [2, -0.42, 0.34, 0.12, 0.3], [3, 0.2, -0.42, 0.2, 0.6]], hL: [[0, 0.27, -0.45, 0.06, 0.9]], hw: 0.75 },
+  clap: { len: 2, dip: 0.05, L: [[0, 0.17, 0, 0.3, 0.05]], R: [[0, -0.17, 0, 0.3, 0.05]], root: [[0, 0.06, 0, 0], [1, -0.06, 0, 0]], pel: [[0, 0, 0.06, 0.06], [1, 0, -0.06, -0.06]], che: [[0, -0.04, 0, -0.05], [1, -0.04, 0, 0.05]], hL: [[0.55, 0.22, 0.36, 0.14, 0.0], [1, 0.03, 0.4, 0.16, 0], [1.55, 0.22, 0.36, 0.14, 0], [2, 0.03, 0.4, 0.16, 0]], hR: [[0.55, -0.22, 0.36, 0.14, 0], [1, -0.03, 0.4, 0.16, 0], [1.55, -0.22, 0.36, 0.14, 0], [2, -0.03, 0.4, 0.16, 0]] },
+  spin: { len: 4, dip: 0.02, L: [[0, 0.1, 0.03, 0.2, 0], [1, 0.03, 0.02, 0.1, 0.4], [3, 0.16, 0, 0.3, 0]], R: [[0, -0.14, 0, 0.3, 0], [1, -0.04, -0.01, 0.1, 0.45], [3, -0.16, 0, 0.3, 0]], yaw: [[0, 0], [2.6, TAU], [4, TAU]], pel: [[0, 0, -0.2, 0], [1, 0, 0.1, 0], [3, 0, 0, 0.06]], che: [[0, 0, -0.3, 0], [1, 0, 0.2, 0], [3, 0, 0, -0.05]],
+    hL: [[0, 0.3, -0.1, 0.25, 0.4], [1, 0.08, -0.12, 0.22, 0.4], [3, 0.42, 0.12, 0.15, 0.6]], hR: [[0, -0.3, -0.2, -0.1, 0.4], [1, -0.08, -0.17, 0.22, 0.4], [3, -0.42, 0.12, 0.15, 0.6]] },
+  // ---- stage: Marea alta (long waves of the arms, lunges, a turn)
+  tide: { len: 8, dip: 0.0, ease: 1.7, fw: 1.2, L: [[0, 0.3, 0.05, 0.5, 0], [4, 0.17, -0.02, 0.3, 0.3]], R: [[0, -0.17, -0.02, 0.3, 0.3], [4, -0.3, 0.05, 0.5, 0]], root: [[0, 0.16, -0.09, 0], [2, 0, 0.0, 0], [4, -0.16, -0.09, 0], [6, 0, 0.0, 0]], pel: [[0, 0, 0.15, 0.06], [4, 0, -0.15, -0.06]], spi: [[0, 0.02, 0.1, -0.2], [2, -0.12, 0, 0], [4, 0.02, -0.1, 0.2], [6, -0.12, 0, 0]], che: [[0, 0, 0.06, -0.14], [2, -0.08, 0, 0], [4, 0, -0.06, 0.14], [6, -0.08, 0, 0]],
+    hL: [[0, 0.52, 0.1, 0.12, 0.8], [2, 0.2, 0.52, 0.06, 0.3], [4, 0.02, 0.4, 0.22, 0.4], [6, 0.38, -0.28, 0.22, 1.2]], hR: [[0, -0.02, 0.4, 0.22, 0.4], [2, -0.38, -0.28, 0.22, 1.2], [4, -0.52, 0.1, 0.12, 0.8], [6, -0.2, 0.52, 0.06, 0.3]], look: null },
+  foam: { len: 4, dip: 0.02, ease: 1.0, L: [[0, 0.14, 0.12, 0.3, 0], [2, 0.12, -0.08, 0.3, 0.35]], R: [[0, -0.12, -0.08, 0.3, 0.35], [2, -0.14, 0.12, 0.3, 0]], root: [[0, 0.05, -0.02, 0.06], [2, -0.05, -0.02, 0.06]], pel: [[0, 0, -0.22, 0.09], [2, 0, 0.22, -0.09]], che: [[0, -0.05, 0.25, -0.08], [2, -0.05, -0.25, 0.08]],
+    hL: [[0, 0.44, 0.02, 0.2, 0.9], [1, 0.48, 0.16, 0.05, 0.6], [2, 0.12, -0.2, 0.36, 1.0], [3, 0.3, -0.12, 0.34, 1]], hR: [[0, -0.12, -0.2, 0.36, 1.0], [1, -0.3, -0.12, 0.34, 1], [2, -0.44, 0.02, 0.2, 0.9], [3, -0.48, 0.16, 0.05, 0.6]] },
+  // ---- stage: Los Farolillos (sharp isolations: short moves, long holds)
+  lantern: { len: 8, dip: 0.0, ease: 0.2, fw: 0.3, L: [[0, 0.18, 0, 0.35, 0], [4, 0.28, 0, 0.5, 0]], R: [[0, -0.18, 0, 0.35, 0], [4, -0.28, 0, 0.5, 0]], root: [[0, 0, -0.01, 0], [2, 0.08, -0.03, 0], [3, -0.08, -0.03, 0], [4, 0, -0.12, 0], [6, 0, -0.12, 0], [7, 0, -0.01, 0]],
+    che: [[0, 0, 0, 0], [1, 0, 0.35, 0], [2, 0, -0.35, 0], [3, 0, 0, 0.14], [4, 0.05, 0, 0], [6, 0.05, 0.3, 0], [7, -0.05, 0, 0]], spi: [[0, 0, 0, 0], [3, 0, 0, -0.1], [4, 0.1, 0, 0], [7, 0, 0, 0]],
+    hL: [[0, 0.27, -0.16, 0.3, 0], [1, 0.44, 0.0, 0.12, 0.8], [2, 0.3, 0.32, 0.14, 0], [3, 0.44, -0.02, 0.1, 0.8], [4, 0.1, -0.12, 0.34, 1.4], [5, 0.3, 0.3, 0.14, 0], [6, 0.52, -0.02, 0.1, 1.4], [7, 0.27, -0.5, 0.08, 0]], hR: [[0, -0.27, -0.16, 0.3, 0], [1, -0.3, 0.32, 0.14, 0], [2, -0.44, 0.0, 0.12, 0.8], [3, -0.3, 0.3, 0.14, 0], [4, -0.1, -0.12, 0.34, 1.4], [5, -0.52, -0.02, 0.1, 1.4], [6, -0.3, 0.3, 0.14, 0], [7, -0.27, -0.5, 0.08, 0]],
+    look: [[0, 0, 0, 0], [1, 0, 0.6, 0], [2, 0, -0.6, 0], [3, 0, 0, 0.2], [4, 0.3, 0, 0], [5, 0, 0, 0], [6, 0, -0.5, 0], [7, -0.15, 0, 0]] },
+  circuit: { len: 4, dip: 0.02, ease: 0.22, fw: 0.3, L: [[0, 0.2, 0.02, 0.4, 0], [2, 0.12, 0.02, 0.2, 0]], R: [[0, -0.2, 0.02, 0.4, 0], [2, -0.12, 0.02, 0.2, 0]], root: [[0, 0.06, -0.05, 0], [1, -0.06, -0.05, 0], [2, 0.03, -0.01, 0], [3, -0.03, -0.01, 0]], che: [[0, 0, 0, 0.12], [1, 0, 0, -0.12], [2, 0.1, 0, 0], [3, -0.1, 0, 0]],
+    hL: [[0, 0.5, 0.0, 0.05, 0.9], [0.5, 0.42, 0.12, 0.05, 0.9], [1, 0.42, -0.14, 0.1, 0.9], [1.5, 0.5, 0.02, 0.05, 0.9], [2, 0.08, 0.1, 0.33, 1.4], [3, 0.26, 0.4, 0.12, 0]], hR: [[0, -0.42, -0.14, 0.1, 0.9], [0.5, -0.5, 0.02, 0.05, 0.9], [1, -0.5, 0.0, 0.05, 0.9], [1.5, -0.42, 0.12, 0.05, 0.9], [2, -0.08, -0.06, 0.33, 1.4], [3, -0.26, -0.45, 0.12, 0]] },
+};
+MOVES.hips.len = 2; MOVES.hips.L[1] = [1, 0.13, 0.04, 0.35, 0.42]; MOVES.hips.hL = [[0, 0.24, 0.24, 0.16, 0.2], [1, 0.12, 0.33, 0.12, 0.5]]; MOVES.hips.hR = [[0, -0.28, -0.42, 0.08, 0.9], [1, -0.22, -0.32, 0.22, 1.1]];
+for (const k in MOVES) { const m = MOVES[k]; for (const f of ['L', 'R', 'root', 'pel', 'spi', 'che', 'hL', 'hR', 'yaw']) if (m[f]) m[f].sort((a, b) => a[0] - b[0]); }
+// performs move `name` at beat b. o: { amp, mirror, late (arms lag in beats), hold: { hL, hR } fixed hands, prop, propL }
+function dance(p, Tg, name, b, o = {}) {
+  const m = MOVES[name] || MOVES.step, A = o.amp ?? 1, mir = o.mirror ? -1 : 1, W = m.ease || 0.62, late = o.late ?? 0.07;
+  const v = (k, bb, w) => (Array.isArray(m[k]?.[0]) ? track(m[k], m.len, bb, w) : null);
+  const down = m.dip * A * Math.pow(0.5 + 0.5 * Math.cos(b * TAU), 1.4), rt = v('root', b, W * 1.1) || O3;
+  const foot = (k) => { const f = track(m[k], m.len, b, m.fw || 0.5), arc = Math.sin(clamp(f.k, 0, 1) * Math.PI); const moved = m.slide ? 0 : arc; return { x: f[0] * lerp(1, A, 0.4), z: f[1], y: moved * (m.lift || 0.035) * (m[k].length > 1 ? 1 : 0), yaw: f[2], pitch: f[3] + moved * 0.12 }; };
+  const an = (k, bb) => { const q = v(k, bb, W * 1.1); return q ? [q[0] * A, q[1] * A * mir, q[2] * A * mir] : [0, 0, 0]; };
+  const bb0 = b, hd = (k) => { const q = v(k, b - late, m.hw || W); return { x: q[0] * mir, y: q[1], z: q[2], tw: q[3], w: [0, 0, m.fw < 1 ? 0 : -0.28 + 0.24 * Math.sin((bb0 - late) * Math.PI + (k === 'hL' ? 0 : 2))], pole: [(mir * (k === 'hL' ? 1 : -1)) * 0.8, q[1] > 0.1 ? -0.55 : -1, -0.35] }; };
+  let fL = foot('L'), fR = foot('R'), hL = hd('hL'), hR = hd('hR'); if (mir < 0) { [fL, fR] = [fR, fL]; fL.x = -fL.x; fR.x = -fR.x; [hL, hR] = [hR, hL]; }
+  const spi = an('spi', b - 0.04), che = an('che', b - 0.06), y = v('yaw', b, 2.6);
+  let lk; if (Array.isArray(m.look?.[0])) { const q = track(m.look, m.len, b, W); lk = [q[0], q[1] * mir, q[2] * mir]; } else { const n = Math.pow(0.5 + 0.5 * Math.cos((b - 0.1) * TAU), 2) * 0.1 * A, h = m.look || O3; lk = [h[0] + n - 0.03, che[1] * 0.35 + Math.sin(b * 0.39 + p.rnd[1] * 9) * 0.22, -rt[0] * mir * 0.7]; if (m.look === null) lk[1] = clamp(-(name === 'disco' ? hR.x : hL.x + hR.x) * -0.9, -0.7, 0.7) * (name === 'disco' ? 1 : 1); if (name === 'disco') lk[0] = hR.y > 0 || hL.y > 0 ? -0.2 : 0.1; }
+  return rig(p, Tg, { root: [rt[0] * A * mir, rt[1] * A + (m.low || 0) - down - 0.012, rt[2] * A], pel: an('pel', b), spi, che, look: lk, fL, fR, hL: o.hL || hL, hR: o.hR || hR, yaw: y ? y[0] * mir : 0, prop: o.prop, propL: o.propL });
+}
+const DANCES = ['step', 'hips', 'house', 'up', 'disco', 'twist', 'salsa', 'run', 'clap'];
+const FEM_FAV = ['hips', 'step', 'salsa', 'up', 'disco', 'clap'], MAS_FAV = ['step', 'house', 'up', 'run', 'twist', 'clap'];
+
+// everyday and staff poses. fn(ped, t, Tg, kit) -> result of rig()
+const breathe = (t) => Math.sin(t * 1.7) * 0.012;
+const shift = (p, t, k = 1) => { const w = Math.sin(t * 0.31 + p.rnd[1] * 6); return { w, root: [w * 0.035 * k, -0.012 - 0.01 * Math.abs(w), 0], pel: [0, 0, w * 0.05 * k], che: [0, 0, -w * 0.045 * k], fL: { x: 0.12, z: 0.02, yaw: 0.25, knee: 0.05 }, fR: { x: -0.12, z: -0.01, yaw: 0.25, knee: 0.05 } }; };
+const cyc = (t, len, off = 0) => (((t + off) % len) + len) % len;
+const seg = (x, a, b) => ease(clamp((x - a) / (b - a), 0, 1));
+const win = (x, a, b, f = 0.35) => seg(x, a, a + f) * (1 - seg(x, b - f, b));
+const mixH = (a, b, k) => ({ ...(k < 0.5 ? a : b), x: lerp(a.x, b.x, k), y: lerp(a.y, b.y, k), z: lerp(a.z, b.z, k), tw: lerp(a.tw || 0, b.tw || 0, k), pole: (a.pole || b.pole) ? [0, 1, 2].map((i) => lerp((a.pole || [Math.sign(a.x) * 0.55, -1, -0.45])[i], (b.pole || [Math.sign(b.x) * 0.55, -1, -0.45])[i], k)) : undefined, w: a.w || b.w ? [0, 1, 2].map((i) => lerp((a.w || O3)[i], (b.w || O3)[i], k)) : undefined });
+const scan = (t, p, k = 0.6) => Math.sin(t * 0.43 + p.rnd[2] * 8) * k + Math.sin(t * 1.07 + p.rnd[3] * 5) * k * 0.25;
+const HANG_L = hand(0.265, -0.56, 0.05, 0.1), HANG_R = hand(-0.265, -0.56, 0.05, 0.1);
+// seat: height of the seat above the floor (ped.ai.seatH), feet at z
+const sitBase = (p, h0, o = {}) => { const h = (p.ai.seatH ?? h0) / p.scale; return { root: [0, h + 0.115 - HIP_H, o.back ? -0.02 : 0], pel: [o.pel ?? -0.12, 0, 0], fL: { x: 0.14, z: o.z ?? 0.4, y: o.fy || 0, yaw: 0.14, pitch: o.toe || 0, knee: 0.05 }, fR: { x: -0.14, z: (o.z ?? 0.4) - 0.03, y: o.fy || 0, yaw: 0.14, pitch: o.toe || 0, knee: 0.05 } }; };
+const beatOf = (N, t) => N.G.club?.beat ?? t * 2.03;
+const POSES = {
+  // ---------------------------------------------------------------- dance floor
+  dance(p, t, Tg, N) { // everybody has a taste, an energy and a small personal delay; the move changes every 16 beats
+    const b = beatOf(N, t) - 0.03 - p.rnd[4] * 0.07, s = Math.floor(b / 16 + p.rnd[2]), fav = p.look.female ? FEM_FAV : MAS_FAV, h = Math.abs(Math.sin(s * 12.9898 + p.rnd[0] * 78.2) * 43758.5) % 1;
+    const nm = p.look.arch === 'elder' ? (h < 0.5 ? 'step' : 'twist') : fav[(h * fav.length) | 0], drink = p.look.drink ?? (p.rnd[5] < 0.18);
+    return dance(p, Tg, nm, b, { amp: 0.72 + p.rnd[3] * 0.42, mirror: (s & 1) === 1, late: 0.05 + p.rnd[1] * 0.08, ...(drink ? { hR: hand(-0.24, -0.2, 0.3, 0), prop: 'glass' } : {}) });
+  },
+  // ---------------------------------------------------------------- stage. ped.ai.cue (beats) delays a performer: canons and waves
+  showTide(p, t, Tg, N) { const b = beatOf(N, t) - (p.ai.cue || 0), k = Math.floor(b / 8) % 4; return dance(p, Tg, k === 3 ? (((b % 8) + 8) % 8 < 4 ? 'spin' : 'foam') : k === 2 ? 'foam' : 'tide', b, { mirror: !!p.ai.mirror, late: 0 }); },
+  showLantern(p, t, Tg, N) { const b = beatOf(N, t) - (p.ai.cue || 0), k = Math.floor(b / 8) % 4; return dance(p, Tg, k === 1 ? 'circuit' : k === 3 ? 'circuit' : 'lantern', b, { mirror: p.ai.mirror ? k !== 3 : k === 3, late: 0 }); },
+  showBow(p, t, Tg) { const c = cyc(p.ai.t, 5), k = win(c, 0.3, 2.6, 0.7); return rig(p, Tg, { root: [0, -0.02 - 0.03 * k, -0.06 * k], pel: [0.35 * k, 0, 0], spi: [0.5 * k, 0, 0], che: [0.15 * k, 0, 0], look: [0.8 * k, 0, 0], fL: { x: 0.07, z: 0.08, yaw: 0.2 }, fR: { x: -0.08, z: -0.05, yaw: 0.35 }, hL: mixH(hand(0.42, 0.25, 0.1, -0.4), hand(0.4, -0.35, 0.0, -0.6), k), hR: mixH(hand(-0.42, 0.25, 0.1, -0.4), hand(-0.02, -0.28, 0.24, 0), k) }); },
+  // singer: microphone close to the mouth, the free hand tells the story, weight rolls with the song (4-beat phrases)
+  sing(p, t, Tg, N) {
+    const b = beatOf(N, t) - (p.ai.cue || 0), w = Math.sin(b * Math.PI / 2), ph = Math.floor(b / 8) % 4, f = seg(((b % 8) + 8) % 8, 0, 1.6) * (1 - seg(((b % 8) + 8) % 8, 6.6, 8));
+    const G1 = [hand(0.46, 0.02, 0.26, -1.1, { pole: [0.6, -1, 0] }), hand(0.2, 0.5, 0.1, 0.1, { pole: [1, -0.2, 0] }), hand(0.06, -0.14, 0.24, 0.2), hand(0.42, 0.3, 0.22, -0.7, { pole: [1, -0.6, 0] })][ph], big = ph === 1 || ph === 3 ? f : 0;
+    return rig(p, Tg, { root: [w * 0.06, -0.02 - 0.012 * Math.cos(b * TAU), 0], pel: [0, w * 0.12, w * 0.09], spi: [-0.05 - 0.1 * big, -w * 0.08, -w * 0.05], che: [-0.04 - 0.08 * big, 0.1 * w, -w * 0.05], look: [-0.06 - 0.2 * big, w * 0.25, w * 0.08], fL: { x: 0.14, z: 0.07, yaw: 0.35, pitch: Math.max(0, -w) * 0.3 }, fR: { x: -0.12, z: -0.04, yaw: 0.35, pitch: Math.max(0, w) * 0.3 }, hL: mixH(hand(0.3, -0.42, 0.14, 0.4), G1, f), hR: hand(-0.05, -0.01 + 0.02 * big, 0.185, -0.2, { pole: [-1, -0.75, 0.1], w: [0.5, 0, 0] }), prop: 'mic' });
+  },
+  // ---------------------------------------------------------------- DJ: decks 0.95-1.05 m high and about 0.45 m in front
+  dj(p, t, Tg, N) {
+    const b = beatOf(N, t), s = ((b % 32) + 32) % 32, y0 = (p.ai.deskH ?? 1.02) / p.scale + 0.05, down = Math.pow(0.5 + 0.5 * Math.cos(b * TAU), 1.4), sw = Math.sin(b * Math.PI);
+    const cue = win(s, 8, 15.5, 0.9), hype = win(s, 26, 31.6, 0.8), jog = Math.sin(b * TAU * 2) * 0.035 * win(s, 17, 24, 0.5), kn = Math.sin(b * 0.8) * 0.05;
+    const deckL = bodyHand(0.3, y0, 0.44 + jog, 1.25, { w: [0, 0, 0.35] }), deckR = bodyHand(-0.08 - 0.12 * seg(s, 16, 17) + kn, y0 + 0.02, 0.42, 1.25, { w: [0, 0, 0.35] });
+    return rig(p, Tg, { root: [sw * 0.03, -0.035 - down * 0.035, 0.0], pel: [0.06, 0, sw * 0.035], spi: [0.1 - 0.16 * hype, sw * 0.04, 0], che: [0.06, cue * 0.25, -sw * 0.04], look: [0.32 * (1 - hype) - 0.15 * hype + down * 0.12 - 0.12 * cue, -0.45 * cue + Math.sin(b * 0.2) * 0.25 * (1 - cue), 0.25 * cue], fL: { x: 0.17, z: 0.04, yaw: 0.25 }, fR: { x: -0.17, z: -0.02, yaw: 0.25, pitch: 0.18 * (1 - down) },
+      hL: mixH(deckL, hand(0.13, 0.13, 0.03, 0, { pole: [1, -0.7, 0.35] }), cue), hR: mixH(deckR, hand(-0.27, 0.42 - down * 0.1, 0.18, 0.1, { pole: [-1, -0.3, 0] }), hype) });
+  },
+  // ---------------------------------------------------------------- bar: wipe, shake, pour, serve (24 s loop). ai.deskH = counter height
+  bartend(p, t, Tg, N) {
+    const c = cyc(t, 24), y0 = (p.ai.deskH ?? 1.08) / p.scale + 0.03, S = shift(p, t, 0.8);
+    const wipe = win(c, 0, 5.4, 0.5), shake = win(c, 7, 12.4, 0.4), pour = win(c, 13.2, 17.2, 0.5), serve = win(c, 18, 21, 0.6), a = t * 5.2, q = t * 26;
+    let hL = bodyHand(0.26, y0, 0.32, 1.35, { w: [0, 0, 0.4] }), hR = bodyHand(-0.26, y0, 0.32, 1.35, { w: [0, 0, 0.4] }), look = [0.1, 0.1, 0], prop = null, propL = null, spi = [0.08, 0, 0], che = [0, 0, 0];
+    if (wipe > 0) { hR = mixH(hR, bodyHand(-0.12 + Math.cos(a) * 0.12, y0 + 0.01, 0.38 + Math.sin(a) * 0.06, 1.45, { w: [0, 0, 0.35] }), wipe); look = [0.35 * wipe, -0.15, 0]; spi = [0.08 + 0.1 * wipe, 0, 0]; che = [0, Math.cos(a) * 0.05 * wipe, 0]; prop = c < 5.4 ? 'cloth' : null; }
+    if (shake > 0) { const j = Math.sin(q) * 0.055 * shake, k = 0.03 * Math.cos(q * 0.5); hR = mixH(hR, hand(-0.2 + j * 0.4, 0.1 + k, 0.21 + j, -0.1, { pole: [-1, -0.45, -0.1] }), shake); hL = mixH(hL, hand(-0.09 + j * 0.4, 0.06 + k, 0.27 + j, 0.3, { pole: [0.7, -0.8, 0.3] }), shake); look = [-0.03, -0.3 * shake, 0.1 * shake]; che = [-0.04, -0.22 * shake, 0.03]; prop = 'shaker'; }
+    if (pour > 0) { hR = mixH(hR, bodyHand(-0.03, y0 + 0.3, 0.36, 1.35 * seg(c, 13.8, 14.4) * (1 - seg(c, 16.3, 16.9)), { pole: [-1, -0.2, -0.3] }), pour); hL = mixH(hL, bodyHand(0.14, y0 + 0.05, 0.4, 0, { pole: [0.8, -0.8, -0.3] }), pour); look = [0.4 * pour, 0.05, 0]; prop = 'shaker'; propL = 'glass'; }
+    if (serve > 0) { hL = mixH(hL, bodyHand(0.12, y0 + 0.06, 0.32 + 0.26 * seg(c, 18.4, 19.4), 0), serve); look = [0.0, 0.1, 0]; spi = [0.08 + 0.12 * serve, 0, 0]; propL = c < 20 ? 'glass' : null; }
+    return rig(p, Tg, { ...S, spi, che, look, hL, hR, prop, propL, follow: c > 5.4 && !pour && !shake });
+  },
+  barShake(p, t, Tg, N) { return POSES.bartend(p, 9 + (t % 2), Tg, N); },
+  // standing behind a counter, hands resting on it, greets whoever is near
+  counter(p, t, Tg) { const S = shift(p, t, 0.7), y0 = (p.ai.deskH ?? 1.05) / p.scale + 0.03, n = win(cyc(t, 13), 4, 6.4, 0.5); return rig(p, Tg, { ...S, spi: [0.07 + breathe(t), 0, 0], look: [0.02, scan(t, p, 0.35), 0], hL: bodyHand(0.27, y0, 0.33, 1.4, { w: [0, 0, 0.45] }), hR: mixH(bodyHand(-0.27, y0, 0.33, 1.4, { w: [0, 0, 0.45] }), hand(-0.3, -0.14, 0.33, -0.9), n), follow: true }); },
+  reception(p, t, Tg) { const c = cyc(t, 17), k = 1 - win(c, 9, 14, 0.6), y0 = (p.ai.deskH ?? 1.02) / p.scale + 0.05, S = shift(p, t, 0.6), f = (o) => Math.max(0, Math.sin(t * 11 + o)) * 0.018 * k; return rig(p, Tg, { ...S, spi: [0.06 + breathe(t), 0, 0], look: [0.34 * k, 0.05 * Math.sin(t * 0.8), 0], hL: bodyHand(0.13, y0 + f(0), 0.36, 1.45, { w: [0, 0, 0.2] }), hR: mixH(hand(-0.28, -0.16, 0.32, -0.8), bodyHand(-0.13, y0 + f(2.1), 0.36, 1.45, { w: [0, 0, 0.2] }), k), follow: k < 0.5 }); },
+  till(p, t, Tg) { const c = cyc(t, 9), y0 = (p.ai.deskH ?? 1.0) / p.scale + 0.08, k = win(c, 1, 5, 0.4), tap = Math.max(0, Math.sin(t * 9)) * 0.03 * k; return rig(p, Tg, { ...shift(p, t, 0.7), spi: [0.08, -0.12 * k, 0], look: [0.3 * k, -0.25 * k, 0], hL: bodyHand(0.25, y0 - 0.05, 0.32, 1.4, { w: [0, 0, 0.4] }), hR: mixH(bodyHand(-0.25, y0 - 0.05, 0.32, 1.4, { w: [0, 0, 0.4] }), bodyHand(-0.26, y0 + 0.08 - tap, 0.42, 1.2), k), follow: k < 0.3 }); },
+  // door staff: hands clasped low, wide stance, slow scan; sometimes a finger to the earpiece
+  bouncer(p, t, Tg) { const e = win(cyc(t, 19, p.rnd[1] * 19), 5, 9, 0.5), S = shift(p, t, 0.5); return rig(p, Tg, { ...S, root: [S.root[0], -0.02, 0], fL: { x: 0.19, z: 0, yaw: 0.35 }, fR: { x: -0.19, z: 0, yaw: 0.35 }, spi: [-0.04 + breathe(t), 0, 0], che: [-0.03, 0, 0], look: [0.05 * e, scan(t, p, 0.75) * (1 - 0.7 * e), -0.12 * e], hL: hand(0.02, -0.55, 0.2, 0.7, { pole: [1, -0.3, -0.25] }), hR: mixH(hand(-0.045, -0.515, 0.225, 0.8, { pole: [-1, -0.3, -0.25] }), hand(-0.115, 0.1, 0.05, 0.1, { pole: [-1, -0.6, 0.4] }), e), follow: e < 0.1 }); },
+  armsCrossed(p, t, Tg) { const S = shift(p, t); return rig(p, Tg, { ...S, spi: [-0.03 + breathe(t), 0, 0], look: [0, scan(t, p), 0], hL: hand(-0.1, -0.225, 0.165, 0.9, { pole: [0.85, -1, 0.1], w: [0, 0, -0.35] }), hR: hand(0.115, -0.18, 0.2, 0.9, { pole: [-0.85, -1, 0.1], w: [0, 0, -0.5] }), follow: true }); },
+  guard(p, t, Tg) { const S = shift(p, t, 0.4); return rig(p, Tg, { ...S, fL: { x: 0.16, z: 0, yaw: 0.3 }, fR: { x: -0.16, z: 0, yaw: 0.3 }, spi: [-0.05 + breathe(t), 0, 0], look: [0, scan(t, p, 0.7), 0], hL: hand(0.03, -0.44, -0.17, 0.2, { pole: [1, -0.4, -0.5] }), hR: hand(-0.04, -0.42, -0.19, 0.2, { pole: [-1, -0.4, -0.5] }), follow: true }); },
+  // waiter at rest: tray on the raised palm. Walking, look.carry = 'tray' does the same with the legs free
+  serve(p, t, Tg) { const S = shift(p, t, 0.8); return rig(p, Tg, { ...S, spi: [-0.03, 0, 0], look: [0, scan(t, p, 0.5), 0], hR: hand(-0.3, -0.03, 0.2, -1.45, { pole: [-0.35, -1, -0.1], w: [0, 0, 1.3] }), hL: hand(0.02, -0.4, -0.15, 0.2, { pole: [1, -0.4, -0.5] }), prop: 'tray', follow: true }); },
+  inspect(p, t, Tg) { const c = cyc(t, 11, p.rnd[2] * 11), w = win(c, 2, 7, 0.5), S = shift(p, t); return rig(p, Tg, { ...S, spi: [0.05, 0, 0], look: [0.4 * w, 0.1 + scan(t, p, 0.4) * (1 - w), 0.05], hL: hand(0.14, -0.24, 0.28, -0.9, { w: [0, 0, 0.3] }), hR: mixH(hand(-0.25, -0.45, 0.14, 0.3), hand(0.06 + Math.sin(t * 7) * 0.02, -0.16 + Math.sin(t * 2.3) * 0.03, 0.3, 0.6), w), propL: 'clipboard', follow: w < 0.2 }); },
+  sweep(p, t, Tg) { const a = Math.sin(t * 2.1), S = shift(p, t, 0.3); return rig(p, Tg, { ...S, root: [a * 0.03, -0.03, 0], fL: { x: 0.14, z: 0.12, yaw: 0.2 }, fR: { x: -0.14, z: -0.1, yaw: 0.35 }, pel: [0.08, a * 0.12, 0], spi: [0.2, a * 0.22, 0], look: [0.5, a * 0.1, 0], hR: hand(-0.12 + a * 0.1, -0.12, 0.3, 0.0, { pole: [-1, -0.5, -0.2], w: [0.9, 0, 0] }), hL: hand(-0.02 + a * 0.2, -0.42, 0.36, 0.2, { pole: [0.8, -0.6, -0.4] }), prop: 'broom' }); },
+  cook(p, t, Tg) { const y0 = (p.ai.deskH ?? 0.92) / p.scale + 0.08, a = t * 4.2, c = win(cyc(t, 12), 7, 10, 0.4); return rig(p, Tg, { ...shift(p, t, 0.6), spi: [0.14, 0, 0], look: [0.42, 0, 0], hL: bodyHand(0.2, y0, 0.36, 0.4), hR: mixH(bodyHand(-0.08 + Math.cos(a) * 0.05, y0 + 0.07, 0.38 + Math.sin(a) * 0.05, 0.6), hand(-0.08, 0.03, 0.24, 0.3), c), prop: 'fork' }); },
+  mechanic(p, t, Tg) { const y0 = (p.ai.deskH ?? 0.8) / p.scale, a = Math.sin(t * 3.2); return rig(p, Tg, { root: [0.02, -0.07, -0.12], pel: [0.42, 0, 0], spi: [0.42, a * 0.04, 0], che: [0.1, 0, 0], look: [0.95, scan(t, p, 0.2), 0], fL: { x: 0.18, z: 0.14, yaw: 0.25 }, fR: { x: -0.17, z: -0.16, yaw: 0.35, pitch: 0.15 }, hL: bodyHand(0.24, y0 + 0.1, 0.5, 1.2, { w: [0, 0, 0.4] }), hR: bodyHand(-0.1 + a * 0.05, y0 + 0.08 + a * 0.05, 0.56, 0.9), prop: 'wrench' }); },
+  crouch(p, t, Tg) { return rig(p, Tg, { root: [0, -0.5, -0.04], pel: [0.15, 0, 0], spi: [0.3, 0, 0], look: [0.35, scan(t, p, 0.3), 0], fL: { x: 0.13, z: 0.16, yaw: 0.2, knee: 0.25 }, fR: { x: -0.13, z: -0.14, yaw: 0.2, pitch: 0.75, knee: 0.3 }, hL: hand(0.18, -0.34, 0.34, 0.6), hR: hand(-0.1 + Math.sin(t * 3) * 0.03, -0.4, 0.36, 0.8) }); },
+  // ---------------------------------------------------------------- guests
+  drink(p, t, Tg) { const c = cyc(t, 9, p.rnd[1] * 9), k = win(c, 3, 5.6, 0.7), S = shift(p, t); return rig(p, Tg, { ...S, spi: [-0.02 - 0.05 * k, 0, 0], look: [-0.2 * k, scan(t, p, 0.45) * (1 - k), 0], hR: mixH(hand(-0.19, -0.2, 0.27, 0), hand(-0.055, 0.075, 0.175, 0.35, { pole: [-1, -0.7, 0.1] }), k), hL: p.rnd[3] > 0.5 ? hand(0.27, -0.45, 0.08, 0.6) : hand(0.0, -0.32, 0.17, 0.6, { pole: [1, -0.6, -0.1] }), prop: 'glass', follow: k < 0.1 }); },
+  coffee(p, t, Tg, N) { const r = POSES.drink(p, t, Tg, N); r.prop = 'cup'; return r; },
+  cheer(p, t, Tg, N) { const b = beatOf(N, t), d = Math.pow(0.5 + 0.5 * Math.cos(b * TAU), 1.4), k = win(cyc(b, 16, p.rnd[1] * 16), 2, 11, 1), y = 0.42 - d * 0.1; return rig(p, Tg, { root: [Math.sin(b * Math.PI) * 0.03, -0.02 - d * 0.045, 0], spi: [-0.06, 0, 0], look: [-0.12 + d * 0.08, scan(t, p, 0.3), 0], fL: { x: 0.14, z: 0.03, yaw: 0.25, pitch: 0.2 * (1 - d) }, fR: { x: -0.14, z: 0, yaw: 0.25, pitch: 0.2 * (1 - d) }, hL: mixH(hand(0.3, -0.35, 0.2, 0.5), hand(0.27, y, 0.13, 0.1, { pole: [1, -0.4, 0] }), k), hR: mixH(hand(-0.2, -0.2, 0.28, 0.4), hand(-0.25, y + 0.04, 0.14, 0.1, { pole: [-1, -0.4, 0] }), k) }); },
+  look(p, t, Tg, N) { return p.rnd[3] > 0.55 ? POSES.guard(p, t, Tg, N) : rig(p, Tg, { ...shift(p, t, 1.3), spi: [0.03 + breathe(t), 0, 0], look: [0.05, scan(t, p, 0.55), 0.04], hL: HANG_L, hR: HANG_R, follow: true }); },
+  // gang corners, story contacts: arms crossed, talking with the hands or a hand on the hip
+  hang(p, t, Tg, N) { const v = p.rnd[2]; return v < 0.45 ? POSES.armsCrossed(p, t, Tg, N) : v < 0.72 ? POSES.chat(p, t, Tg, N) : rig(p, Tg, { ...shift(p, t, 1.4), spi: [breathe(t), 0, 0], look: [0, scan(t, p, 0.6), 0.04], hL: hand(0.235, -0.43, 0.07, 0.8, { pole: [1, -0.15, -0.35], w: [0, 0, 0.5], g: 0.3 }), hR: HANG_R, follow: true }); },
+  chat(p, t, Tg) { const a = Math.sin(t * 1.9 + p.rnd[2] * 9), b = Math.sin(t * 1.3 + p.rnd[3] * 9), k = clamp((a - 0.05) * 2, 0, 1), q = clamp((b - 0.3) * 2, 0, 1), m = Math.sin(t * 6.1) * 0.03; return rig(p, Tg, { ...shift(p, t, 1.2), spi: [0.02 + breathe(t), 0, 0], che: [0, a * 0.06, 0], look: [Math.sin(t * 3.1) * 0.05, Math.sin(t * 0.7) * 0.15, 0.03], hL: mixH(HANG_L, hand(0.27, -0.2 + m, 0.3, -0.7), k), hR: mixH(p.rnd[4] > 0.5 ? hand(-0.235, -0.43, 0.07, 0.8, { pole: [-1, -0.15, -0.35], w: [0, 0, 0.5] }) : HANG_R, hand(-0.24, -0.16 - m, 0.32, -0.5), q), follow: true }); },
+  phone(p, t, Tg) { const k = clamp(Math.sin(t * 0.9) * 2, 0, 1); return rig(p, Tg, { ...shift(p, t, 1.3), spi: [0.02 + breathe(t), 0, 0], look: [0.05 + Math.sin(t * 2.3) * 0.04, scan(t, p, 0.4), -0.1], hR: hand(-0.135, 0.17, 0.05, 0.15, { pole: [-1, -0.9, 0.35] }), hL: mixH(HANG_L, hand(0.25, -0.24, 0.26, -0.6), k), prop: 'phone' }); },
+  applaud(p, t, Tg) { const q = Math.abs(Math.sin(t * 9 + p.rnd[1] * 5)), S = shift(p, t); return rig(p, Tg, { ...S, spi: [0.02, 0, 0], look: [-0.05, 0, 0], hL: hand(0.02 + q * 0.08, -0.08, 0.3, 0.4), hR: hand(-0.02 - q * 0.08, -0.07, 0.3, 0.4) }); },
+  // back against a wall (the wall is 0.18 m behind), one sole on it
+  lean(p, t, Tg) { return rig(p, Tg, { root: [0, -0.05, -0.02], pel: [-0.1, 0, 0.03], spi: [-0.08 + breathe(t), 0, 0], look: [0.05, scan(t, p, 0.6), 0], fL: { x: 0.12, z: 0.16, yaw: 0.25 }, fR: { x: -0.1, z: -0.05, y: 0.3, yaw: 0.05, pitch: 0.75, knee: 0.1 }, hL: hand(-0.1, -0.225, 0.165, 0.9, { pole: [0.85, -1, 0.1], w: [0, 0, -0.35] }), hR: hand(0.115, -0.18, 0.2, 0.9, { pole: [-0.85, -1, 0.1], w: [0, 0, -0.5] }), follow: true }); },
+  // elbow on a bar at the side of the left hand
+  leanBar(p, t, Tg) { const y0 = (p.ai.deskH ?? 1.08) / p.scale + 0.04, c = win(cyc(t, 11, p.rnd[1] * 11), 3, 5.4, 0.7); return rig(p, Tg, { root: [0.05, -0.035, 0], pel: [0, 0, 0.09], spi: [0.02, 0, 0.1], look: [-0.12 * c, scan(t, p, 0.6) * (1 - c), 0], fL: { x: 0.14, z: 0.02, yaw: 0.3 }, fR: { x: 0.02, z: 0.1, yaw: 0.05, pitch: 0.5 }, hL: bodyHand(0.3, y0, 0.24, 1.3, { pole: [0.6, -0.6, -1] }), hR: mixH(hand(-0.2, -0.22, 0.27, 0), hand(-0.055, 0.075, 0.175, 0.35, { pole: [-1, -0.7, 0.1] }), c), prop: 'glass', follow: c < 0.1 }); },
+  browse(p, t, Tg) { const c = cyc(t, 8, p.rnd[2] * 8), k = win(c, 2, 5, 0.6), y = 0.05 - p.rnd[3] * 0.35; return rig(p, Tg, { ...shift(p, t), spi: [0.04 + 0.08 * k, 0, 0], look: [0.12 - y * 0.5, Math.sin(t * 0.6) * 0.35, 0.06], hR: mixH(hand(-0.25, -0.48, 0.12, 0.3), hand(-0.12, y, 0.48, 0.4), k), hL: hand(0.05, -0.36, 0.16, 0.6, { pole: [1, -0.6, -0.1] }) }); },
+  queue(p, t, Tg, N) { if (cyc(t, 23, p.rnd[1] * 23) < 9) return POSES.text(p, t, Tg, N); const v = p.rnd[2]; return v < 0.35 ? POSES.armsCrossed(p, t, Tg, N) : rig(p, Tg, { ...shift(p, t, 1.3), spi: [breathe(t), 0, 0], look: [0, scan(t, p, 0.8), 0.05], hL: v < 0.7 ? hand(0.225, -0.44, 0.1, 0.5) : HANG_L, hR: v < 0.7 ? hand(-0.225, -0.44, 0.1, 0.5) : HANG_R, follow: true }); },
+  text(p, t, Tg) { const S = shift(p, t); return rig(p, Tg, { ...S, spi: [0.06, 0, 0], che: [0.05, 0, 0], look: [0.5, -0.05, 0], hR: hand(-0.1, -0.13, 0.3, -0.7, { w: [0, 0, 0] }), hL: hand(0.02 + Math.max(0, Math.sin(t * 6)) * 0.012, -0.15, 0.31, 0.2), prop: 'phone' }); },
+  argue(p, t, Tg) { const a = Math.sin(t * 5.3), q = Math.sin(t * 1.9); return rig(p, Tg, { ...shift(p, t, 1.4), spi: [0.1, q * 0.15, 0], look: [0.02 + a * 0.06, 0, 0], hR: hand(-0.18, -0.05 + a * 0.06, 0.38, q > 0 ? -0.8 : 0.4), hL: q > 0 ? hand(0.3, -0.1 - a * 0.05, 0.3, -0.9) : hand(0.24, -0.4, 0.06, 0.8, { pole: [1, -0.2, -0.4] }) }); },
+  wave(p, t, Tg) { return rig(p, Tg, { ...shift(p, t), look: [-0.05, 0, 0.05], hR: hand(-0.32 + Math.sin(t * 8) * 0.07, 0.3, 0.15, 0.2, { pole: [-1, -0.7, 0] }), hL: HANG_L, follow: true }); },
+  handsUp(p, t, Tg) { const j = Math.sin(t * 21) * 0.003; return rig(p, Tg, { root: [0, -0.03 + j, 0], spi: [-0.04, 0, 0], look: [0.05, 0, 0], hL: hand(0.38, 0.24, 0.12, 0.9, { pole: [1, -0.8, 0] }), hR: hand(-0.38, 0.24, 0.12, 0.9, { pole: [-1, -0.8, 0] }) }); },
+  hide(p, t, Tg) { return rig(p, Tg, { root: [0, -0.52 + Math.sin(t * 24) * 0.003, -0.05], pel: [0.2, 0, 0], spi: [0.5, 0, 0], che: [0.15, 0, 0], look: [0.75, 0, 0], fL: { x: 0.12, z: 0.1, yaw: 0.15, pitch: 0.2 }, fR: { x: -0.12, z: -0.02, yaw: 0.15, pitch: 0.45 }, hL: hand(0.09, 0.17, 0.02, 0.6, { pole: [0.9, 0.1, 1] }), hR: hand(-0.09, 0.17, 0.02, 0.6, { pole: [-0.9, 0.1, 1] }) }); },
+  coverEyes(p, t, Tg) { const pk = win(cyc(t, 7), 4, 5.4, 0.4), base = p.seat || p.ai.seatH ? sitBase(p, 0.46) : shift(p, t, 0.5); return rig(p, Tg, { ...base, spi: [0.12, 0, 0], look: [0.2, 0.25 * pk, 0], hL: hand(0.035 + 0.05 * pk, 0.16, 0.13, 0.9, { pole: [0.9, -0.8, 0.4] }), hR: hand(-0.035, 0.17, 0.135, 0.9, { pole: [-0.9, -0.8, 0.4] }) }); },
+  // ---------------------------------------------------------------- seated (ai.seatH = seat height above the floor)
+  sitChair(p, t, Tg) { return rig(p, Tg, { ...sitBase(p, 0.46), spi: [0.1 + breathe(t), 0, 0], look: [0.05, scan(t, p, 0.5), 0], hL: hand(0.15, -0.38, 0.3, 1.3), hR: hand(-0.15, -0.38, 0.3, 1.3), follow: true }); },
+  sit(p, t, Tg, N) { return p.rnd[2] > 0.6 ? rig(p, Tg, { ...sitBase(p, 0.44, { z: 0.34 }), spi: [0.32, 0, 0], look: [0.55, 0, 0], hR: hand(-0.08, -0.2, 0.3, -0.7), hL: hand(0.02, -0.22, 0.3, 0.2), prop: 'phone' }) : POSES[p.rnd[2] > 0.3 ? 'sitChair' : 'sitSofa'](p, t, Tg, N); }, // street benches
+  sitDine(p, t, Tg) { const y0 = (p.ai.deskH ?? 0.76) / p.scale + 0.05, c = win(cyc(t, 6, p.rnd[1] * 6), 2, 3.8, 0.6); return rig(p, Tg, { ...sitBase(p, 0.46), spi: [0.2 + 0.05 * c, 0, 0], look: [0.3 - 0.2 * c, scan(t, p, 0.35), 0], hL: bodyHand(0.2, y0, 0.34, 1.2), hR: mixH(bodyHand(-0.16, y0 + 0.04, 0.38, 0.8), hand(-0.05, 0.05, 0.2, 0.7, { pole: [-1, -0.8, 0] }), c), prop: 'fork' }); },
+  sitBar(p, t, Tg) { const y0 = (p.ai.deskH ?? 1.08) / p.scale + 0.03, c = win(cyc(t, 10, p.rnd[1] * 10), 3, 5.6, 0.7); return rig(p, Tg, { ...sitBase(p, 0.76, { z: 0.3, fy: 0.24, toe: 0.12 }), spi: [0.2 - 0.12 * c, 0, 0], look: [0.05 - 0.2 * c, scan(t, p, 0.6) * (1 - c), 0], hL: bodyHand(0.12, y0, 0.36, 1.1, { pole: [1, -0.6, -0.3] }), hR: mixH(bodyHand(-0.16, y0 + 0.07, 0.36, 0, { pole: [-1, -0.6, -0.3] }), hand(-0.055, 0.075, 0.175, 0.35, { pole: [-1, -0.7, 0.1] }), c), prop: 'glass', follow: c < 0.1 }); },
+  sitSofa(p, t, Tg) { const B = sitBase(p, 0.4, { z: 0.5, pel: -0.4, back: true }), cross = p.rnd[2] > 0.45; if (cross) B.fR = { x: 0.03, z: 0.5, y: 0.3, yaw: -0.1, pitch: 0.35, knee: 0.2 }; return rig(p, Tg, { ...B, spi: [0.16 + breathe(t), 0, 0], look: [0.0, scan(t, p, 0.6), 0], hL: p.rnd[3] > 0.5 ? hand(0.5, -0.06, -0.06, 0.8, { pole: [0.4, -1, -0.3] }) : hand(0.2, -0.36, 0.28, 1.2), hR: hand(-0.16, -0.32, 0.3, cross ? 0.8 : 0.1), prop: p.rnd[4] > 0.55 ? 'glass' : null, follow: true }); },
+  sitDesk(p, t, Tg) { const y0 = (p.ai.deskH ?? 0.74) / p.scale + 0.05, k = 1 - win(cyc(t, 21, p.rnd[1] * 21), 14, 18, 0.7), f = (o) => Math.max(0, Math.sin(t * 12 + o)) * 0.016; return rig(p, Tg, { ...sitBase(p, 0.46), spi: [0.16 - 0.16 * (1 - k), 0, 0], look: [0.18 * k, scan(t, p, 0.4) * (1 - k), 0], hL: bodyHand(0.11, y0 + f(0), 0.42, 1.45, { w: [0, 0, 0.15] }), hR: mixH(hand(-0.08, 0.0, 0.17, 0.4, { pole: [-1, -0.9, 0.2] }), bodyHand(-0.11, y0 + f(2.2), 0.42, 1.45, { w: [0, 0, 0.15] }), k), follow: k < 0.4 }); },
+  cinema(p, t, Tg) { const c = win(cyc(t, 7, p.rnd[1] * 7), 2, 3.4, 0.5), sc = p.rnd[2] > 0.6; return rig(p, Tg, { ...sitBase(p, 0.44, { pel: -0.28, z: 0.46 }), spi: [0.1, 0, 0], look: [-0.08, Math.sin(t * 0.2 + p.rnd[1] * 9) * 0.12, 0.04], hL: hand(0.26, -0.33, 0.22, 1.3), hR: sc ? mixH(hand(-0.05, -0.32, 0.26, 0.6), hand(-0.04, 0.06, 0.18, 0.6, { pole: [-1, -0.8, 0.1] }), c) : hand(-0.26, -0.33, 0.22, 1.3) }); },
+  drive(p, t, Tg) { return rig(p, Tg, { ...sitBase(p, 0.46, { z: 0.55, pel: -0.2 }), spi: [0.06, 0, 0], look: [0.03, scan(t, p, 0.2), 0], hL: hand(0.16, -0.19, 0.42, 0.5, { g: 0.95 }), hR: hand(-0.16, -0.19, 0.42, 0.5, { g: 0.95 }) }); },
+  passenger(p, t, Tg) { return rig(p, Tg, { ...sitBase(p, 0.46, { z: 0.5, pel: -0.2 }), spi: [0.06 + breathe(t), 0, 0], look: [0.04, scan(t, p, 0.8), 0], hL: hand(0.14, -0.4, 0.28, 1.3), hR: hand(-0.14, -0.4, 0.28, 1.3), follow: true }); },
+};
+// poses that lie or sit on something: the body is not pushed about by the crowd
+const SEATED = new Set(['sit', 'sitChair', 'sitDine', 'sitBar', 'sitSofa', 'sitDesk', 'cinema', 'drive', 'passenger', 'sleep']);
+// arm of somebody who walks with a thing in the hand
+const _carry = {}, _dummy = { ai: {}, scale: 1, rnd: [0, 0, 0, 0, 0, 0] };
+function carryArm(Tg, id) {
+  let c = _carry[id];
+  if (!c) { const A = new Float32Array(NJ * 3); rig(_dummy, A, id === 'tray' ? { hR: hand(-0.29, -0.02, 0.2, -1.45, { pole: [-0.35, -1, -0.1], w: [0, 0, 1.3] }) } : id === 'clipboard' ? { hL: hand(0.2, -0.32, 0.18, 0.1) } : { hR: hand(-0.2, -0.24, 0.27, 0) }); c = _carry[id] = A; }
+  const j = (id === 'clipboard' ? SHL : SHR) * 3; for (let i = 0; i < 9; i++) Tg[j + i] = c[j + i];
+}
 // ------------------------------------------------------------------ scratch objects
 const _eu = new THREE.Euler();
 const _q = new THREE.Quaternion();
@@ -250,6 +1107,7 @@ const _pv = new THREE.Vector3();
 const _sc = new THREE.Vector3();
 const _ml = new THREE.Matrix4();
 const _mg = new THREE.Matrix4();
+const _mb = new THREE.Matrix4();
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
@@ -273,57 +1131,30 @@ export class NPCs {
     this._screams = 0;
     this._colorCache = new Map();
     this._T = new Float32Array(NJ * 3);
-    this._J = []; for (let i = 0; i < NJ; i++) this._J.push(new THREE.Matrix4());
+    this.riders = [];                // people sitting in vehicles (not in `list`: nobody else has to know about them)
     this._nextId = 1;
     this._initialFill = false;
     this._errs = new Map();
-    this._driverGeos = [];
     this.stats = { spawned: 0, killed: 0 };
   }
 
   async init() {
     const G = this.G;
-    const geos = buildGeos();
-    this.geos = geos;
-    this.mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.78, metalness: 0.02 });
-    this.matDS = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82, metalness: 0, side: THREE.DoubleSide });
-    this.matShiny = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3, metalness: 0.55 });
-    // night lift: a touch of self-illumination in each instance's own colour (keeps clothes readable at night)
-    this._lift = { value: 0 };
-    for (const m of [this.mat, this.matDS]) {
-      m.onBeforeCompile = (sh) => {
-        sh.uniforms.uNightLift = this._lift;
-        sh.fragmentShader = 'uniform float uNightLift;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance += diffuseColor.rgb * uNightLift;');
-      };
-      m.customProgramCacheKey = () => 'npcLift';
-    }
-    const shadows = G.settings?.quality !== 'low';
-    this.parts = PARTS.map(([name, joints, ck, sh, girth]) => {
-      const mult = joints.length;
-      const mat = name === 'skirt' ? this.matDS : (name === 'glasses' || name === 'gun') ? this.matShiny : this.mat;
-      const mesh = new THREE.InstancedMesh(geos[name], mat, MAX * mult);
-      mesh.name = 'ped_' + name;
-      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      mesh.frustumCulled = false;
-      mesh.castShadow = shadows && sh;
-      mesh.receiveShadow = true;
-      for (let i = 0; i < MAX * mult; i++) { mesh.setMatrixAt(i, ZERO); mesh.setColorAt(i, WHITE); }
-      mesh.count = 0;
-      G.scene.add(mesh);
-      // accessories (hats, hair styles, bags, guns...) keep a compact list of wearers, so their
-      // instance count is the number of peds wearing them instead of every slot
-      const sparse = !DENSE_PARTS.has(name);
-      return { name, joints, ck, girth, mult, mesh, sparse, map: sparse ? new Int16Array(MAX).fill(-1) : null, slots: sparse ? [] : null };
-    });
+    this._lift = { value: 0 }; this._clock = { value: 0 }; // night lift: a touch of self-illumination; clock: blinks and sequins
+    this.people = new PeopleMesh(G.scene, MAX, { shadows: G.settings?.quality !== 'low', lift: this._lift, clock: this._clock });
+    this.crowds = [];
+    // decals: sunbathers' towels and pools
     const mkFlat = (geo, rough) => {
       const m = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: rough, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), MAX);
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.frustumCulled = false; m.receiveShadow = true; m.renderOrder = 1;
       for (let i = 0; i < MAX; i++) { m.setMatrixAt(i, ZERO); m.setColorAt(i, WHITE); }
-      m.count = 0; G.scene.add(m); return m;
+      m.count = 0; m.visible = false; m.userData.used = new Set(); G.scene.add(m); return m;
     };
-    this.matMesh = mkFlat(geos.mat, 0.95);
-    this.poolMesh = mkFlat(geos.pool, 0.25);
+    this.matMesh = mkFlat(T(new THREE.PlaneGeometry(0.85, 1.9), { r: [-Math.PI / 2, 0, 0] }), 0.95);
+    this.poolMesh = mkFlat(T(new THREE.CircleGeometry(0.5, 14), { r: [-Math.PI / 2, 0, 0] }), 0.25);
     this.poolMesh.material.transparent = true; this.poolMesh.material.opacity = 0.85; this.poolMesh.material.depthWrite = false;
+    this._poses = {};
+    for (const k in POSES) this._poses[k] = POSES[k];
 
     this._buildNav();
 
@@ -331,6 +1162,7 @@ export class NPCs {
     G.events.on('explosion', (e) => this._onExplosion(e));
     G.events.on('player:respawned', () => this._calmAll());
     G.events.on('player:died', () => this._calmAll(true));
+    G.events.on('space', () => { this._roomDirty = true; });
     G.events.on('gang:hostile', (e) => this.setGangHostile(e?.value ?? e ?? true));
     this.ready = true;
   }
@@ -416,6 +1248,29 @@ export class NPCs {
   }
 
   // ================================================================== public API
+  // look for an archetype with fields overridden (staff uniforms, performers...)
+  makeLook(arch, over = null) { const L = makeLook(arch); return over ? Object.assign(L, over) : L; }
+  /**
+   * Idle poses: spawnPed(..., { idle: name }) or setIdle(ped, name). Built in (POSES above):
+   *  floor  dance (own taste, on the beat) · stage  showTide showLantern showBow sing (ai.cue = delay in beats, ai.mirror) · dj
+   *  staff  bartend barShake counter reception till bouncer armsCrossed guard serve inspect sweep cook mechanic crouch
+   *  guests drink coffee cheer applaud lean leanBar browse queue text argue wave handsUp hide coverEyes stand chat phone look hang
+   *  seated sitChair sitDine sitBar sitSofa sitDesk cinema (opts.seatH = seat height, opts.deskH = counter / table height, metres)
+   * New ones: registerPose(name, fn). fn(ped, t, Tg, J, dt) writes joint targets (radians) at Tg[J.<JOINT> + axis] and may return
+   * { rootX, rootY, rootZ, rootYaw, lam, exact, prop, propL }; easiest is to return npcs.kit.rig(ped, Tg, S) or
+   * npcs.kit.dance(ped, Tg, move, beat, o), which plant the feet and hands (see "pose kit"). prop ids: npcs.kit.PROPS.
+   */
+  registerPose(name, fn) { this._poses[name] = fn; }
+  get kit() { return { rig, dance, hand, bodyHand, track, MOVES, PROPS, PRINTS, FACES, pose: (name, ped, t, Tg) => this._poses[name](ped, t, Tg, this) }; }
+  setIdle(ped, name, dur = Infinity) { this._setIdle(ped, name, dur); if (ped.home) ped.home.idle = name; ped.ai.route = null; }
+  // rounds of a guard, waiter, clerk: stops = [{ x, z, heading?, idle?, dur? }] (world), walked in a loop around the furniture
+  setRoute(ped, stops, opts = {}) { ped.ai.route = { stops, i: 0, speed: opts.speed || 1.1, loop: opts.loop !== false }; if (ped.alive && !ped.bodyOn) { ped.state = 'route'; ped.ai.t = 0; } }
+  // world position of a joint ('HANDL', 'HEAD'...) plus an offset in its own axes: ribbons, lights, held things
+  jointPos(ped, joint, out = new THREE.Vector3(), x = 0, y = 0, z = 0) { const j = POSE_J[joint] / 3; return ped.slot < 0 ? out.copy(ped.position) : this.people.point(ped.slot, j, x, y, z, out); }
+  // opts.y: feet height. Above 1.2 m the ped stands on whatever supports it there (roof, stage, interior floor) and only
+  // collides with boxes at its own height. Rooms (y above 500): call it from onEnter or later. The ped remembers its place and
+  // idle pose as its post. Staff archetypes, or opts.keep: true, hide in the room when there is trouble; the others run for the
+  // nearest door and are gone. opts.cue, mirror, seatH, deskH go to the pose.
   spawnPed(x, z, opts = {}) {
     const kind = opts.kind || 'ped';
     const arch = opts.arch || (kind === 'gang' ? 'gang' : kind === 'cop' ? 'cop' : this._archFor(x, z));
@@ -423,6 +1278,9 @@ export class NPCs {
     const ped = this._create(x, z, kind, look, opts);
     if (!ped) return null;
     ped.persistent = opts.persistent !== undefined ? !!opts.persistent : !opts.ambient;
+    for (const k of ['seatH', 'deskH', 'cue', 'mirror']) if (opts[k] !== undefined) ped.ai[k] = opts[k];
+    ped.keep = opts.keep ?? STAFF.has(look.arch);
+    if (ped.indoor) ped.home = { x: ped.position.x, z: ped.position.z, heading: ped.heading, idle: opts.idle || 'queue' };
     if (opts.hostile) this._makeHostile(ped);
     else if (opts.state === 'idle' || opts.idle) this._setIdle(ped, opts.idle || 'stand', opts.idleTime ?? Infinity);
     else if (kind === 'gang') { ped.ai.home = { x: ped.position.x, z: ped.position.z }; this._setIdle(ped, 'hang', Infinity); }
@@ -430,16 +1288,18 @@ export class NPCs {
     return ped;
   }
   remove(ped) {
-    const i = this.list.indexOf(ped);
+    const L = ped.seat ? this.riders : this.list, i = L.indexOf(ped);
     if (i < 0) return;
-    this.list.splice(i, 1);
+    L.splice(i, 1); ped.seat = null; ped.inVehicle = null;
     this._releaseSlot(ped);
     if (ped.group) { const m = ped.group.members; const k = m.indexOf(ped); if (k >= 0) m.splice(k, 1); }
     ped.removed = true;
   }
+  // 2D distance; with a finite radius only people on the same level as pos count
   nearest(pos, maxDist = Infinity, filter) {
     let best = null, bd = maxDist * maxDist;
     for (const p of this.list) {
+      if (maxDist !== Infinity && pos.y !== undefined && Math.abs(p.position.y - pos.y) > 4) continue;
       if (filter && !filter(p)) continue;
       const dx = p.position.x - pos.x, dz = p.position.z - pos.z, d = dx * dx + dz * dz;
       if (d < bd) { bd = d; best = p; }
@@ -456,7 +1316,7 @@ export class NPCs {
   }
 
   damage(ped, amount, source, hitPoint, dir) {
-    if (!ped || !ped.alive || amount <= 0 || ped.removed) return;
+    if (!ped || !ped.alive || amount <= 0 || ped.removed || ped.seat) return;
     const G = this.G;
     const fromPlayer = this._isPlayer(source);
     const melee = fromPlayer && (G.combat?.current === 'fist' || source === 'player' && !dir?.lengthSq?.()) && G.player && Math.hypot(G.player.position.x - ped.position.x, G.player.position.z - ped.position.z) < 2.6;
@@ -478,6 +1338,7 @@ export class NPCs {
     // behaviour reaction
     if (ped.kind === 'gang') { if (fromPlayer) this._makeGroupHostile(ped); return; }
     if (ped.kind === 'cop') { if (fromPlayer && !ped.controller) this._makeHostile(ped); G.events.emit('npc:copAssaulted', { ped, source }); return; }
+    if (fromPlayer && ped.indoor) this._security(ped);
     if (ped.controller || ped.hostile) return;
     if (melee && fromPlayer) {
       if (ped.state !== 'fight' && ped.health > ped.maxHealth * 0.4 && chance(0.5) && !ped.look.jog && ped.look.arch !== 'elder') {
@@ -491,7 +1352,7 @@ export class NPCs {
   }
 
   hitByVehicle(ped, v) {
-    if (!ped || ped.removed || !v) return;
+    if (!ped || ped.removed || !v || ped.seat || (!ped.indoor && this.G.world?.space)) return;
     const G = this.G;
     const vel = v.velocity;
     let vx = vel ? vel.x : Math.sin(v.heading || 0) * (v.speed || 0);
@@ -528,7 +1389,7 @@ export class NPCs {
       if (ped.kind === 'gang' && src === 'player') this._makeGroupHostile(ped);
       else if (ped.kind === 'ped' && !ped.controller) ped.ai.afterGetup = 'flee';
     }
-    this._panicAround(ped.position.x, ped.position.z, 16, v.position.x, v.position.z);
+    this._panicAround(ped.position.x, ped.position.z, 16, v.position.x, v.position.z, ped.position.y);
   }
 
   eject(x, z, fromVehicle, driverKind) {
@@ -581,28 +1442,95 @@ export class NPCs {
     return ped;
   }
 
-  // Seated driver mesh (single merged mesh, vertex colours). Origin at the hip/seat point, facing +Z.
-  makeDriver(opts = {}) {
-    const kind = opts.kind || (opts.police ? 'cop' : 'ped');
-    let entry;
-    if (kind === 'cop') entry = this._driverGeos.find((d) => d.cop);
-    else if (this._driverGeos.filter((d) => !d.cop).length >= 8) entry = pick(this._driverGeos.filter((d) => !d.cop));
-    if (!entry) {
-      const look = makeLook(kind === 'cop' ? 'cop' : pick(['casual', 'business', 'casual', 'tourist', 'worker', 'party', 'elder']));
-      look.bag = false; look.towel = false;
-      const A = new Float32Array(NJ * 3);
-      A[HIPL * 3] = -1.45; A[HIPR * 3] = -1.45; A[KNEEL * 3] = 1.35; A[KNEER * 3] = 1.35; A[ANKL * 3] = 0.1; A[ANKR * 3] = 0.1;
-      A[HIPL * 3 + 2] = 0.06; A[HIPR * 3 + 2] = -0.06;
-      A[SHL * 3] = -0.95; A[SHR * 3] = -0.95; A[SHL * 3 + 2] = -0.12; A[SHR * 3 + 2] = 0.12; A[ELL * 3] = -0.7; A[ELR * 3] = -0.7;
-      A[SPINE * 3] = -0.12; A[HEAD * 3] = 0.08;
-      entry = { cop: kind === 'cop', geo: this._bake(look, A) };
-      this._driverGeos.push(entry);
+  /**
+   * Background people (club rails, cinema rows, queues): any number of figures for one draw call for the bodies plus one per
+   * kind of hair or prop, about 500 triangles each. They cannot be hit or talked to. list = [{ x, y, z, heading, arch | look, pose, seatH, deskH, cue }] in the
+   * frame of `parent` (a room group works); pose = any registered pose. opts.rate: figures re-posed per frame (default all /4).
+   * Returns { group, peds, update(dt), dispose() }: call dispose() in the room's onExit. Updates run by themselves.
+   */
+  makeCrowd(parent, list, opts = {}) {
+    const N = this, P = new PeopleMesh(parent, Math.max(1, list.length), { lo: opts.lo !== false, lift: this._lift, clock: this._clock });
+    const peds = list.map((o, slot) => {
+      const look = wear(o.look || makeLook(o.arch || 'party'));
+      const p = { slot, look, scale: look.scale, heading: o.heading || 0, x: o.x, y: o.y || 0, z: o.z, idle: o.pose || 'dance', pose: new Float32Array(NJ * 3), rnd: Array.from({ length: 6 }, rand), ai: { idle: o.pose || 'dance', t: rand() * 9, seatH: o.seatH, deskH: o.deskH, cue: o.cue, mirror: o.mirror }, prop: null, propL: null };
+      P.setLook(slot, look);
+      for (const k in partsOf(look)) { if (k === 'bag') continue; const key = PART_DEF[k]?.[0], c = colorOf(key ? (key === 'pants' && look.dress ? look.dressCol : look[key]) || '#ffffff' : '#ffffff'); if (k === 'body') P.show(slot, k, true, 0.3, 0.3, 0); else P.show(slot, k, true, c.r, c.g, c.b); }
+      return p;
+    });
+    const rate = opts.rate || Math.max(4, Math.ceil(peds.length / 4)); let at = 0;
+    const one = (p) => {
+      const Tg = N._T; Tg.fill(0); const f = N._poses[p.idle] || N._poses.queue, t = N.G.time.t + p.rnd[0] * 50, o = f(p, t, Tg, N) || {};
+      p.pose.set(Tg);
+      const h = p.heading, sh = Math.sin(h), ch = Math.cos(h), ox = (o.rootX || 0) * p.scale, oz = (o.rootZ || 0) * p.scale;
+      _q.setFromEuler(_eu.set(0, h + (o.rootYaw || 0), 0, 'YXZ')); _pv.set(p.x + ox * ch + oz * sh, p.y + (HIP_H + (o.rootY || 0)) * p.scale, p.z - ox * sh + oz * ch);
+      P.setBones(p.slot, solveJoints(_mg.compose(_pv, _q, _sc.setScalar(p.scale)), p.pose));
+      for (const [k, part, left] of [['prop', 'propR', 0], ['propL', 'propL', 1]]) { const id = o[k] || null; if (id !== p[k]) { p[k] = id; P.show(p.slot, part, !!id, left, 1, 1, PROPS.indexOf(id)); P.show(p.slot, 'body', true, p.propL ? PROP_GRIP[p.propL] ?? 0.95 : 0.25, p.prop ? PROP_GRIP[p.prop] ?? 0.95 : 0.25, 0); } }
+    };
+    for (const p of peds) one(p);
+    const c = { group: P.group, peds, update(dt) { for (const p of peds) p.ai.t += dt; for (let i = 0; i < Math.min(rate, peds.length); i++) { one(peds[at]); at = (at + 1) % peds.length; } }, dispose() { const i = N.crowds.indexOf(c); if (i >= 0) { N.crowds.splice(i, 1); P.dispose(); } } };
+    this.crowds.push(c);
+    return c;
+  }
+
+  // ================================================================== people in vehicles
+  /**
+   * Puts a ped in a seat of any vehicle (the player's included); it follows its body and leaves `npcs.list` until unseatPed.
+   * seat: index in meta.seats; in cars 0 = passenger, 1 = back seat; 'driver' = at the wheel (then v.driver becomes 'script' if it
+   * had none). opts.pose: 'passenger' (default), 'drive', 'coverEyes' or any seated pose. False if there is no free seat.
+   */
+  seatPed(ped, v, seat = 0, opts = {}) {
+    if (!ped || ped.removed || !ped.alive || !v || v.removed || v.exploded) return false;
+    const M = v.meta || {}, driver = seat === 'driver' || seat === -1, id = driver ? 'driver' : seat;
+    let at = driver ? v.seat || M.seat : M.seats ? M.seats[seat] : seat === 1 ? M.rearPass : M.pass;
+    if (!at || this.riders.some((q) => q !== ped && q.seat.v === v && q.seat.id === id)) return false;
+    if (Array.isArray(at)) at = { x: at[0], y: at[1], z: at[2] };
+    if (ped.seat) this._unlinkSeat(ped); else { const i = this.list.indexOf(ped); if (i >= 0) this.list.splice(i, 1); this.riders.push(ped); }
+    if (ped.lounge) { ped.lounge = false; this._flat(this.matMesh, ped.slot, null); }
+    ped.seat = { v, at, id, script: driver && v.driver == null }; ped.inVehicle = v;
+    if (ped.seat.script) v.driver = 'script';
+    if (!driver && !M.seats && v.passenger !== undefined) v.passenger = false; // the painted passenger makes room
+    ped.bodyOn = false; ped.weaponOut = false; ped.vx = ped.vz = ped.speed = 0; ped.rx = ped.rz = 0; ped.hostile = false; ped.ai.react = null; ped.ai.leader = null;
+    this._setIdle(ped, opts.pose || (driver ? 'drive' : 'passenger'), Infinity); ped.ai.seatH = opts.seatH ?? (v.air ? 0.29 : 0.34); ped.extName = null;
+    this._updateRider(ped, 0.05);
+    return true;
+  }
+  _unlinkSeat(ped) { const S = ped.seat; if (S?.script && S.v.driver === 'script') S.v.driver = null; }
+  /** Takes a ped out of its seat to (x, y, z), default beside the door. High in the air it falls. Returns the ped. */
+  unseatPed(ped, x, y, z) {
+    const S = ped?.seat; if (!S) return ped;
+    const W = this.G.world, v = S.v, i = this.riders.indexOf(ped);
+    if (x === undefined) { const h = v.heading || 0, sd = (S.at.x >= 0 ? 1 : -1) * ((v.width || 2) / 2 + 0.6); x = v.position.x + Math.cos(h) * sd + Math.sin(h) * S.at.z; z = v.position.z - Math.sin(h) * sd + Math.cos(h) * S.at.z; }
+    y = y ?? v.position.y ?? 0;
+    this._unlinkSeat(ped);
+    if (i >= 0) this.riders.splice(i, 1);
+    ped.seat = null; ped.inVehicle = null; ped.ai.seatH = undefined; this.list.push(ped);
+    const c = W?.collideAt?.(x, z, 0.36, y); if (c) { x = c.x; z = c.z; }
+    ped.groundY = this._groundY(x, z, y); ped.position.set(x, ped.groundY, z); ped.heading = v.heading || 0; ped.ai.wantH = ped.heading; ped.rootX = ped.rootZ = ped.rootYaw = ped.rootY = 0;
+    this._setIdle(ped, 'stand', Infinity); this._place(ped); this._show(ped, !this._isHidden(ped));
+    if (y - ped.groundY > 2.5) { ped.py = y + HIP_H; this._launch(ped, v.velocity?.x || 0, 0, v.velocity?.z || 0, rr(-2, 2), 0, 0); }
+    return ped;
+  }
+  _updateRiders(dt) {
+    for (let i = this.riders.length - 1; i >= 0; i--) {
+      const p = this.riders[i], v = p.seat.v;
+      if (v.removed) { if (p.persistent) this.unseatPed(p); else this.remove(p); continue; }
+      if (v.exploded) { this.unseatPed(p); this.damage(p, 999, v, null, _v1.set(rr(-0.4, 0.4), 0.9, rr(-0.4, 0.4)).clone()); continue; }
+      try { this._updateRider(p, dt); } catch (e) { this._err('rider', e); }
     }
-    if (!this._driverMat) this._driverMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78 });
-    const mesh = new THREE.Mesh(entry.geo, this._driverMat);
-    mesh.castShadow = false;
-    const g = new THREE.Group(); g.add(mesh); g.name = 'npcDriver'; g.userData.npcDriver = true;
-    return g;
+  }
+  _updateRider(p, dt) {
+    const { v, at } = p.seat, o = v.object, cam = this.G.camera.position;
+    p.ai.t += dt;
+    o.updateMatrixWorld();
+    const M = v.bodyMatrix && v === this.G.player?.vehicle && !v.air ? v.bodyMatrix : o.matrixWorld;
+    _v1.set(at.x, at.y, at.z).applyMatrix4(M); p.position.copy(_v1); p.heading = v.heading || 0; p.velocity.copy(v.velocity || _v2.set(0, 0, 0));
+    p.px = _v1.x; p.py = _v1.y; p.pz = _v1.z; p.groundY = _v1.y;
+    const near = Math.hypot(_v1.x - cam.x, _v1.y - cam.y, _v1.z - cam.z) < 220;
+    this._show(p, near && o.visible !== false && !this.G.world?.space);
+    if (!p.shown) { p.seat.posed = false; return; }
+    this._pose(p, p.seat.posed ? dt : 2); p.seat.posed = true; p.position.y = p.groundY = _v1.y; // the first pose is taken at once
+    _mg.copy(M).multiply(_ml.makeTranslation(at.x, at.y + 0.115 * p.scale, at.z)).multiply(_mb.makeScale(p.scale, p.scale, p.scale));
+    this.people.setBones(p.slot, solveJoints(_mg, p.pose));
   }
 
   // ---- helpers for other modules (police, missions) driving a ped through ped.controller
@@ -622,12 +1550,14 @@ export class NPCs {
     const night = this._isNightHour();
     let d = '';
     try { d = W?.districtName?.(x, z) || ''; } catch (e) { d = ''; }
+    if (z > 729 && x < 392) return pick(['tourist', 'tourist', 'tourist', 'business', 'business', 'casual', 'casual', 'elder', 'pilot', 'worker']); // travellers and crews
     if (x > 350 && z > -380) return night && chance(0.35) ? 'party' : pick(['beach', 'beach', 'beach', 'tourist', 'tourist', 'jogger', 'casual', 'beach']);
     if (night && chance(0.3)) return 'party';
     switch (d) {
       case 'Centro Financiero': return pick(['business', 'business', 'business', 'casual', 'casual', 'casual', 'tourist', 'jogger', 'elder']);
       case 'Barrio Art Déco': return pick(['casual', 'casual', 'tourist', 'tourist', 'party', 'beach', 'jogger', 'elder', 'casual']);
       case 'Zona Industrial': case 'Puerto de Carga': return pick(['worker', 'worker', 'worker', 'casual', 'casual']);
+      case 'Las Salinas': return pick(night ? ['party', 'party', 'party', 'casual', 'tourist'] : ['casual', 'casual', 'casual', 'worker', 'tourist', 'elder', 'jogger', 'business']);
       case 'Colinas de Altamira': return pick(['elder', 'elder', 'jogger', 'jogger', 'casual', 'casual', 'business']);
       case 'Parque de la Laguna': return pick(['jogger', 'jogger', 'casual', 'elder', 'tourist']);
       default: return pick(['casual', 'casual', 'casual', 'casual', 'tourist', 'elder', 'jogger', 'business', 'business']);
@@ -661,8 +1591,8 @@ export class NPCs {
       persistent: true, controller: null, group: null,
       pose: new Float32Array(NJ * 3), phase: rand() * TAU, rootY: 0,
       px: x, py: 0, pz: z, rx: 0, ry: 0, rz: 0, groundY: 0,
-      gT: new THREE.Vector3(look.gT, 1, (look.gT + 1) / 2), gH: new THREE.Vector3(look.gH, 1, look.gH),
-      vis: new Uint8Array(PARTS.length), rnd: [rand(), rand(), rand(), rand(), rand(), rand()],
+      rootX: 0, rootZ: 0, rootYaw: 0, seat: null, indoor: null, shown: false, gripL: 0.28, gripR: 0.28, propOn: null, propLOn: null, gunOn: false, bagOn: false,
+      rnd: [rand(), rand(), rand(), rand(), rand(), rand()],
       bodyOn: false, body: null, lod: 0, hitWall: false, wnx: 0, wnz: 0,
       ai: { t: 0, dur: 0, idle: 'stand', strip: null, dir: 1, lat: rr(-0.75, 0.75), tx: x, tz: z, wantH: 0,
         react: null, flinch: 0, punch: -1, punchT: 0, punchSide: 1, fireCd: rr(0.5, 1.2), burst: 0, burstT: 0, recoil: 0,
@@ -674,40 +1604,16 @@ export class NPCs {
     obj.userData.ped = ped;
     obj.rotation.y = ped.heading;
     const W = this.G.world;
-    const c = W?.collideCircle?.(x, z, 0.36);
-    ped.position.set(c ? c.x : x, 0, c ? c.z : z);
-    ped.groundY = this._groundY(ped.position.x, ped.position.z);
+    const y0 = opts.y || 0;
+    const c = SEATED.has(opts.idle) || (y0 > 500 && !W?.space) ? null : W?.collideAt?.(x, z, y0 > 500 ? 0.3 : 0.36, y0); // chairs are solid: whoever sits stays where he is put
+    ped.position.set(c ? c.x : x, y0, c ? c.z : z);
+    if (y0 > 500) ped.indoor = W?.space?.id || 'next'; // 'next': made while the room is being built
+    ped.groundY = this._groundY(ped.position.x, ped.position.z, y0);
     ped.position.y = ped.groundY;
-    // visibility & colours
-    const L = look, V = ped.vis;
-    const vis = {
-      hips: 1, skirt: L.dress ? 1 : 0, torso: 1, head: 1, face: 1,
-      hairS: L.hairStyle === 'S' && !L.bandana ? 1 : 0, hairL: L.hairStyle === 'L' ? 1 : 0, hairB: L.hairStyle === 'B' ? 1 : 0, hairC: L.hairStyle === 'C' ? 1 : 0,
-      cap: L.hat === 'cap' ? 1 : 0, sunhat: L.hat === 'sunhat' ? 1 : 0, copcap: L.hat === 'copcap' ? 1 : 0, glasses: L.glasses ? 1 : 0, bandana: L.bandana ? 1 : 0,
-      uarm: 1, sleeve: (L.sleeve && !L.longSleeve) ? 1 : 0, farm: 1, hand: 1, thigh: 1, shin: 1, shoe: 1,
-      bag: L.bag ? 1 : 0, phone: 0, gun: 0, towel: L.towel ? 1 : 0,
-    };
-    if (L.hat && L.hairStyle === 'C') vis.hairC = 0, vis.hairS = 1;
-    if (L.hat === 'copcap' && L.hairStyle === 'L') { vis.hairL = 0; vis.hairB = 1; }
-    const shirt = L.dress ? L.dressCol : L.shirt;
-    const cols = {
-      pants: L.dress ? L.dressCol : L.pants, dress: L.dressCol, shirt, skin: L.skin, face: L.face, hair: L.hair, hat: L.hatCol,
-      glasses: L.glassCol, bandana: GANG_TEAL, uarm: L.longSleeve ? shirt : L.skin, farm: L.longSleeve ? shirt : L.skin,
-      thigh: L.dress ? L.skin : L.pants, shin: (L.dress || L.shorts) ? L.skin : L.pants, shoe: L.shoe, bag: L.bagCol,
-      phone: '#16181d', gun: '#1d1f24', towel: L.towelCol,
-    };
-    ped.cols = new Array(PARTS.length);
-    for (let k = 0; k < PARTS.length; k++) {
-      const part = this.parts[k];
-      const col = this._color(cols[part.ck] || '#ff00ff');
-      ped.cols[k] = col;
-      if (part.sparse) { this._setVis(ped, k, vis[part.name] ? 1 : 0); continue; }
-      V[k] = vis[part.name] ? 1 : 0;
-      for (let s = 0; s < part.mult; s++) { part.mesh.setColorAt(slot * part.mult + s, col); part.mesh.setMatrixAt(slot * part.mult + s, ZERO); }
-      part.mesh.instanceColor.needsUpdate = true;
-      part.mesh.instanceMatrix.needsUpdate = true;
-    }
-    this.matMesh.setMatrixAt(slot, ZERO); this.poolMesh.setMatrixAt(slot, ZERO);
+    wear(look);
+    ped.worn = partsOf(look);
+    this.people.setLook(slot, look);
+    if (!this._isHidden(ped)) this._show(ped, true);
     this.poolMesh.setColorAt(slot, this._color('#4a0b0e'));
     this.poolMesh.instanceColor.needsUpdate = true;
     this.list.push(ped);
@@ -715,56 +1621,58 @@ export class NPCs {
     this._place(ped);
     return ped;
   }
-  // show / hide one part of a ped; accessory parts are added to / swap-removed from their compact list
-  _setVis(ped, k, on) {
-    const V = ped.vis;
-    if (V[k] === on) return;
-    V[k] = on;
-    const part = this.parts[k], slot = ped.slot, mult = part.mult, mesh = part.mesh;
-    if (slot < 0) return;
-    if (!part.sparse) { if (!on) for (let s = 0; s < mult; s++) mesh.setMatrixAt(slot * mult + s, ZERO); return; }
-    const map = part.map, list = part.slots;
-    if (on) {
-      if (map[slot] >= 0) return;
-      const idx = list.length;
-      list.push(slot); map[slot] = idx;
-      const col = ped.cols?.[k] || WHITE;
-      for (let s = 0; s < mult; s++) { mesh.setColorAt(idx * mult + s, col); mesh.setMatrixAt(idx * mult + s, ZERO); }
-      mesh.instanceColor.needsUpdate = true;
-      ped.dirty = true;
-    } else {
-      const idx = map[slot];
-      if (idx < 0) return;
-      const last = list.length - 1;
-      if (idx !== last) {
-        const ls = list[last];
-        const M = mesh.instanceMatrix.array, C = mesh.instanceColor.array;
-        M.copyWithin(idx * mult * 16, last * mult * 16, (last + 1) * mult * 16);
-        C.copyWithin(idx * mult * 3, last * mult * 3, (last + 1) * mult * 3);
-        list[idx] = ls; map[ls] = idx;
-        mesh.instanceColor.needsUpdate = true;
-      }
-      list.pop(); map[slot] = -1;
-    }
+  // puts all the parts of a ped in the instance lists or takes them out (street people while Telmo is indoors)
+  _show(ped, on) {
+    if (ped.slot < 0 || ped.shown === on) return;
+    ped.shown = on; ped.dirty = true;
+    if (!on) { this.people.clear(ped.slot); ped.propOn = ped.propLOn = null; ped.gunOn = ped.bagOn = false; this._flat(this.matMesh, ped.slot, null); this._flat(this.poolMesh, ped.slot, null); return; }
+    ped.tier = 1; this._grip(ped);
+    for (const k in ped.worn) { if (k === 'bag' || k === 'body') continue; this._part(ped, k, true); }
+    ped.bagOn = false;
+  }
+  // body detail: 2 the few people nearest to the camera, 1 a third of the triangles, 0 (beyond 45 m) the same without shadow
+  _lod(dt) {
+    this._lodT = (this._lodT || 0) - dt; if (this._lodT > 0) return; this._lodT = 0.2;
+    const c = this.G.camera.position, low = this.G.settings?.quality === 'low', L = this._near || (this._near = []), R = low ? 7 : 20, max = low ? 4 : this.G.world?.space ? 8 : 10; L.length = 0;
+    for (const A of [this.list, this.riders]) for (const p of A) { if (!p.shown) continue; p.camD = Math.hypot(p.px - c.x, p.py - c.y, p.pz - c.z) * (p.tier === 2 ? 0.88 : 1); if (p.camD < R) L.push(p); else this._tier(p, p.camD < 45 ? 1 : 0); }
+    L.sort((a, b) => a.camD - b.camD);
+    L.forEach((p, i) => this._tier(p, i < max ? 2 : 1));
+  }
+  _tier(p, t) { if (p.tier === t) return; this.people.show(p.slot, BODY[p.tier], false); p.tier = t; this._grip(p); }
+  _grip(p) { if (p.shown && p.slot >= 0) this.people.show(p.slot, BODY[p.tier], true, p.gripL, p.gripR, 0); }
+  _part(ped, k, on) {
+    const key = PART_DEF[k]?.[0], c = on && key ? colorOf(key === 'pants' ? (ped.look.dress ? ped.look.dressCol : ped.look.pants) : ped.look[key] || '#ffffff') : WHITE;
+    this.people.show(ped.slot, k, on, c.r, c.g, c.b);
+  }
+  // hand-held object: id from PROPS or null, right (default) or left hand
+  _prop(ped, id, left = false) {
+    const f = left ? 'propLOn' : 'propOn'; id = id || null;
+    if (ped[f] === id || ped.slot < 0 || !ped.shown) return;
+    ped[f] = id;
+    const i = id ? PROPS.indexOf(id) : -1;
+    this.people.show(ped.slot, left ? 'propL' : 'propR', i >= 0, left ? 1 : 0, 1, 1, i);
+  }
+  _flat(mesh, slot, m) {
+    const U = mesh.userData.used; if (!m && !U.has(slot)) return;
+    mesh.setMatrixAt(slot, m || ZERO); if (m) U.add(slot); else U.delete(slot);
+    mesh.instanceMatrix.needsUpdate = true; mesh.visible = U.size > 0;
   }
   _releaseSlot(ped) {
     const slot = ped.slot;
     if (slot < 0 || !this._slotUsed[slot]) return;
-    for (let k = 0; k < this.parts.length; k++) {
-      const part = this.parts[k];
-      if (part.sparse) { this._setVis(ped, k, 0); continue; }
-      for (let s = 0; s < part.mult; s++) part.mesh.setMatrixAt(slot * part.mult + s, ZERO);
-    }
-    this.matMesh.setMatrixAt(slot, ZERO); this.poolMesh.setMatrixAt(slot, ZERO);
+    this.people.clear(slot);
+    this._flat(this.matMesh, slot, null); this._flat(this.poolMesh, slot, null);
     this._slotUsed[slot] = 0;
     this._free.push(slot);
     this._free.sort((a, b) => b - a); // keep low slots first (compact instance count)
     while (this._hi > 0 && !this._slotUsed[this._hi - 1]) this._hi--;
     ped.slot = -1;
   }
-  _groundY(x, z) {
+  // y = current feet height: above the street the support API decides (roofs, stages, interior floors)
+  _groundY(x, z, y = 0) {
     const W = this.G.world;
-    if (!W) return 0;
+    if (!W || (y > 500 && !W.space)) return W ? y : 0;
+    if (y > 1.2) return W.floorAt(x, z, y);
     let v = 0;
     try { v = W.surfaceAt ? W.surfaceAt(x, z) : W._rast ? W._rast(x, z) : (W.isSidewalk?.(x, z) ? 2 : 0); } catch (e) { v = 0; }
     if (v === 2) return CURB_H;
@@ -793,6 +1701,9 @@ export class NPCs {
   _population() {
     const G = this.G, W = G.world;
     if (!W || !W.randomSidewalkPoint) return;
+    const PV = G.player?.vehicle;
+    // indoors, high up or flying fast nobody sees the street refill: keep the crowd as it is and spend no slots
+    const hold = !!W.space || (PV?.air && (PV.y > 45 || Math.abs(PV.speed) > 45));
     const A = this._anchor();
     const cam = G.camera;
     cam.getWorldDirection(_v1);
@@ -818,7 +1729,7 @@ export class NPCs {
     const initial = !this._initialFill;
     const tries = initial ? 200 : 8;
     let spawned = 0;
-    for (let k = 0; k < tries && ambient < target && this._free.length > 6; k++) {
+    for (let k = 0; k < tries && !hold && ambient < target && this._free.length > 6; k++) {
       const needClose = close < wantClose;
       const pt = W.randomSidewalkPoint({ x: A.x, z: A.z }, initial ? (k % 2 ? 60 : 110) : needClose ? 60 : 130);
       if (!pt) continue;
@@ -835,8 +1746,7 @@ export class NPCs {
       if (!initial && spawned >= 2) break;
     }
     if (initial) this._initialFill = true;
-    this._spawnGangs(A, initial);
-    this._spawnBeach(A, initial);
+    if (!hold) { this._spawnGangs(A, initial); this._spawnBeach(A, initial); }
   }
   _spawnAmbient(pt) {
     const arch = this._archFor(pt.x, pt.z);
@@ -884,7 +1794,7 @@ export class NPCs {
     best._npc = ped;
     ped.position.x = best.x; ped.position.z = best.z; ped.heading = best.heading || 0;
     ped.ai.seatY = best.y ?? null;
-    this._setIdle(ped, 'sit', rr(20, 70));
+    this._setIdle(ped, 'sit', rr(20, 70)); ped.ai.seatH = 0.44;
     return true;
   }
   _spawnGangs(A, initial) {
@@ -951,9 +1861,10 @@ export class NPCs {
   // ================================================================== state changes
   _place(ped) { ped.px = ped.position.x; ped.pz = ped.position.z; ped.py = ped.groundY + HIP_H * ped.scale; ped.ry = ped.heading; }
   _setIdle(ped, idle, dur) {
-    ped.state = 'idle'; ped.ai.idle = idle; ped.ai.t = 0; ped.ai.dur = dur; ped.ai.move = null;
+    ped.state = 'idle'; ped.ai.idle = idle; ped.ai.t = 0; ped.ai.dur = dur; ped.ai.move = null; ped.ai.face = null;
   }
   _resumeWalk(ped) {
+    if (ped.indoor) { ped.state = ped.ai.route ? 'route' : 'post'; ped.ai.t = 0; return; }
     const ns = this._nearestStrip(ped.position.x, ped.position.z, 60);
     if (!ns) { this._setIdle(ped, 'stand', rr(4, 10)); return; }
     const s = ns.s;
@@ -968,7 +1879,8 @@ export class NPCs {
   _flee(ped, tx, tz, dur, scream) {
     if (!ped.alive || ped.controller) return;
     if (ped.kind === 'gang' && ped.hostile) return;
-    if (ped.lounge && ped.state === 'idle' && ped.ai.idle === 'lounge') { ped.lounge = false; this.matMesh.setMatrixAt(ped.slot, ZERO); this._getupFromLounge(ped); ped.ai.afterGetup = 'flee'; ped.ai.tx = tx; ped.ai.tz = tz; return; }
+    if (ped.indoor && !ped.bodyOn && ped.state !== 'getup' && ped.state !== 'dying') { this._fleeRoom(ped, tx, tz, scream); return; }
+    if (ped.lounge && ped.state === 'idle' && ped.ai.idle === 'lounge') { ped.lounge = false; this._flat(this.matMesh, ped.slot, null); this._getupFromLounge(ped); ped.ai.afterGetup = 'flee'; ped.ai.tx = tx; ped.ai.tz = tz; return; }
     if (ped.bodyOn || ped.state === 'getup' || ped.state === 'dying') { ped.ai.afterGetup = 'flee'; ped.ai.tx = tx; ped.ai.tz = tz; return; }
     const was = ped.state === 'flee';
     ped.state = 'flee'; ped.ai.t = 0; ped.ai.dur = Math.max(dur, was ? ped.ai.dur - ped.ai.t : 0);
@@ -976,6 +1888,120 @@ export class NPCs {
     if (!was) { ped.ai.bias = rr(-0.6, 0.6); ped.ai.panic = chance(0.3); ped.ai.fleeSpeed = ped.look.arch === 'elder' ? rr(2.6, 3.4) : rr(5.0, 6.4); }
     if (scream && !was) this._scream(ped, 1);
     if (ped.ai.leader === null) for (const o of this.list) if (o.ai.leader === ped && o.alive) this._flee(o, tx, tz, dur, false);
+  }
+  // ---- rooms
+  _isHidden(p) { const sp = this.G.world?.space; return sp ? !p.indoor || (p.indoor !== sp.id && p.indoor !== 'next') : !!p.indoor; }
+  // called every frame: who belongs to the room Telmo is in, who is left over from the last one
+  _roomSync() {
+    const sp = this.G.world?.space || null;
+    if (sp && this._roomNew !== sp) { for (const p of this.list) if (p.indoor === 'next') p.indoor = sp.id; }
+    if (this._roomNew === sp && !this._roomDirty) return;
+    this._roomNew = sp; this._roomDirty = false; this._navC = null;
+    for (let i = this.list.length - 1; i >= 0; i--) {
+      const p = this.list[i];
+      if (p.indoor && p.indoor !== sp?.id && !p._police) this.remove(p); else this._show(p, !this._isHidden(p));
+    }
+  }
+  // walking grid of the current room, from its collision boxes: H floor height (steps, stages), B blocked
+  _nav() {
+    const G = this.G, W = G.world, sp = W?.space; if (!sp?.bounds) return null;
+    const old = this._navC; if (old && old.sp === sp && G.time.t - old.t < 5) return old;
+    const [x0, x1, z0, z1] = sp.bounds, A = (x1 - x0) * (z1 - z0), c = A > 3000 ? 0.8 : A > 900 ? 0.5 : 0.35, w = Math.max(1, Math.ceil((x1 - x0) / c)), h = Math.max(1, Math.ceil((z1 - z0) / c));
+    const H = new Float32Array(w * h), B = new Uint8Array(w * h), N = { sp, t: G.time.t, x0, z0, c, w, h, H, B, fields: new Map() }, L = [];
+    for (const k of W.colliders) if (k && !k.off && k.h > sp.y + 0.03 && (k.y0 || 0) < sp.y + 3 && k.maxX > x0 && k.minX < x1 && k.maxZ > z0 && k.minZ < z1) L.push(k);
+    const cells = (k, m, fn) => { const a = clamp(Math.ceil((k.minX - m - x0) / c - 0.5), 0, w), b = clamp(Math.floor((k.maxX + m - x0) / c - 0.5), -1, w - 1), d = clamp(Math.ceil((k.minZ - m - z0) / c - 0.5), 0, h), e = clamp(Math.floor((k.maxZ + m - z0) / c - 0.5), -1, h - 1); for (let j = d; j <= e; j++) for (let i = a; i <= b; i++) fn(j * w + i); };
+    for (const k of L) if (k.walk !== false && k.h - sp.y < 1.4 && (k.y0 || 0) - sp.y < 1) cells(k, 0, (i) => { H[i] = Math.max(H[i], k.h - sp.y); });
+    for (const k of L) { const top = k.h - sp.y, bot = (k.y0 || 0) - sp.y; cells(k, 0.3, (i) => { if (top - H[i] > 0.45 && bot < H[i] + 1.75) B[i] = 1; }); }
+    return (this._navC = N);
+  }
+  _cellOf(N, x, z) {
+    const cx = clamp(Math.floor((x - N.x0) / N.c), 0, N.w - 1), cz = clamp(Math.floor((z - N.z0) / N.c), 0, N.h - 1), i0 = cz * N.w + cx; if (!N.B[i0]) return i0;
+    let best = i0, bd = 1e9; for (let j = -4; j <= 4; j++) for (let i = -4; i <= 4; i++) { const a = cx + i, b = cz + j; if (a < 0 || b < 0 || a >= N.w || b >= N.h || N.B[b * N.w + a]) continue; const d = i * i + j * j; if (d < bd) { bd = d; best = b * N.w + a; } }
+    return best;
+  }
+  // distance field to a target cell (Dial's algorithm, steps cost 5 / 7), kept for a while: many people share an exit
+  _field(N, goal) {
+    let f = N.fields.get(goal); if (f) return f;
+    if (N.fields.size > 14) N.fields.clear();
+    const { w, h, H, B } = N, D = new Int32Array(w * h).fill(1 << 29), Q = Array.from({ length: 8 }, () => []); D[goal] = 0; Q[0].push(goal); let left = 1;
+    for (let d = 0; left > 0; d++) {
+      const q = Q[d & 7]; for (let n = 0; n < q.length; n++) {
+        const i = q[n]; left--; if (D[i] !== d) continue; const x = i % w, z = (i / w) | 0;
+        for (let k = 0; k < 8; k++) {
+          const dx = k < 4 ? [1, -1, 0, 0][k] : [1, 1, -1, -1][k - 4], dz = k < 4 ? [0, 0, 1, -1][k] : [1, -1, 1, -1][k - 4], a = x + dx, b = z + dz; if (a < 0 || b < 0 || a >= w || b >= h) continue;
+          const j = b * w + a; if (B[j] || Math.abs(H[j] - H[i]) > 0.47 || (k > 3 && (B[z * w + a] || B[b * w + x]))) continue;
+          const nd = d + (k < 4 ? 5 : 7); if (nd < D[j]) { D[j] = nd; Q[nd & 7].push(j); left++; }
+        }
+      }
+      q.length = 0;
+    }
+    N.fields.set(goal, D); return D;
+  }
+  /** Next point to walk to in the current room on the way to (x, z): { x, z, d: metres left, ok: false if there is no way }. */
+  roomStep(px, pz, x, z, out = {}) {
+    out.x = x; out.z = z; out.ok = true; out.d = Math.hypot(x - px, z - pz);
+    const N = this._nav(); if (!N || out.d < 0.7) return out;
+    const { w, H, B, c } = N, goal = this._cellOf(N, x, z), D = this._field(N, goal), from = this._cellOf(N, px, pz);
+    if (D[from] >= 1 << 29) { out.ok = false; return out; }
+    out.d = Math.max(out.d, D[from] / 5 * c);
+    const clear = (a, b) => { // straight and level enough
+      const ax = a % w, az = (a / w) | 0, bx = b % w, bz = (b / w) | 0, n = Math.max(Math.abs(bx - ax), Math.abs(bz - az)) * 2; let prev = a;
+      for (let k = 1; k <= n; k++) { const i = Math.round(az + (bz - az) * k / n) * w + Math.round(ax + (bx - ax) * k / n); if (B[i] || Math.abs(H[i] - H[prev]) > 0.47) return false; prev = i; }
+      return true;
+    };
+    let at = from, far = from;
+    for (let s = 0; s < 26 && at !== goal; s++) {
+      const ax = at % w, az = (at / w) | 0; let nb = -1, nd = D[at];
+      for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) { const a = ax + i, b = az + j; if (a < 0 || b < 0 || a >= w || b >= N.h) continue; const k = b * w + a; if (D[k] < nd && Math.abs(H[k] - H[at]) <= 0.47 && !(i && j && (B[az * w + a] || B[b * w + ax]))) { nd = D[k]; nb = k; } }
+      if (nb < 0) break; at = nb; if (clear(from, at)) far = at; else if (s > 6) break;
+    }
+    if (far === goal) return out;
+    if (far === from) far = at;
+    out.x = N.x0 + (far % w + 0.5) * c; out.z = N.z0 + (((far / w) | 0) + 0.5) * c;
+    return out;
+  }
+  // walk to a point of the room around the furniture (street people: straight)
+  _go(p, x, z, speed, dt, turn = 8) {
+    if (!p.indoor) return this._steer(p, x, z, speed, dt, turn);
+    const q = this.roomStep(p.position.x, p.position.z, x, z, p.nav || (p.nav = {}));
+    this._steer(p, q.x, q.z, q.x === x && q.z === z ? speed : Math.max(speed, 0.6), dt, turn);
+    return q.ok ? Math.hypot(x - p.position.x, z - p.position.z) : (p.ai.t > 2 ? 0 : 99);
+  }
+  // inner side of every door of the room
+  _exits() {
+    const G = this.G, I = G.interiors, r = I?.room, sp = G.world.space, L = r?.doors?.length ? r.doors : sp?.door ? [sp.door] : [];
+    return L.map((d) => { if (d.at && I?.toWorld) { const q = I.toWorld(I.anchor(d), d.at[0], 0, d.at[1]); return { x: q.x, z: q.z }; } return { x: d.x - Math.sin(d.heading) * 0.6, z: d.z - Math.cos(d.heading) * 0.6 }; });
+  }
+  _fleeRoom(ped, tx, tz, scream) {
+    const ai = ped.ai, was = ped.state === 'bolt'; if (ped.state === 'cower' && ai.t < 1.5) return;
+    if (was && ai.t < 1) return;
+    ai.route = ai.route || null; ped.state = 'bolt'; ai.t = 0; ai.tx = tx; ai.tz = tz; ai.goal = null; ai.fleeSpeed = ped.look.arch === 'elder' ? rr(2.4, 3) : rr(4.2, 5.4); ai.panic = chance(0.35);
+    if (scream && !was) this._scream(ped, 1);
+    if (!ped.keep) {
+      let best = null, bc = 34;
+      for (const e of this._exits()) { const d = Math.hypot(e.x - ped.position.x, e.z - ped.position.z), t = Math.hypot(e.x - tx, e.z - tz), c = d + Math.max(0, 9 - t) * 3.2; if (c < bc) { bc = c; best = e; } }
+      if (best) ai.goal = { x: best.x, z: best.z, out: true };
+    }
+    if (!ai.goal) ai.goal = this._hideSpot(ped, tx, tz);
+  }
+  _hideSpot(ped, tx, tz) {
+    const N = this._nav(), px = ped.position.x, pz = ped.position.z; let best = { x: px, z: pz }, bs = -1e9; if (!N) return best;
+    const y = ped.position.y + 0.9, W = this.G.world, D = this._field(N, this._cellOf(N, px, pz));
+    for (let k = 0; k < 26; k++) {
+      const a = rand() * TAU, r = k === 0 ? 0 : rr(1, ped.keep ? 5 : 11), i = this._cellOf(N, px + Math.cos(a) * r, pz + Math.sin(a) * r); if (N.B[i] || D[i] >= 1 << 29) continue;
+      const x = N.x0 + (i % N.w + 0.5) * N.c, z = N.z0 + (((i / N.w) | 0) + 0.5) * N.c, dt0 = Math.hypot(x - tx, z - tz);
+      _v1.set(tx, y + 0.5, tz); _v2.set(x - tx, -0.75, z - tz); const L = _v2.length() || 1; _v2.divideScalar(L);
+      const hid = !!W.raycast?.(_v1, _v2, Math.max(0.1, L - 0.4)), sc = Math.min(dt0, 9) + (hid ? 7 : 0) - D[i] / 5 * N.c * 0.7 - (this.list.some((o) => o !== ped && o.indoor && Math.hypot(o.position.x - x, o.position.z - z) < 0.8) ? 4 : 0);
+      if (sc > bs) { bs = sc; best = { x, z }; }
+    }
+    return best;
+  }
+  // bouncers and guards step in when somebody in their room is hit
+  _security(victim) {
+    for (const p of this.list) {
+      if (!p.indoor || !p.alive || p === victim || !SECURITY.has(p.look.arch) || p.controller || p.bodyOn || p.state === 'fight' || Math.hypot(p.position.x - victim.position.x, p.position.z - victim.position.z) > 22) continue;
+      this._startFight(p); this._bark(p, ['¡Eh! ¡Aquí no se pega nadie!', '¡Se acabó la fiesta, amigo!', '¡A la calle!'], 'Seguridad');
+    }
   }
   _cower(ped, dur, handsUp) {
     if (!ped.alive || ped.controller || ped.bodyOn) return;
@@ -992,7 +2018,7 @@ export class NPCs {
     if (!ped.alive) return;
     ped.hostile = true;
     if (ped.controller) return;
-    if (ped.lounge) { ped.lounge = false; this.matMesh.setMatrixAt(ped.slot, ZERO); }
+    if (ped.lounge) { ped.lounge = false; this._flat(this.matMesh, ped.slot, null); }
     if (ped.bodyOn || ped.state === 'getup') { ped.ai.afterGetup = 'hostile'; return; }
     if (ped.weapon) { ped.state = 'attack'; ped.ai.t = 0; ped.ai.fireCd = rr(0.4, 1.1); }
     else this._startFight(ped);
@@ -1004,7 +2030,7 @@ export class NPCs {
     // nearby gang members join in
     for (const o of this.list) {
       if (o.kind !== 'gang' || !o.alive || o.hostile) continue;
-      if (Math.hypot(o.position.x - ped.position.x, o.position.z - ped.position.z) < 45) { if (o.group) { o.group.hostile = true; for (const m of o.group.members) this._makeHostile(m); } else this._makeHostile(o); }
+      if (Math.abs(o.position.y - ped.position.y) < 12 && Math.hypot(o.position.x - ped.position.x, o.position.z - ped.position.z) < 45) { if (o.group) { o.group.hostile = true; for (const m of o.group.members) this._makeHostile(m); } else this._makeHostile(o); }
     }
   }
   _calm(ped) {
@@ -1021,15 +2047,15 @@ export class NPCs {
     }
     for (const g of this.groups) if (!this.gangHostile) g.hostile = false;
   }
-  _panicAround(x, z, R, tx, tz) {
+  _panicAround(x, z, R, tx, tz, y = 0) {
     for (const o of this.list) {
-      if (!o.alive || o.kind !== 'ped' || o.controller || o.hostile) continue;
+      if (!o.alive || o.kind !== 'ped' || o.controller || o.hostile || Math.abs(o.position.y - y) > 8) continue;
       const d = Math.hypot(o.position.x - x, o.position.z - z);
       if (d < R && d > 0.5 && o.state !== 'flee') o.ai.react = { t: rr(0.15, 0.6), x: tx, z: tz, d, kind: 'panic' };
     }
   }
   _launch(ped, vx, vy, vz, pv, yv, rv) {
-    if (ped.lounge) { ped.lounge = false; this.matMesh.setMatrixAt(ped.slot, ZERO); }
+    if (ped.lounge) { ped.lounge = false; this._flat(this.matMesh, ped.slot, null); }
     let b = ped.body;
     if (!b) b = ped.body = {};
     if (!ped.bodyOn) {
@@ -1050,7 +2076,7 @@ export class NPCs {
     ped.ai.deadT = 0; ped.ai.pool = 0;
     const fromPlayer = this._isPlayer(source);
     this.stats.killed++;
-    if (ped.lounge) { ped.lounge = false; this.matMesh.setMatrixAt(ped.slot, ZERO); }
+    if (ped.lounge) { ped.lounge = false; this._flat(this.matMesh, ped.slot, null); }
     if (ped.bodyOn) ped.state = 'dead';
     else if (launched || amount > 70) {
       const dx = dir ? dir.x : 0, dz = dir ? dir.z : 0;
@@ -1073,7 +2099,7 @@ export class NPCs {
     // witnesses
     if (ped.group) this._makeGroupHostile(ped);
     for (const o of this.list) if (o.ai.leader === ped) o.ai.leader = null;
-    this._panicAround(ped.position.x, ped.position.z, 28, G.player?.position.x ?? ped.position.x, G.player?.position.z ?? ped.position.z);
+    this._panicAround(ped.position.x, ped.position.z, 28, G.player?.position.x ?? ped.position.x, G.player?.position.z ?? ped.position.z, ped.position.y);
   }
   _getupFromLounge(ped) {
     // sunbather sits up
@@ -1088,7 +2114,7 @@ export class NPCs {
     const R = e.explosion ? 75 : e.shooter === 'player' ? 50 : 40;
     const pl = this.G.player;
     for (const p of this.list) {
-      if (!p.alive || p.controller) continue;
+      if (!p.alive || p.controller || Math.abs(p.position.y - (pos.y || 0)) > 40) continue;
       const dx = p.position.x - pos.x, dz = p.position.z - pos.z;
       if (Math.abs(dx) > R || Math.abs(dz) > R) continue;
       const d = Math.hypot(dx, dz);
@@ -1099,6 +2125,8 @@ export class NPCs {
       }
       if (p.kind === 'cop') { if (!p.controller && e.shooter === 'player' && d < 40 && (this.G.police?.wanted || 0) >= 1) this._makeHostile(p); continue; }
       if (p.hostile || p.state === 'fight' && d > 8) continue;
+      if (p.indoor && (!this.G.world.space || p.indoor !== this.G.world.space.id)) continue;
+      if (p.indoor && SECURITY.has(p.look.arch) && e.shooter === 'player' && d < 9 && chance(0.5)) { this._startFight(p); continue; }
       if (p.state === 'flee') { p.ai.tx = pos.x; p.ai.tz = pos.z; p.ai.dur = Math.max(p.ai.dur, p.ai.t + rr(6, 10)); continue; }
       if (!p.ai.react) p.ai.react = { t: rr(0.05, 0.4) + d * 0.004, x: pos.x, z: pos.z, d, kind: e.explosion ? 'boom' : 'shot' };
     }
@@ -1108,7 +2136,7 @@ export class NPCs {
     const pos = e.position, R = (e.radius || 6) * 1.8;
     for (const p of this.list) {
       if (!p.alive || p.bodyOn) continue;
-      const dx = p.position.x - pos.x, dz = p.position.z - pos.z, d = Math.hypot(dx, dz);
+      const dx = p.position.x - pos.x, dz = p.position.z - pos.z, d = Math.hypot(dx, dz, Math.max(0, Math.abs((pos.y || 0) - p.position.y) - 2));
       if (d > R || d < (e.radius || 6) * 0.95) continue; // inner radius handled by combat damage
       const k = 1 - d / R;
       this._launch(p, dx / (d || 1) * (2 + k * 5), 1.5 + k * 3, dz / (d || 1) * (2 + k * 5), (chance(0.5) ? 1 : -1) * rr(3, 6), rr(-2, 2), rr(-2, 2));
@@ -1125,9 +2153,12 @@ export class NPCs {
     if (this._popT <= 0) { this._popT = this._initialFill ? 0.25 : 0; try { this._population(); } catch (e) { this._err('population', e); } }
     this._scanT -= dt;
     if (this._scanT <= 0) { this._scanT = 0.12; try { this._threatScan(); } catch (e) { this._err('scan', e); } }
-    const list = this.list;
+    this._roomSync();
+    // indoors the street stands still (officers outside keep thinking: they gather at the door)
+    const inside = !!G.world?.space, list = this.list;
     for (let i = 0; i < list.length; i++) {
       const p = list[i];
+      if (inside && !p.indoor && !p._police) continue;
       try { this._updatePed(p, dt); } catch (e) { this._err('ped', e); }
     }
     this._separate(dt);
@@ -1135,13 +2166,14 @@ export class NPCs {
     const nf = clamp(G.world?.nightFactor ?? (this._isNightHour() ? 1 : 0), 0, 1);
     if (Math.abs(nf - (this._nf ?? -1)) > 0.01) {
       this._nf = nf;
-      this._lift.value = nf * 0.07;
     }
+    this._lift.value = G.world?.space ? 0.035 : nf * 0.07;
+    this._clock.value = (this._clock.value + dt) % 1000;
     // render
     const cam = G.camera.position;
     for (let i = 0; i < list.length; i++) {
       const p = list[i];
-      if (p.removed) continue;
+      if (p.removed || !p.shown) continue;
       const dc = Math.hypot(p.px - cam.x, p.pz - cam.z);
       const every = dc < 40 ? 1 : dc < 80 ? 2 : 3;
       p.lod += dt;
@@ -1149,16 +2181,10 @@ export class NPCs {
       const adt = Math.min(p.lod, 0.15); p.lod = 0; p.dirty = false;
       try { this._pose(p, adt); this._writeMatrices(p); } catch (e) { this._err('pose', e); }
     }
-    // upload only the live part of each instance buffer
-    for (const part of this.parts) {
-      const n = (part.sparse ? part.slots.length : this._hi) * part.mult;
-      part.mesh.count = n;
-      if (n > 0) { const IM = part.mesh.instanceMatrix; IM.clearUpdateRanges?.(); IM.addUpdateRange?.(0, n * 16); IM.needsUpdate = true; }
-    }
-    for (const m of [this.matMesh, this.poolMesh]) {
-      m.count = this._hi;
-      if (this._hi > 0) { const IM = m.instanceMatrix; IM.clearUpdateRanges?.(); IM.addUpdateRange?.(0, this._hi * 16); IM.needsUpdate = true; }
-    }
+    this.matMesh.count = this.poolMesh.count = this._hi;
+    this._updateRiders(dt);
+    this._lod(dt);
+    for (const c of this.crowds) c.update(dt);
     // remove finished corpses
     for (let i = list.length - 1; i >= 0; i--) if (list[i].fadeDone) this.remove(list[i]);
   }
@@ -1205,7 +2231,25 @@ export class NPCs {
       return;
     }
     switch (p.state) {
-      case 'walk': this._sWalk(p, dt); break;
+      case 'walk': if (p.indoor) { this._resumeWalk(p); break; } this._sWalk(p, dt); break;
+      case 'post': { // back to the post
+        const h = p.home || p.position;
+        if (this._go(p, h.x, h.z, p.look.walk ? Math.min(p.look.walk, 1.5) : 1.2, dt) < 0.25 || p.ai.t > 40) { p.position.x = h.x; p.position.z = h.z; p.vx = p.vz = 0; this._setIdle(p, h.idle || 'queue', Infinity); p.ai.face = h.heading ?? null; }
+        break;
+      }
+      case 'route': {
+        const r = p.ai.route, q = r?.stops[r.i]; if (!q) { p.ai.route = null; this._resumeWalk(p); break; }
+        if (this._go(p, q.x, q.z, r.speed, dt) < 0.3 || p.ai.t > 45) { r.i++; if (r.i >= r.stops.length) { r.i = 0; if (!r.loop) { p.ai.route = null; p.home = { x: q.x, z: q.z, heading: q.heading, idle: q.idle || 'queue' }; } } this._setIdle(p, q.idle || 'queue', p.ai.route ? q.dur ?? rr(3, 7) : Infinity); p.ai.face = q.heading ?? null; }
+        break;
+      }
+      case 'bolt': {
+        const g = p.ai.goal || (p.ai.goal = { x: p.position.x, z: p.position.z }), P = this.G.player;
+        if (g.out && P && Math.hypot(P.position.x - g.x, P.position.z - g.z) < 2.2 && Math.hypot(p.position.x - g.x, p.position.z - g.z) > 2.5) p.ai.goal = this._hideSpot(p, P.position.x, P.position.z);
+        else if (this._go(p, g.x, g.z, p.ai.fleeSpeed || 4.5, dt, 10) < (g.out ? 0.7 : 0.35) || p.ai.t > 14) {
+          if (g.out) { this.G.audio?.play?.('door', { position: p.position, volume: 0.5 }); this.G.events.emit('npc:left', { ped: p }); p.fadeDone = true; } else this._cower(p, rr(7, 13), false);
+        }
+        break;
+      }
       case 'follow': this._sFollow(p, dt); break;
       case 'return': this._sReturn(p, dt); break;
       case 'wait': this._sWait(p, dt); break;
@@ -1226,10 +2270,8 @@ export class NPCs {
   }
   _place2(p) {
     p.px = p.position.x; p.pz = p.position.z;
-    if (p.state === 'idle' && p.ai.idle === 'lounge') {
-      p.py = p.groundY + LIE_H; p.rx = -Math.PI / 2; p.rz = 0; p.ry = p.heading;
-    } else if (p.state === 'idle' && p.ai.idle === 'sit') {
-      p.py = (p.ai.seatY ?? p.groundY) + 0.5; p.rx = 0; p.rz = 0; p.ry = p.heading;
+    if (p.state === 'idle' && (p.ai.idle === 'lounge' || p.ai.idle === 'sleep')) {
+      p.py = p.groundY + (p.ai.seatH || 0) + LIE_H; p.rx = -Math.PI / 2; p.rz = 0; p.ry = p.heading;
     } else {
       p.py = p.groundY + (HIP_H + p.rootY) * p.scale;
       p.rx = p.leanX || 0; p.rz = p.leanZ || 0; p.ry = p.heading;
@@ -1270,19 +2312,21 @@ export class NPCs {
     p.speed = Math.hypot(p.vx, p.vz);
     if (p.ai.wallT > 0) p.ai.wallT -= dt;
     if (p.speed > 0.02 && W) {
-      if (W.isWater?.(nx, nz)) {
+      const fy = p.position.y;
+      if (fy < 1.2 && W.isWater?.(nx, nz)) {
         p.hitWall = true; p.wnx = -p.vx / (p.speed || 1); p.wnz = -p.vz / (p.speed || 1); p.ai.wallT = 0.8;
         nx = p.position.x; nz = p.position.z;
       } else {
-        const c = W.collideCircle?.(nx, nz, 0.32);
+        const c = W.collideAt?.(nx, nz, 0.32, fy);
         if (c) {
           if (c.hit) { p.hitWall = true; p.wnx = c.nx; p.wnz = c.nz; p.ai.wallT = 0.6; } else if (p.ai.wallT <= 0) p.hitWall = false;
           nx = c.x; nz = c.z;
         }
       }
     }
-    p.position.x = clamp(nx, -598, 598); p.position.z = clamp(nz, -598, 598);
-    const gy = this._groundY(p.position.x, p.position.z);
+    if (W) { nx = W.clampX(nx); nz = W.clampZ(nz); }
+    p.position.x = nx; p.position.z = nz;
+    const gy = this._groundY(p.position.x, p.position.z, p.position.y);
     p.groundY = Math.abs(gy - p.groundY) > 0.5 ? gy : damp(p.groundY, gy, 16, dt);
     // walk phase
     if (p.speed > 0.05) {
@@ -1401,6 +2445,7 @@ export class NPCs {
   _sIdle(p, dt) {
     const ai = p.ai;
     this._brake(p, dt, 8);
+    if (ai.face != null) p.heading = dampAngle(p.heading, ai.face, 5, dt);
     if (ai.idle === 'hang' && ai.home) {
       const d = Math.hypot(ai.home.x - p.position.x, ai.home.z - p.position.z);
       if (d > 0.5) { this._steer(p, ai.home.x, ai.home.z, 1.1, dt); return; }
@@ -1433,6 +2478,10 @@ export class NPCs {
     this._brake(p, dt, 14);
     const P = this.G.player;
     if (P) p.heading = dampAngle(p.heading, Math.atan2(P.position.x - p.position.x, P.position.z - p.position.z), 3, dt);
+    if (p.indoor) { // hands up while the gun points at him; hidden people come out when it is calm
+      if (p.ai.t > p.ai.dur) { if (p.ai.handsUp) this._fleeRoom(p, P?.position.x ?? p.position.x, P?.position.z ?? p.position.z, false); else this._resumeWalk(p); }
+      return;
+    }
     if (p.ai.t > p.ai.dur) this._flee(p, P ? P.position.x : p.position.x, P ? P.position.z : p.position.z, rr(8, 14), chance(0.5));
   }
   _sDodge(p, dt) {
@@ -1459,7 +2508,7 @@ export class NPCs {
     ai.ang = dampAngle(ai.ang ?? (want + Math.PI), want + Math.PI, 0.6, dt);
     const ox = P.position.x + Math.sin(ai.ang) * 1.0, oz = P.position.z + Math.cos(ai.ang) * 1.0;
     const od = Math.hypot(ox - p.position.x, oz - p.position.z);
-    if (d > 1.6 || od > 0.45) { this._steer(p, ox, oz, d > 4 ? (p.kind === 'gang' ? 5.2 : 3.8) : 1.8, dt, 10); if (d < 3) p.heading = dampAngle(p.heading, want, 12, dt); }
+    if (d > 1.6 || od > 0.45) { (p.indoor && d > 2.5 ? this._go : this._steer).call(this, p, ox, oz, d > 4 ? (p.kind === 'gang' ? 5.2 : 3.8) : 1.8, dt, 10); if (d < 3) p.heading = dampAngle(p.heading, want, 12, dt); }
     else { this._brake(p, dt, 14); p.heading = dampAngle(p.heading, want, 10, dt); }
     ai.punchT -= dt;
     if (ai.punch < 0 && ai.punchT <= 0 && d < 1.5 && !P.vehicle) { ai.punch = 0; ai.punchSide = -ai.punchSide; ai.punchT = rr(0.75, 1.4); ai.hitDone = false; }
@@ -1469,7 +2518,7 @@ export class NPCs {
         ai.hitDone = true;
         const dd = Math.hypot(P.position.x - p.position.x, P.position.z - p.position.z);
         const facing = Math.cos(wrapAngle(Math.atan2(P.position.x - p.position.x, P.position.z - p.position.z) - p.heading)) > 0.5;
-        if (dd < 1.6 && facing && !P.vehicle) {
+        if (dd < 1.6 && facing && !P.vehicle && sameLevel(P.position, p.position, 1.5)) {
           const dmg = p.kind === 'gang' ? rr(4, 7) : rr(2, 5);
           try { P.damage?.(dmg, { type: 'melee', source: p, ped: p, position: p.position.clone() }); } catch (e) { this._err('pdamage', e); }
           P.playAnim?.('hit');
@@ -1519,7 +2568,7 @@ export class NPCs {
     }
     const want = Math.atan2(dx, dz);
     const cop = p.kind === 'cop';
-    if (!ai.los || d > 22) this._steer(p, tp.x, tp.z, 4.6, dt, 9);
+    if (!ai.los || d > 22) this._go(p, tp.x, tp.z, 4.6, dt, 9);
     else {
       p.heading = dampAngle(p.heading, want, 9, dt);
       ai.strafeT -= dt;
@@ -1667,7 +2716,7 @@ export class NPCs {
       if (p.ai.ejectT <= 0) p.ai.ejectV = null;
     }
     if (W && (Math.abs(b.vx) + Math.abs(b.vz)) > 0.01) {
-      const c = W.collideCircle?.(nx, nz, 0.3);
+      const c = W.collideAt?.(nx, nz, 0.3, p.groundY);
       if (c && c.hit) {
         const vn = b.vx * c.nx + b.vz * c.nz;
         if (vn < 0) {
@@ -1677,11 +2726,11 @@ export class NPCs {
         nx = c.x; nz = c.z;
       }
     }
-    b.x = clamp(nx, -598, 598); b.z = clamp(nz, -598, 598);
+    b.x = W ? W.clampX(nx) : nx; b.z = W ? W.clampZ(nz) : nz;
     b.y += b.vy * dt;
     b.pitch += b.pv * dt; b.yaw += b.yv * dt; b.roll += b.rv * dt;
-    const gyT = this._groundY(b.x, b.z);
-    const water = W?.isWater?.(b.x, b.z);
+    const gyT = this._groundY(b.x, b.z, p.groundY);
+    const water = p.groundY < 1.2 && W?.isWater?.(b.x, b.z);
     p.groundY = water ? -0.75 : (Math.abs(gyT - p.groundY) > 0.5 ? gyT : damp(p.groundY, gyT, 12, dt));
     const up = Math.max(0, Math.cos(b.pitch)) * Math.max(0, Math.cos(b.roll));
     const restH = LIE_H + (HIP_H * p.scale - LIE_H) * up * 0.85;
@@ -1731,10 +2780,10 @@ export class NPCs {
   }
   _drop(p) {
     const C = this.G.combat;
-    const pos = new THREE.Vector3(p.position.x + rr(-0.3, 0.3), 0, p.position.z + rr(-0.3, 0.3));
+    const pos = new THREE.Vector3(p.position.x + rr(-0.3, 0.3), p.groundY > 1.2 ? p.groundY + 0.05 : 0, p.position.z + rr(-0.3, 0.3));
     try {
       if (p.ai.dropCash) C?.spawnPickup?.('cash', pos, p.ai.dropCash);
-      if (p.ai.dropGun) C?.spawnPickup?.(p.ai.dropGun, new THREE.Vector3(pos.x + 0.6, 0, pos.z + 0.3), p.ai.dropGun === 'pistol' ? 12 : 30);
+      if (p.ai.dropGun) C?.spawnPickup?.(p.ai.dropGun, new THREE.Vector3(pos.x + 0.6, pos.y, pos.z + 0.3), p.ai.dropGun === 'pistol' ? 12 : 30);
     } catch (e) { this._err('drop', e); }
     p.ai.dropCash = 0; p.ai.dropGun = null;
   }
@@ -1744,7 +2793,7 @@ export class NPCs {
       // the controller already wrote p.vx / p.vz this frame (police): integrate as is
       ai.drive = false;
     } else if (ai.move) {
-      const d = this._steer(p, ai.move.x, ai.move.z, ai.move.speed ?? 1.4, dt, 9);
+      const d = this._go(p, ai.move.x, ai.move.z, ai.move.speed ?? 1.4, dt, 9);
       if (d < 0.4) this._brake(p, dt);
     } else this._brake(p, dt);
     if (ai.aim) {
@@ -1755,18 +2804,18 @@ export class NPCs {
 
   // ---- crowd separation & pushes
   _separate(dt) {
-    const L = this.list, n = L.length, G = this.G;
+    const G = this.G, L = G.world?.space ? this.list.filter((p) => p.indoor) : this.list, n = L.length;
     const P = G.player;
     const pOn = P && P.alive !== false && !P.vehicle && P.position;
     for (let i = 0; i < n; i++) {
       const a = L[i];
-      if (a.bodyOn || !a.alive || a.state === 'getup' || a.lounge || a.ai.idle === 'sit' && a.state === 'idle') continue;
+      if (a.bodyOn || !a.alive || a.state === 'getup' || a.lounge || a.state === 'idle' && (SEATED.has(a.ai.idle) || a.ai.still)) continue;
       const ax = a.position.x, az = a.position.z;
       for (let j = i + 1; j < n; j++) {
         const b = L[j];
-        if (b.bodyOn || !b.alive || b.state === 'getup' || b.lounge || b.ai.idle === 'sit' && b.state === 'idle') continue;
+        if (b.bodyOn || !b.alive || b.state === 'getup' || b.lounge || b.state === 'idle' && (SEATED.has(b.ai.idle) || b.ai.still)) continue;
         const dx = b.position.x - ax, dz = b.position.z - az;
-        if (dx > 0.72 || dx < -0.72 || dz > 0.72 || dz < -0.72) continue;
+        if (dx > 0.72 || dx < -0.72 || dz > 0.72 || dz < -0.72 || Math.abs(a.position.y - b.position.y) > 1.5) continue;
         const d2 = dx * dx + dz * dz;
         if (d2 >= 0.5184 || d2 < 1e-8) continue;
         const d = Math.sqrt(d2), push = (0.72 - d) * 0.5, nx = dx / d, nz = dz / d;
@@ -1780,7 +2829,7 @@ export class NPCs {
       if (pOn) {
         const dx = ax - P.position.x, dz = az - P.position.z;
         const d2 = dx * dx + dz * dz;
-        if (d2 < 0.6 && d2 > 1e-8) {
+        if (d2 < 0.6 && d2 > 1e-8 && Math.abs(a.position.y - P.position.y) < 1.5) {
           const d = Math.sqrt(d2), push = (0.775 - d);
           a.position.x += dx / d * push; a.position.z += dz / d * push;
           const sp = P.velocity ? Math.hypot(P.velocity.x, P.velocity.z) : 0;
@@ -1811,13 +2860,14 @@ export class NPCs {
     // vehicles: push peds out of car bodies (parked/slow)
     if ((this._frame & 1) === 0) {
       const vs = G.vehicles?.list;
-      if (vs && vs.length) for (const v of vs) {
+      if (vs && vs.length && !G.world?.space) for (const v of vs) {
         if (!v || !v.position) continue;
+        const vy = v.position.y || 0, vt = vy + (v.height || 1.5);
         const h = v.heading || 0, s = Math.sin(h), c = Math.cos(h);
         const hl = (v.length || 4.4) / 2 + 0.3, hw = (v.width || 2) / 2 + 0.3;
         for (let i = 0; i < n; i++) {
           const a = L[i];
-          if (a.bodyOn || !a.alive || a.lounge) continue;
+          if (a.bodyOn || !a.alive || a.lounge || a.position.y > vt || a.position.y + 1.8 < vy) continue;
           const dx = a.position.x - v.position.x, dz = a.position.z - v.position.z;
           if (dx > hl + 0.5 || dx < -hl - 0.5 || dz > hl + 0.5 || dz < -hl - 0.5) continue;
           let lz = dx * s + dz * c, lx = dx * c - dz * s;
@@ -1836,7 +2886,7 @@ export class NPCs {
     const v = P.vehicle;
     if (v && v.position) {
       const sp = Math.abs(v.speed || 0);
-      if (sp > 6) {
+      if (sp > 6 && !(v.air && (v.position.y || 0) > 8)) {
         const h = v.heading || 0, s = Math.sin(h), c = Math.cos(h), sg = (v.speed || 0) >= 0 ? 1 : -1;
         const hw = (v.width || 2) / 2;
         for (const p of this.list) {
@@ -1870,7 +2920,7 @@ export class NPCs {
       if (!ray) return;
       const o = ray.origin, d = ray.dir;
       for (const p of this.list) {
-        if (!p.alive || p.bodyOn || p.controller) continue;
+        if (!p.alive || p.bodyOn || p.controller || !p.shown) continue;
         const dx = p.position.x - o.x, dy = p.groundY + 1.2 - o.y, dz = p.position.z - o.z;
         const t = dx * d.x + dy * d.y + dz * d.z;
         if (t < 0 || t > 32) continue;
@@ -1913,9 +2963,9 @@ export class NPCs {
     const I = (j, ax) => j * 3 + ax;
     // relaxed arms
     Tg[I(SHL, 2)] = 0.08; Tg[I(SHR, 2)] = -0.08; Tg[I(ELL, 0)] = -0.14; Tg[I(ELR, 0)] = -0.14;
-    let phoneOn = false;
+    let extPose = false, propR = null, propL = null, gL = 0.3, gR = 0.3, rX = 0, rZ = 0, rYaw = 0, follow = false, extKey = null;
     const st = p.state;
-    const lying = p.bodyOn || st === 'dead' || (st === 'idle' && (ai.idle === 'lounge' || ai.idle === 'sit'));
+    const lying = p.bodyOn || st === 'dead' || (st === 'idle' && (ai.idle === 'lounge' || ai.idle === 'sleep'));
     if (p.bodyOn) {
       const fl = p.flail || 0;
       const r = p.rnd;
@@ -1946,7 +2996,7 @@ export class NPCs {
       Tg[I(SHL, 2)] = 0.5 + 0.6 * (1 - k); Tg[I(SHR, 2)] = -0.5 - 0.6 * (1 - k); Tg[I(SHL, 0)] = -0.6; Tg[I(SHR, 0)] = -0.4;
       Tg[I(ELL, 0)] = -0.8; Tg[I(ELR, 0)] = -0.9;
       lam = 14;
-    } else if (st === 'idle' && ai.idle === 'lounge') {
+    } else if (st === 'idle' && (ai.idle === 'lounge' || ai.idle === 'sleep')) {
       const r = p.rnd;
       if (r[2] > 0.5) { Tg[I(SHL, 2)] = 2.5; Tg[I(SHR, 2)] = -2.5; Tg[I(SHL, 0)] = -0.25; Tg[I(SHR, 0)] = -0.25; Tg[I(ELL, 0)] = -2.2; Tg[I(ELR, 0)] = -2.2; Tg[I(SHL, 1)] = 0.6; Tg[I(SHR, 1)] = -0.6; }
       else { Tg[I(SHL, 2)] = 0.22; Tg[I(SHR, 2)] = -0.22; Tg[I(ELL, 0)] = -0.1; Tg[I(ELR, 0)] = -0.1; }
@@ -1954,13 +3004,6 @@ export class NPCs {
       Tg[I(HIPL, 2)] = 0.08; Tg[I(HIPR, 2)] = -0.08; Tg[I(ANKL, 0)] = 0.5;
       Tg[I(HEAD, 0)] = -0.25; Tg[I(HEAD, 1)] = Math.sin(t * 0.2) * 0.4;
       lam = 4;
-    } else if (st === 'idle' && ai.idle === 'sit') {
-      Tg[I(HIPL, 0)] = -1.5; Tg[I(HIPR, 0)] = -1.5; Tg[I(KNEEL, 0)] = 1.45; Tg[I(KNEER, 0)] = 1.45;
-      Tg[I(HIPL, 2)] = 0.08; Tg[I(HIPR, 2)] = -0.08; Tg[I(SPINE, 0)] = -0.08;
-      Tg[I(SHL, 0)] = -0.55; Tg[I(SHR, 0)] = -0.55; Tg[I(ELL, 0)] = -0.6; Tg[I(ELR, 0)] = -0.6;
-      if (p.rnd[2] > 0.5) { Tg[I(SHR, 0)] = -0.5; Tg[I(SHR, 1)] = 0.9; Tg[I(SHR, 2)] = -0.25; Tg[I(ELR, 0)] = -2.45; phoneOn = true; }
-      Tg[I(HEAD, 1)] = Math.sin(t * 0.3) * 0.5;
-      lam = 6;
     } else if (st === 'getup') {
       const k = clamp(ai.t / 1.1, 0, 1), s = Math.sin(k * Math.PI);
       Tg[I(HIPL, 0)] = -1.4 * (1 - k) * (ai.gp < 0 ? 1 : 0.3) - 0.5 * s; Tg[I(HIPR, 0)] = -1.2 * (1 - k) - 0.4 * s;
@@ -1969,19 +3012,6 @@ export class NPCs {
       Tg[I(SPINE, 0)] = 0.5 * s; Tg[I(SHL, 0)] = -0.7 * s; Tg[I(SHR, 0)] = -0.7 * s; Tg[I(ELL, 0)] = -0.4; Tg[I(ELR, 0)] = -0.4;
       Tg[I(SHL, 2)] = 0.3; Tg[I(SHR, 2)] = -0.3;
       lam = 12;
-    } else if (st === 'cower') {
-      if (ai.handsUp) {
-        Tg[I(SHL, 2)] = 2.55; Tg[I(SHR, 2)] = -2.55; Tg[I(SHL, 0)] = -0.35; Tg[I(SHR, 0)] = -0.35;
-        Tg[I(ELL, 0)] = -0.75; Tg[I(ELR, 0)] = -0.75; Tg[I(HEAD, 0)] = 0.15; Tg[I(SPINE, 0)] = -0.06;
-        Tg[I(KNEEL, 0)] = 0.15; Tg[I(KNEER, 0)] = 0.15; rootY = -0.02 + Math.sin(t * 22) * 0.004;
-      } else {
-        Tg[I(HIPL, 0)] = -1.65; Tg[I(HIPR, 0)] = -1.55; Tg[I(KNEEL, 0)] = 2.3; Tg[I(KNEER, 0)] = 2.25;
-        Tg[I(ANKL, 0)] = -0.65; Tg[I(ANKR, 0)] = -0.7; Tg[I(HIPL, 2)] = 0.15; Tg[I(HIPR, 2)] = -0.15;
-        Tg[I(SPINE, 0)] = 0.6; Tg[I(HEAD, 0)] = 0.45;
-        Tg[I(SHL, 0)] = -2.4; Tg[I(SHR, 0)] = -2.4; Tg[I(SHL, 2)] = 0.55; Tg[I(SHR, 2)] = -0.55; Tg[I(ELL, 0)] = -2.3; Tg[I(ELR, 0)] = -2.3;
-        rootY = -0.5 + Math.sin(t * 25) * 0.006;
-      }
-      lam = 10;
     } else if (st === 'dodge') {
       Tg[I(SHL, 0)] = -2.3; Tg[I(SHR, 0)] = -2.3; Tg[I(ELL, 0)] = -0.3; Tg[I(ELR, 0)] = -0.3;
       Tg[I(HIPL, 0)] = -0.5; Tg[I(HIPR, 0)] = 0.3; Tg[I(KNEEL, 0)] = 0.9; Tg[I(KNEER, 0)] = 0.6; Tg[I(SPINE, 0)] = 0.45;
@@ -1989,10 +3019,10 @@ export class NPCs {
     } else {
       // locomotion or standing
       const sp = p.speed;
-      const moving = sp > 0.12;
+      const moving = sp > 0.12 && !(p.seat || st === 'cower' || st === 'idle' && SEATED.has(ai.idle));
       const fight = st === 'fight';
       if (moving) this._walkPose(p, Tg, sp, st === 'flee' && ai.panic);
-      if (moving) lam = 18;
+      if (moving) { lam = 18; const cr = p.look.carry; if (cr && sp < 2.6 && !fight && !p.weaponOut) { carryArm(Tg, cr); if (cr === 'clipboard') propL = cr; else propR = cr; } }
       const run = sp > 2.6;
       if (!moving) {
         // idle body
@@ -2003,38 +3033,21 @@ export class NPCs {
         Tg[I(KNEEL, 0)] = Math.max(0, w) * 0.16; Tg[I(KNEER, 0)] = Math.max(0, -w) * 0.16;
         Tg[I(ANKL, 0)] = -Tg[I(KNEEL, 0)] * 0.5; Tg[I(ANKR, 0)] = -Tg[I(KNEER, 0)] * 0.5;
         rootY = -0.008 * Math.abs(w);
-        const idle = st === 'idle' ? ai.idle : (st === 'wait' ? 'wait' : (ai.chat ? 'chat' : 'stand'));
-        if (idle === 'chat') {
-          const g1 = Math.sin(t * 1.9 + p.rnd[2] * 9), g2 = Math.sin(t * 1.3 + p.rnd[3] * 9);
-          if (g1 > 0.2) { const k = (g1 - 0.2) / 0.8; Tg[I(SHL, 0)] = -0.55 * k; Tg[I(ELL, 0)] = -1.3 * k - 0.14; Tg[I(SHL, 1)] = -0.3 * k; }
-          if (g2 > 0.45) { const k = (g2 - 0.45) / 0.55; Tg[I(SHR, 0)] = -0.5 * k; Tg[I(ELR, 0)] = -1.2 * k - 0.14; Tg[I(SHR, 1)] = 0.3 * k; }
-          Tg[I(HEAD, 0)] = Math.sin(t * 3.1) * 0.06; Tg[I(HEAD, 1)] = Math.sin(t * 0.7) * 0.15;
-        } else if (idle === 'phone') {
-          phoneOn = true;
-          Tg[I(SHR, 0)] = -0.5; Tg[I(SHR, 1)] = 0.9; Tg[I(SHR, 2)] = -0.25; Tg[I(ELR, 0)] = -2.45;
-          Tg[I(HEAD, 2)] = -0.12; Tg[I(HEAD, 0)] = 0.05 + Math.sin(t * 2.3) * 0.04;
-          if (Math.sin(t * 0.9) > 0.3) { Tg[I(SHL, 0)] = -0.3; Tg[I(ELL, 0)] = -1.0; }
-        } else if (idle === 'hang' || idle === 'wait' && p.rnd[4] > 0.6) {
-          const v = p.rnd[2];
-          if (v < 0.45) { // arms crossed
-            Tg[I(SHL, 0)] = -0.55; Tg[I(SHR, 0)] = -0.55; Tg[I(SHL, 2)] = -0.12; Tg[I(SHR, 2)] = 0.12;
-            Tg[I(SHL, 1)] = -0.75; Tg[I(SHR, 1)] = 0.75; Tg[I(ELL, 0)] = -1.95; Tg[I(ELR, 0)] = -1.85;
-          } else if (v < 0.75) { // talking with hands
-            const g = Math.sin(t * 2.4 + p.rnd[3] * 7);
-            Tg[I(SHR, 0)] = -0.4 - Math.max(0, g) * 0.5; Tg[I(ELR, 0)] = -1.2 - Math.max(0, g) * 0.4; Tg[I(SHR, 1)] = 0.3;
-            Tg[I(SHL, 2)] = 0.45; Tg[I(ELL, 0)] = -1.6; Tg[I(SHL, 1)] = -1.1;
-          } else { // hand to mouth (smoking / drinking)
-            const s = Math.sin(t * 0.8 + p.rnd[5] * 5) > 0.55 ? 1 : 0;
-            Tg[I(SHR, 0)] = -0.35 - 0.3 * s; Tg[I(SHR, 1)] = 0.6 * s; Tg[I(ELR, 0)] = -0.9 - 1.5 * s; Tg[I(SHR, 2)] = -0.1;
-          }
-          if (p.kind === 'gang' && !p.hostile) Tg[I(SPINE, 0)] = -0.04;
-        } else if (idle === 'look') {
-          Tg[I(HEAD, 1)] = Math.sin(t * 0.5) * 0.5; Tg[I(HEAD, 0)] = 0.08;
-          if (p.rnd[3] > 0.5) { Tg[I(SHL, 1)] = -0.6; Tg[I(SHR, 1)] = 0.6; Tg[I(SHL, 0)] = 0.25; Tg[I(SHR, 0)] = 0.25; Tg[I(ELL, 0)] = -0.5; Tg[I(ELR, 0)] = -0.5; } // hands behind back
-        } else {
-          Tg[I(HEAD, 1)] = Math.sin(t * 0.37) * 0.35;
-        }
+        const idle = st === 'idle' ? ai.idle : st === 'cower' ? (ai.handsUp ? 'handsUp' : 'hide') : (st === 'wait' ? (p.rnd[4] > 0.6 ? 'armsCrossed' : 'wait') : (ai.chat ? 'chat' : 'stand'));
+        extKey = idle;
+        Tg[I(HEAD, 1)] = Math.sin(t * 0.37) * 0.35;
         lam = 7;
+        const ext = this._poses?.[idle];
+        if (ext) {
+          Tg.fill(0);
+          const o = ext(p, t, Tg, POSES[idle] === ext ? this : POSE_J, dt) || {};
+          if (p.extName !== idle) { p.extName = idle; p.extT = 0; }
+          p.extT = (p.extT || 0) + dt;
+          // planted poses are followed exactly after a short blend: smoothing them would make the feet slide
+          rootY = o.rootY ?? 0; lam = o.lam ?? (o.exact ? 7 + 260 * clamp(p.extT / 0.6, 0, 1) ** 3 : 14);
+          rX = o.rootX || 0; rZ = o.rootZ || 0; rYaw = o.rootYaw || 0; propR = o.prop || null; propL = o.propL || null; gL = o.gripL ?? gL; gR = o.gripR ?? gR; follow = !!o.look;
+          extPose = true;
+        }
       }
       if (fight) {
         const b = Math.sin(t * 7) * 0.02;
@@ -2066,31 +3079,35 @@ export class NPCs {
       const P = this.G.player;
       if (P && P.position && !run && !fight && st !== 'attack') {
         const dx = P.position.x - p.position.x, dz = P.position.z - p.position.z;
-        if (dx * dx + dz * dz < 50) {
+        if ((!extPose || follow) && dx * dx + dz * dz < 50 && Math.abs(P.position.y - p.position.y) < 3) {
           const rel = wrapAngle(Math.atan2(dx, dz) - p.heading);
-          if (Math.abs(rel) < 1.9) Tg[I(HEAD, 1)] = clamp(rel, -1.1, 1.1) * 0.9 - Tg[I(SPINE, 1)];
+          if (Math.abs(rel) < 1.9) { const w = extPose ? 1 - clamp((Math.abs(rel) - 1.2) / 0.7, 0, 1) : 1; Tg[I(HEAD, 1)] = lerp(Tg[I(HEAD, 1)], clamp(rel, -1.1, 1.1) * 0.9 - Tg[I(SPINE, 1)] - (extPose ? Tg[I(PELVIS, 1)] + Tg[I(CHEST, 1)] : 0), w * (p.lookW = damp(p.lookW ?? 0, 1, 3, dt))); }
         }
       }
       if (ai.flinch > 0) { const f = ai.flinch / 0.3; Tg[I(SPINE, 0)] -= 0.4 * f; Tg[I(HEAD, 0)] -= 0.35 * f; Tg[I(SHL, 2)] += 0.4 * f; Tg[I(SHR, 2)] -= 0.4 * f; lam = 25; }
       if (st !== 'idle' || ai.idle !== 'lounge') { if (!moving || st === 'attack' || fight) rootY += 0; else rootY = p.rootY; }
     }
+    if (!extPose || extKey !== p.extName) p.extName = extPose ? p.extName : null;
     // smooth towards target
     const k = 1 - Math.exp(-lam * dt);
     for (let i = 0; i < NJ * 3; i++) A[i] += (Tg[i] - A[i]) * k;
     if (!lying && st !== 'getup' && st !== 'dying') {
-      p.rootY = st === 'dodge' ? p.rootY : damp(p.rootY, rootY, 14, dt);
-      if (p.speed > 0.12 && st !== 'dodge' && st !== 'cower') p.rootY = this._bob;
+      p.rootY = st === 'dodge' ? p.rootY : extPose ? lerp(p.rootY, rootY, k) : damp(p.rootY, rootY, 14, dt);
+      const kr = extPose ? k : 1 - Math.exp(-9 * dt);
+      p.rootX = lerp(p.rootX, rX, kr); p.rootZ = lerp(p.rootZ, rZ, kr); p.rootYaw = p.rootYaw + wrapAngle(rYaw - p.rootYaw) * kr;
+      if (p.speed > 0.12 && !extPose && st !== 'dodge' && st !== 'cower') p.rootY = this._bob;
       // place again with the fresh bob
       p.py = p.groundY + (HIP_H + p.rootY) * p.scale;
     }
-    // dynamic props
-    const vi = p.vis;
-    const ph = phoneOn ? 1 : 0;
-    if (vi[PI_.phone] !== ph) this._setVis(p, PI_.phone, ph);
-    const gn = p.weaponOut && p.weapon && p.alive ? 1 : 0;
-    if (vi[PI_.gun] !== gn) this._setVis(p, PI_.gun, gn);
-    const bg = p.look.bag && st !== 'fight' && !(p.weaponOut) && !p.bodyOn && p.alive ? 1 : 0;
-    if (vi[PI_.bag] !== bg) this._setVis(p, PI_.bag, bg);
+    // things in the hands
+    const gn = !!(p.weaponOut && p.weapon && p.alive);
+    if (p.gunOn !== gn && p.shown) { p.gunOn = gn; this._part(p, 'gun', gn); }
+    const bg = !!(p.look.bag && st !== 'fight' && !gn && !p.bodyOn && p.alive && !extPose && !p.seat);
+    if (p.bagOn !== bg && p.shown) { p.bagOn = bg; this._part(p, 'bag', bg); }
+    const live = p.alive && !p.bodyOn;
+    if (st === 'fight') gL = gR = 1; else if (gn) { gR = 1; gL = 0.9; } else if (!extPose) { if (propR) gR = PROP_GRIP[propR] ?? 0.95; if (bg || propL) gL = 0.95; if (p.speed > 2.6) gL = gR = 0.75; }
+    if (Math.abs(gL - p.gripL) > 0.04 || Math.abs(gR - p.gripR) > 0.04) { p.gripL = gL; p.gripR = gR; this._grip(p); }
+    this._prop(p, live && !gn ? propR : null); this._prop(p, live ? propL : null, true);
   }
   _walkPose(p, Tg, sp, panic) {
     const run = sp > 2.6;
@@ -2123,86 +3140,30 @@ export class NPCs {
   }
 
   _writeMatrices(p) {
-    if (p.slot < 0) return;
-    const J = this._J, A = p.pose;
-    _eu.set(p.rx, p.ry, p.rz, 'YXZ');
+    if (p.slot < 0 || !p.shown) return;
+    _eu.set(p.rx, p.ry + p.rootYaw, p.rz, 'YXZ');
     _q.setFromEuler(_eu);
     _sc.set(p.scale, p.scale, p.scale);
-    _pv.set(p.px, p.py, p.pz);
-    J[0].compose(_pv, _q, _sc);
-    _eu.set(A[0], A[1], A[2], 'XYZ'); _ml.makeRotationFromEuler(_eu); J[0].multiply(_ml);
-    for (let j = 1; j < NJ; j++) {
-      _eu.set(A[j * 3], A[j * 3 + 1], A[j * 3 + 2], 'XYZ');
-      _ml.makeRotationFromEuler(_eu);
-      const o = OFF[j], e = _ml.elements; e[12] = o[0]; e[13] = o[1]; e[14] = o[2];
-      J[j].multiplyMatrices(J[PARENT[j]], _ml);
-    }
-    const slot = p.slot, V = p.vis, parts = this.parts;
-    for (let k = 0; k < parts.length; k++) {
-      if (!V[k]) continue;
-      const part = parts[k], js = part.joints, mult = part.mult;
-      const base = part.sparse ? part.map[slot] : slot;
-      if (base < 0) continue;
-      for (let s = 0; s < mult; s++) {
-        let m = J[js[s]];
-        if (part.girth) { _mg.copy(m).scale(part.girth === 't' ? p.gT : p.gH); m = _mg; }
-        part.mesh.setMatrixAt(base * mult + s, m);
-      }
-    }
+    const sh = Math.sin(p.ry), ch = Math.cos(p.ry), ox = p.rootX * p.scale, oz = p.rootZ * p.scale;
+    _pv.set(p.px + ox * ch + oz * sh, p.py, p.pz - ox * sh + oz * ch);
+    _mg.compose(_pv, _q, _sc);
+    const slot = p.slot, J = solveJoints(_mg, p.pose);
+    this.people.setBones(slot, J);
     // decals: sunbather towel and pool under corpses
     if (p.lounge && p.state === 'idle' && p.ai.idle === 'lounge') {
       _eu.set(0, p.heading, 0, 'YXZ'); _q.setFromEuler(_eu);
       const h = p.heading, off = -0.12;
       _pv.set(p.px + Math.sin(h) * off, p.groundY + 0.02, p.pz + Math.cos(h) * off);
       _sc.set(1, 1, 1);
-      _mg.compose(_pv, _q, _sc); this.matMesh.setMatrixAt(slot, _mg);
+      _mg.compose(_pv, _q, _sc); this._flat(this.matMesh, slot, _mg);
     }
     if (!p.alive && p.ai.pool > 0) {
       const e = J[CHEST].elements;
       const r = (0.25 + 0.55 * Math.sqrt(p.ai.pool)) * (1 - (p.sink || 0));
       _pv.set((e[12] + p.px) / 2, p.groundY + 0.012, (e[14] + p.pz) / 2);
       _q.identity(); _sc.set(r * (0.9 + p.rnd[1] * 0.3), 1, r);
-      _mg.compose(_pv, _q, _sc); this.poolMesh.setMatrixAt(slot, _mg);
+      _mg.compose(_pv, _q, _sc); this._flat(this.poolMesh, slot, _mg);
     }
-  }
-
-  // bake a ped (look + pose array) into one vertex-coloured geometry (origin at pelvis)
-  _bake(look, A) {
-    const J = []; for (let i = 0; i < NJ; i++) J.push(new THREE.Matrix4());
-    J[0].makeScale(look.scale, look.scale, look.scale);
-    for (let j = 1; j < NJ; j++) {
-      _eu.set(A[j * 3], A[j * 3 + 1], A[j * 3 + 2], 'XYZ'); _ml.makeRotationFromEuler(_eu);
-      const o = OFF[j], e = _ml.elements; e[12] = o[0]; e[13] = o[1]; e[14] = o[2];
-      J[j].multiplyMatrices(J[PARENT[j]], _ml);
-    }
-    const L = look;
-    const shirt = L.dress ? L.dressCol : L.shirt;
-    const cols = {
-      pants: L.dress ? L.dressCol : L.pants, dress: L.dressCol, shirt, skin: L.skin, face: L.face, hair: L.hair, hat: L.hatCol,
-      glasses: L.glassCol, bandana: GANG_TEAL, uarm: L.longSleeve ? shirt : L.skin, farm: L.longSleeve ? shirt : L.skin,
-      thigh: L.dress ? L.skin : L.pants, shin: (L.dress || L.shorts) ? L.skin : L.pants, shoe: L.shoe, bag: L.bagCol, phone: '#16181d', gun: '#1d1f24', towel: L.towelCol,
-    };
-    const want = {
-      hips: 1, skirt: L.dress, torso: 1, head: 1, face: 1, hairS: L.hairStyle === 'S' && !L.bandana, hairL: L.hairStyle === 'L' && L.hat !== 'copcap', hairB: L.hairStyle === 'B',
-      hairC: L.hairStyle === 'C' && !L.hat, cap: L.hat === 'cap', sunhat: L.hat === 'sunhat', copcap: L.hat === 'copcap', glasses: L.glasses, bandana: L.bandana,
-      uarm: 1, sleeve: L.sleeve && !L.longSleeve, farm: 1, hand: 1, thigh: 1, shin: 1, shoe: 1,
-    };
-    const list = [];
-    const gT = new THREE.Vector3(L.gT, 1, (L.gT + 1) / 2), gH = new THREE.Vector3(L.gH, 1, L.gH);
-    for (const [name, joints, ck, , girth] of PARTS) {
-      if (!want[name]) continue;
-      const col = new THREE.Color(cols[ck] || '#ff00ff');
-      for (const j of joints) {
-        const geo = this.geos[name].clone();
-        const m = J[j].clone(); if (girth) m.scale(girth === 't' ? gT : gH);
-        geo.applyMatrix4(m);
-        const n = geo.attributes.position.count, ca = new Float32Array(n * 3);
-        for (let i = 0; i < n; i++) { ca[i * 3] = col.r; ca[i * 3 + 1] = col.g; ca[i * 3 + 2] = col.b; }
-        geo.setAttribute('color', new THREE.BufferAttribute(ca, 3));
-        list.push(geo);
-      }
-    }
-    return M(list);
   }
 
   // ================================================================== audio

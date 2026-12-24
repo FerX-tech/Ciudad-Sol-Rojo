@@ -5,6 +5,7 @@
 // Talks to other modules only through G / G.events (every optional call guarded).
 import * as THREE from 'three';
 import { clamp, lerp, damp, dampAngle, wrapAngle, TAU } from './util.js';
+import { AIRPORT } from './layout.js';
 
 // ----------------------------------------------------------------------------- tuning
 // Per-star unit caps (a "fair" AAA chase: pressure ramps up, never a swarm):
@@ -31,6 +32,10 @@ const MAX_DPS = [0, 3.2, 4.6, 16, 21, 25];        // sustained police damage per
 const DPS_BURST = 1.0;                            // bucket capacity in seconds of MAX_DPS
 const COP_DMG = [0, 5, 6, 8, 9, 10];              // pistol bullet damage per star (smg ×0.8)
 const ARREST_DIST = 2.2, ARREST_TIME = 2.0;
+// Interiors: at RAID_WANTED stars officers who saw Telmo go in follow him after RAID_DELAY s, one every RAID_GAP s
+const RAID_WANTED = 3, RAID_MAX = 3, RAID_DELAY = 8, RAID_GAP = 1.3;
+// Air: the helicopter goes up at HELI_AIR_WANTED stars when Telmo flies, keeps AIR_BACK m behind and AIR_UP m above him
+const HELI_AIR_WANTED = 3, AIR_BACK = 34, AIR_UP = 9, AIR_TOP = 78;
 
 // crime table: min = stars it puts you at when witnessed, heat = added heat,
 // hear = cops hear it within this radius without line of sight, phone = witnesses call it in
@@ -43,6 +48,8 @@ const CRIMES = {
   murder: { min: 2, heat: 1.0, phone: true },
   explosion: { min: 1, heat: 0.6, hear: 80, phone: true },
   ramPolice: { min: 1, heat: 0.35, auto: true },
+  policeHeli: { min: 2, heat: 0.4, auto: true },  // taken from the roof of the station
+  trespass: { min: 1, heat: 0.15, auto: true },   // a car on the runway: the tower sees everything
   default: { min: 1, heat: 0.3 },
 };
 
@@ -58,6 +65,8 @@ const RADIO_UP = [
   'Cortad las calles: controles de carretera y apoyo aéreo en camino.',
   'Desplegad a la Unidad Especial. Objetivo prioritario en {d}.',
 ];
+const SHOUT_AIR = ['¡Aquí Garza Uno! ¡Pose ese aparato ahora mismo!', '¡Está usted volando muy mal y muy buscado!', '¡Aterrice donde podamos verle las manos!', '¡Última vuelta, piloto! ¡Al suelo!'];
+const SHOUT_RAID = ['¡Policía! ¡Vamos a entrar!', '¡Sabemos que estás ahí dentro!', '¡Sal con las manos en alto o entramos!'];
 const RADIO_LOST = ['Hemos perdido al sospechoso. Volved a patrulla.', 'Sin rastro del objetivo. Fin de la búsqueda.', 'Ni rastro. Todas las unidades, retomad la ronda.'];
 
 // scratch
@@ -103,6 +112,9 @@ export class Police {
     this._bustCam = false;
     this._unitPool = [];
     this.settle = 0;                 // 0..1: police aim settles on a suspect standing still in the open
+    this.raid = null;                // officers about to follow him into a building
+    this.runwayPass = 0;             // > 0: scripted scenes may drive on the runway (missions: += 1 in start, -= 1 in cleanup)
+    this._runwayT = -99; this._runwayIn = false;
     this.dmgBucket = 0;              // leaky bucket of recent police gunfire damage (DPS cap)
     this._frustum = new THREE.Frustum();
     this._pv = new THREE.Matrix4();
@@ -118,6 +130,8 @@ export class Police {
     ev?.on?.('shot', (e) => this._onShot(e || {}));
     ev?.on?.('player:respawned', () => { this.clear(true); this._endBustCam(); });
     ev?.on?.('phase', (e) => { if (e?.phase === 'title') this.clear(true); });
+    ev?.on?.('interior:enter', (e) => this._onRoomEnter(e || {}));
+    ev?.on?.('interior:exit', (e) => this._onRoomExit(e || {}));
     this._buildFallbackCopAssets();
   }
 
@@ -149,7 +163,7 @@ export class Police {
     this.hostileT = -99;
     this.calls.length = 0;
     this.contact = false;
-    this.bust = null;
+    this.bust = null; this.raid = null;
     this.settle = 0; this.dmgBucket = 0;
     for (const c of this.cars) this._releaseCar(c);
     this.cars.length = 0;
@@ -184,9 +198,17 @@ export class Police {
     const v = this._playerVel();
     return v ? hyp(v.x, v.z) : 0;
   }
+  // height of the player's feet / wheels, and whether police on the ground can physically reach him there
+  _playerY() { const P = this.G.player; return P?.vehicle ? P.vehicle.position.y || 0 : P?.position?.y || 0; }
+  // flying: any aircraft off its wheels, however low, or a parachute
+  _airborne() { const P = this.G.player, v = P?.vehicle; if (v) return !!v.air && (this._playerY() > 4 || (v.air.onGround === false && (v.air.agl ?? 0) > 0.3)); return P?.motion?.kind === 'chute'; }
+  // same storey: officers on the street, on a roof and in a room share x, z
+  _level(p, tol = 3) { return Math.abs((p.position.y || 0) - this._playerY()) <= tol; }
+  _indoors() { return !!this.G.world?.space; }
   _playing() { return this.G.state?.phase === 'playing'; }
 
   _know() {
+    if (this.t - (this.foamT ?? -9) < 0.25) return;      // hidden in the foam of the car wash (missions._foam)
     const pp = this._playerPos();
     if (pp) { this.lastKnown.x = pp.x; this.lastKnown.z = pp.z; }
     const pv = this._playerVel();
@@ -257,7 +279,7 @@ export class Police {
         victim._copKillT = this.t;
       }
     }
-    const polVeh = e.police === true || !!e.vehicle?.isPolice;
+    const polVeh = e.type !== 'trespass' && (e.police === true || !!e.vehicle?.isPolice);
     if (copVictim) {
       witnessed = true; this.hostileT = this.t;
       const dead = e.type === 'murder' || victim?.alive === false;
@@ -272,7 +294,7 @@ export class Police {
       this._raise(min, heat * (0.75 + sev * 0.25));
     } else if (cfg.phone || (e.severity || 0) >= 1 && (e.type === 'murder' || e.type === 'hitPed')) {
       // a civilian may call it in
-      if (this.calls.length < 4) this.calls.push({ t: this.t + 3, x: pos.x, z: pos.z, type: e.type });
+      if (this.calls.length < 4) this.calls.push({ t: this.t + 3, x: pos.x, y: pos.y || 0, z: pos.z, type: e.type });
     }
   }
 
@@ -282,6 +304,7 @@ export class Police {
     const pp = this._playerPos();
     if (!pp) return;
     const d = hyp(v.position.x - pp.x, v.position.z - pp.z);
+    if (this._indoors()) return;
     if (d < 90 || this.wanted > 0) { this.hostileT = this.t; this._raise(Math.min(5, Math.max(2, this.wanted + 1)), 0); }
   }
 
@@ -309,7 +332,7 @@ export class Police {
     const p = e.position;
     for (const r of this.cops) {
       const q = r.ped.position;
-      if (r.ped.alive !== false && hyp(q.x - p.x, q.z - p.z) < 22) { if (this.wanted > 0) this.hostileT = this.t; break; }
+      if (r.ped.alive !== false && Math.abs(q.y - (p.y || 0)) < 12 && hyp(q.x - p.x, q.z - p.z) < 22) { if (this.wanted > 0) this.hostileT = this.t; break; }
     }
   }
 
@@ -334,12 +357,14 @@ export class Police {
     const G = this.G;
     const night = this._night();
     const footR = lerp(42, 30, night), carR = lerp(50, 38, night);
-    const px = pos.x, pz = pos.z, py = 1.0;
+    const px = pos.x, pz = pos.z, py = (pos.y || 0) + 1.0;
+    // inside an interior only officers in the same room are witnesses; from the street you cannot see (or hear) in
+    if (py > 500) return !!G.npcs?.list?.some((n) => n.kind === 'cop' && n.alive !== false && Math.abs(n.position.y + 1 - py) < 4);
     const peds = G.npcs?.list;
     if (peds) for (let i = 0; i < peds.length; i++) {
       const n = peds[i];
-      if (!n || n.alive === false || !n.position || n.kind !== 'cop') continue;
-      const d = hyp(n.position.x - px, n.position.z - pz);
+      if (!n || n.alive === false || !n.position || n.kind !== 'cop' || n.position.y > 500) continue;
+      const d = hyp(n.position.x - px, n.position.z - pz, Math.max(0, Math.abs(n.position.y + 1 - py) - 4));
       if (d < hear || d < 6) return true;
       if (d < footR && this._los(n.position.x, 1.6, n.position.z, px, py, pz)) return true;
     }
@@ -386,14 +411,17 @@ export class Police {
     const night = this._night();
     // chasing crews are actively looking for you: they see much further than ambient witnesses
     const footR = lerp(55, 38, night), carR = lerp(130, 90, night);
-    const tx = pp.x, tz = pp.z, ty = this.G.player?.vehicle ? 1.0 : 1.25;
+    const py = this._playerY(), low = py < 4; // point-blank shortcuts only count on the same level
+    const tx = pp.x, tz = pp.z, ty = py + (this.G.player?.vehicle ? 1.0 : 1.25);
     let seen = false, nearestSeer = Infinity;
     for (const r of this.cops) {
       const n = r.ped;
       if (n.alive === false) { r.los = false; continue; }
       const d = hyp(n.position.x - tx, n.position.z - tz);
       r.dist = d;
-      r.los = d < 7 || (d < footR + 20 && this._los(n.position.x, 1.6, n.position.z, tx, ty, tz));
+      const same = Math.abs((n.position.y || 0) - py) < 4;
+      if (this._indoors() && !same) { r.los = false; r.dist = d; continue; }
+      r.los = (same && d < 7) || (d < footR + 20 && this._los(n.position.x, (n.position.y || 0) + 1.6, n.position.z, tx, ty, tz));
       if (r.los && d < footR) { seen = true; nearestSeer = Math.min(nearestSeer, d); }
     }
     // attack tokens: only the closest few officers with a clear shot may fire at once
@@ -406,22 +434,23 @@ export class Police {
     for (const r of order) { if (given >= maxShooters) break; r.token = true; given++; }
     for (const c of this.cars) {
       const v = c.v;
-      if (v.wrecked || v.removed || v.driver !== 'police') { c.los = false; continue; }
+      if (v.wrecked || v.removed || v.driver !== 'police' || this._indoors()) { c.los = false; continue; }
       const d = hyp(v.position.x - tx, v.position.z - tz);
       c.dist = d;
-      c.los = d < 12 || (d < carR && this._los(v.position.x, 1.4, v.position.z, tx, ty, tz));
+      c.los = (low && d < 12) || (d < carR && this._los(v.position.x, 1.4, v.position.z, tx, ty, tz));
       if (c.los) { seen = true; nearestSeer = Math.min(nearestSeer, d); }
     }
     for (const rb of this.roadblocks) {
       const d = hyp(rb.x - tx, rb.z - tz);
-      if (d < 50 && this._los(rb.x, 1.5, rb.z, tx, ty, tz)) { seen = true; nearestSeer = Math.min(nearestSeer, d); }
+      if (d < 50 && !this._indoors() && this._los(rb.x, 1.5, rb.z, tx, ty, tz)) { seen = true; nearestSeer = Math.min(nearestSeer, d); }
     }
     const H = this.heli;
-    if (H && (H.state === 'orbit' || H.state === 'arrive')) {
+    if (H && !this._indoors() && (H.state === 'orbit' || H.state === 'arrive')) {
       const dh = hyp(H.pos.x - tx, H.pos.z - tz);
       const sd = hyp(H.spot.x - tx, H.spot.z - tz);
       const inCone = sd < 11 + (night < 0.5 ? 12 : 0);
       H.sees = dh < 85 && inCone && this._los(H.pos.x, H.pos.y - 2, H.pos.z, tx, ty, tz);
+      if (!H.sees && this._airborne() && dh < 240) H.sees = this._los(H.pos.x, H.pos.y - 1, H.pos.z, tx, ty, tz); // nothing to hide behind up there
       // daylight: the observer spots you anywhere close below as long as nothing covers you
       if (!H.sees && night < 0.5 && dh < 55) H.sees = this._los(H.pos.x, H.pos.y - 2, H.pos.z, tx, ty, tz);
       if (H.sees) seen = true;
@@ -446,9 +475,10 @@ export class Police {
         if (this.t < c.t) continue;
         this.calls.splice(i, 1);
         if (!playing) continue;
-        if (this._civilianNear(c.x, c.z, 38)) {
+        if (this._civilianNear(c.x, c.z, 38, c.y)) {
           const base = c.type === 'murder' ? Math.min(5, Math.max(1, this.wanted + 1)) : Math.max(1, this.wanted);
           this._raise(base, 0.2);
+          if (c.y > 500 && this._indoors() && !this.raid) this._planRaid(4);   // called from inside: they know where he is
           G.hud?.notify?.('Un testigo ha llamado a la policía', 2600);
         }
       }
@@ -492,7 +522,7 @@ export class Police {
       this.searchRadius = 60 + 40 * this.wanted;
       this.searchCenter.x = this.lastKnown.x; this.searchCenter.z = this.lastKnown.z;
       const outside = hyp(pp.x - this.lastKnown.x, pp.z - this.lastKnown.z) > this.searchRadius;
-      if (this.evading && playing && unseen > 3) this.clearT += dt * (outside ? 1 : 0.2);
+      if (this.evading && playing && unseen > 3) this.clearT += dt * (outside ? 1 : this._indoors() && !this.raid && !this.cops.some((r) => r.inside) ? 0.4 : 0.2);
       else if (!this.evading) this.clearT = 0;
       if (this.clearT >= 8 + 4 * this.wanted) this._evaded();
     } else {
@@ -505,6 +535,8 @@ export class Police {
       this._roadblockLogic(pp);
       this._arrestLogic(pp, dt);
     } else this.arrestT = 0;
+    this._raidLogic(dt);
+    if (playing) this._runwayLogic(dt);
     this._heliLogic(pp, dt);
 
     // drive units
@@ -521,12 +553,12 @@ export class Police {
     this._buildUnits();
   }
 
-  _civilianNear(x, z, r) {
+  _civilianNear(x, z, r, y = 0) {
     const peds = this.G.npcs?.list;
     if (!peds) return false;
     for (let i = 0; i < peds.length; i++) {
       const n = peds[i];
-      if (!n || n.alive === false || !n.position || n.kind === 'cop') continue;
+      if (!n || n.alive === false || !n.position || n.kind === 'cop' || Math.abs((n.position.y || 0) - y) > 25) continue;
       if (hyp(n.position.x - x, n.position.z - z) < r) return true;
     }
     return false;
@@ -569,7 +601,7 @@ export class Police {
     if (peds && this.cops.length < Math.min(MAX_FOOT, FOOT_WANT[this.wanted])) {
       for (let i = 0; i < peds.length; i++) {
         const n = peds[i];
-        if (!n || n.alive === false || n.kind !== 'cop' || n._police || n.inVehicle || !n.position) continue;
+        if (!n || n.alive === false || n.kind !== 'cop' || n._police || n.inVehicle || !n.position || n.controller || n.scripted || !this._level(n, 6)) continue;
         if (hyp(n.position.x - pp.x, n.position.z - pp.z) > 70) continue;
         this._attachCop(n, null, false);
         if (this.cops.length >= Math.min(MAX_FOOT, FOOT_WANT[this.wanted])) break;
@@ -596,6 +628,8 @@ export class Police {
     if (this.t < this.spawnT) return;
     const G = this.G;
     const w = this.wanted;
+    // no fresh ground units while the player is in the air or inside a building (the helicopter handles the air)
+    if (this._airborne() || this._indoors()) { this.spawnT = this.t + 1; return; }
     // hard cap per star: deployed (parked) cars still count as units on the scene
     const carCap = Math.min(MAX_CARS, CAR_WANT[w]);
     const hasVeh = typeof G.vehicles?.spawn === 'function';
@@ -798,12 +832,15 @@ export class Police {
         const PV = P.vehicle;
         const ph = PV.heading || 0, pfx = Math.sin(ph), pfz = Math.cos(ph);
         // suspect sitting still in a car: pull up, crew gets out (arrest at 1-2★, gunfight at 3★+)
-        if (dist < (w >= 3 ? 20 : 15) && pSpeed < 1.5) c.stopT += dt; else c.stopT = Math.max(0, c.stopT - dt * 2);
+        if (dist < (w >= 3 ? 20 : 15) && pSpeed < 1.5 && !this._airborne()) c.stopT += dt; else c.stopT = Math.max(0, c.stopT - dt * 2);
         if (c.stopT > (w >= 3 ? 2.5 : 2) && this.footOK && this.cops.length < Math.min(MAX_FOOT, FOOT_WANT[w])) {
           c.state = 'deploy'; c.deployT = 0.4; c.stopT = 0; v.stopRequested = true;
           return;
         }
-        if (w < 3 && dist < 18) {
+        if (this._airborne()) { // shadow him from the street, nobody can ram an aircraft in flight
+          if (dist < 16) { v.stopRequested = true; return; }
+          maxSpeed = Math.max(8, pSpeed + 4);
+        } else if (w < 3 && dist < 18) {
           if (pSpeed < 3) {
             // box in: cut in and stop across the front of the suspect's car
             // first unit cuts across the front, the next ones close the sides / rear
@@ -1005,11 +1042,88 @@ export class Police {
     } else { c.state = 'chase'; this.footOK = false; setTimeout(() => { this.footOK = true; }, 4000); }
   }
 
+  // ======================================================================= buildings
+  // inner side of the door he used (or the lift) of the active room
+  _roomDoor() {
+    const G = this.G, I = G.interiors, r = I?.room, sp = G.world?.space, d = r?.entered || sp?.door;
+    if (!sp || !d) return null;
+    if (sp.floor != null && r && I.toWorld) { const a = r.arrive || [0, 1.2]; const q = I.toWorld(r.door, a[0], 0, a[1]); return { x: q.x, y: sp.y, z: q.z }; }
+    return { x: d.x - Math.sin(d.heading) * 0.9, y: sp.y, z: d.z - Math.cos(d.heading) * 0.9 };
+  }
+  _planRaid(delay, n = 0) { this.raid = { t: delay, n: n || clamp(this.wanted - 1, 2, RAID_MAX), sent: 0, said: false }; }
+  _onRoomEnter() {
+    const back = this._moved; this._moved = null;
+    if (back) { if (this.wanted >= RAID_WANTED) this._planRaid(6 + Math.random() * 2, back); return; }        // took the lift with officers behind him
+    if (this.wanted >= RAID_WANTED && this.contact && this.t - this.seenT < 2) {
+      this._planRaid(RAID_DELAY);
+      if (this.t - this.radioT > 3) { this.radioT = this.t; const nm = this.G.world?.space?.name; this.G.hud?.subtitle?.('Central', nm ? `Ha entrado en ${nm}. Cubrid la salida.` : 'Se ha metido en un edificio. Cubrid la salida.', 3000); }
+    }
+  }
+  _onRoomExit() { // the room is gone: whoever was in it follows him, by the lift or out of the door
+    let n = 0;
+    for (let i = this.cops.length - 1; i >= 0; i--) { const r = this.cops[i]; if (!r.inside) continue; if (r.ped.alive !== false && r.state !== 'leave') n++; this._removeCop(r); }
+    if (this.raid) { n = Math.max(n, this.raid.t < 3 ? 1 : 0); this.raid = null; }
+    this._moved = n; this._out = n > 0 ? { n, t: 2.4, x: null, y: 0, z: 0 } : null;
+  }
+  _raidLogic(dt) {
+    const G = this.G, W = G.world, R = this.raid, O = this._out;
+    if (O && !this._indoors()) {
+      this._moved = null;
+      const P = G.player;
+      if (O.x === null) { O.x = P.position.x; O.y = P.position.y; O.z = P.position.z; }
+      if (this.wanted < 1 || P.vehicle && this._airborne()) this._out = null;
+      else if (this._playing() && (O.t -= dt) <= 0) {
+        const c = W.collideAt?.(O.x, O.z, 0.4, O.y) || O;
+        const r = this.cops.length < MAX_FOOT ? this._spawnCop(c.x, c.z, null, O.y) : null;
+        if (r) G.audio?.play?.('door', { position: r.ped.position, volume: 0.7 });
+        O.t = RAID_GAP; if (--O.n <= 0) this._out = null;
+      }
+    } else if (O) this._out = null;
+    if (!R) return;
+    if (!this._indoors() || this.wanted < RAID_WANTED) { this.raid = null; return; }
+    if (!this._playing() || G.interiors?.busy) return;
+    R.t -= dt;
+    const q = this._roomDoor(); if (!q) return;
+    if (!R.said && R.t < 3.6) {
+      R.said = true; this.shoutT = this.t;
+      G.hud?.subtitle?.('Agente', SHOUT_RAID[(Math.random() * SHOUT_RAID.length) | 0], 2200);
+      for (let i = 0; i < 3; i++) setTimeout(() => { if (this.raid === R) G.audio?.play?.('punch', { position: new THREE.Vector3(q.x, q.y + 1.3, q.z), volume: 0.9, pitch: 0.55 }); }, i * 260);
+    }
+    if (R.t > 0) return;
+    // one of the officers waiting outside goes in; if there is none close, another one from the cars
+    let best = null, bd = 70;
+    for (const r of this.cops) { if (r.inside || r.own || r.ped.alive === false || r.ped.bodyOn) continue; const d = hyp(r.ped.position.x - q.x, r.ped.position.z - q.z); if (d < bd) { bd = d; best = r; } }
+    if (best) { const w = best.ped.weapon; this._removeCop(best); best = w; } else if (this.cops.length >= MAX_FOOT) { this.raid = null; return; }
+    const r = this._spawnCop(q.x, q.z, null, q.y);
+    if (r) {
+      r.inside = true; r.pref = 4 + Math.random() * 4; r.react = 0; r.knowUntil = this.t + 10;
+      r.ped.heading = Math.atan2(G.player.position.x - q.x, G.player.position.z - q.z);
+      G.audio?.play?.('door', { position: r.ped.position, volume: 1 });
+      this._know(); this.contact = true;
+    }
+    R.sent++; R.t = RAID_GAP * (0.8 + Math.random() * 0.5);
+    if (R.sent >= R.n) this.raid = null;
+  }
+
+  // a car on the runway is a crime of its own (one star). Aircraft, passengers and scripted scenes (runwayPass) are free
+  _runwayLogic(dt) {
+    this._rwT = (this._rwT || 0) - dt; if (this._rwT > 0) return; this._rwT = 0.25;
+    const G = this.G, P = G.player, v = P?.vehicle, R = AIRPORT.runway, B = G.world?.bounds;
+    const on = !!v && !v.air && !P.passenger && (v.position.y || 0) < 2 && !!B && B.z1 > R.z + R.width / 2 && v.position.x > R.x0 && v.position.x < R.x1 && Math.abs(v.position.z - R.z) < R.width / 2 - 1;
+    if (on && !this._runwayIn && !(this.runwayPass > 0) && this.t - this._runwayT > 20) {
+      this._runwayT = this.t;
+      G.hud?.subtitle?.('Torre de control', '¡Un coche en la pista! ¡Seguridad, sáquenlo antes de que alguien aterrice encima!', 3600);
+      G.events?.emit?.('crime', { type: 'trespass', position: v.position.clone(), severity: 0.5, vehicle: v, own: true });
+    }
+    if (on) this._runwayT = Math.max(this._runwayT, this.t - 12);
+    this._runwayIn = on;
+  }
+
   // ======================================================================= roadblocks
   _roadblockLogic(pp) {
     if (this.wanted < 4 || this.t < this.rbT || this.roadblocks.length >= 1) return;
     const G = this.G, W = G.world, P = G.player;
-    if (!P?.vehicle || !W?.roads || !W.roadAt || typeof G.vehicles?.spawn !== 'function') return;
+    if (!P?.vehicle || P.vehicle.air || !W?.roads || !W.roadAt || typeof G.vehicles?.spawn !== 'function') return;
     const vel = P.vehicle.velocity;
     const spd = vel ? hyp(vel.x, vel.z) : 0;
     if (spd < 9) return;
@@ -1118,7 +1232,7 @@ export class Police {
   // a player vehicle over the strip loses its tyres: low top speed, wobbly steering
   _spikeCheck(rb, P) {
     const S = rb.spike, PV = P?.vehicle;
-    if (!S || S.hit || !PV) return;
+    if (!S || S.hit || !PV || PV.air || (PV.position.y || 0) > 1) return;
     const along = rb.axis === 'x' ? PV.position.x - S.x : PV.position.z - S.z;
     const across = rb.axis === 'x' ? PV.position.z - S.z : PV.position.x - S.x;
     if (Math.abs(along) < (PV.length || 4.4) * 0.5 && Math.abs(across) < S.len / 2 + 0.6) {
@@ -1134,7 +1248,7 @@ export class Police {
 
   _flatTyres(P, dt) {
     const PV = P?.vehicle;
-    if (!PV || !(PV._flatUntil > this.t) || !PV.velocity) return;
+    if (!PV || PV.air || !(PV._flatUntil > this.t) || !PV.velocity) return;
     const vx = PV.velocity.x, vz = PV.velocity.z, sp = hyp(vx, vz);
     const cap = 15;
     if (sp > cap) { const k = Math.max(cap / sp, Math.exp(-1.6 * dt)); PV.velocity.x *= k; PV.velocity.z *= k; }
@@ -1186,11 +1300,13 @@ export class Police {
     if (!P || P.alive === false) { this.arrestT = 0; return; }
     // 3★+: no more arrests, it's a gunfight. At 1-2★ even a suspect who fought back is taken in alive
     const hostile = this._hostile();
+    if (this._airborne() || P.motion) { this.arrestT = 0; return; } // nobody arrests a man in the air
     if (hostile && this.wanted >= 3) { this.arrestT = Math.max(0, this.arrestT - dt * 2); return; }
     let near = Infinity, nearR = null;
     for (const r of this.cops) {
       const n = r.ped;
       if (n.alive === false || n.bodyOn || r.state === 'leave' || r.state === 'board') continue;
+      if (Math.abs((n.position.y || 0) - this._playerY()) > 1.8) continue; // roofs, aircraft, interiors
       const d = hyp(n.position.x - pp.x, n.position.z - pp.z);
       if (d < near) { near = d; nearR = r; }
     }
@@ -1266,11 +1382,11 @@ export class Police {
   _hostile() { return this.wanted >= 3 || (this.wanted >= 1 && this.t - this.hostileT < 25); }
 
   // ======================================================================= cops on foot
-  _spawnCop(x, z, car) {
+  _spawnCop(x, z, car, y = 0) {
     const G = this.G;
     if (this.cops.length >= MAX_FOOT) return null;
     let ped = null, own = false;
-    const opts = { kind: 'cop', armed: true, weapon: this.wanted >= 4 ? 'smg' : 'pistol', police: true, special: !!car?.v?.special };
+    const opts = { kind: 'cop', armed: true, weapon: this.wanted >= 4 ? 'smg' : 'pistol', police: true, special: !!car?.v?.special, y };
     if (typeof G.npcs?.spawnPed === 'function') {
       try { ped = G.npcs.spawnPed(x, z, opts); } catch (e) { console.error('[police spawnPed]', e); ped = null; }
     }
@@ -1341,7 +1457,7 @@ export class Police {
     const playing = this._playing();
     const pos = ped.position;
     const dxP = pp.x - pos.x, dzP = pp.z - pos.z;
-    const distP = hyp(dxP, dzP);
+    const distP = hyp(dxP, dzP), base = pos.y || 0, same = this._level(ped), air = this._airborne();
     r.dist = distP;
     let mx = 0, mz = 0, speed = 0, face = null, aiming = false;
 
@@ -1367,17 +1483,32 @@ export class Police {
         mx = (tx - pos.x) / d; mz = (tz - pos.z) / d; speed = d > 4 ? 5.5 : 2.5;
       }
     } else if (r.state === 'leave') {
+      if (r.inside) { // out by the door he came in
+        const q = this._roomDoor(), d = q ? hyp(q.x - pos.x, q.z - pos.z) : 0; if (!q || !same || d < 1.1) { this._removeCop(r); return; }
+        const n = this._navTo(r, q.x, q.z), dn = hyp(n.x - pos.x, n.z - pos.z) || 1; mx = (n.x - pos.x) / dn; mz = (n.z - pos.z) / dn; speed = 1.7;
+      } else {
       // walk away from the player, get removed once out of sight
       if (distP > 75 || (distP > 30 && !this._inView(pos.x, pos.z, 1.5))) { this._removeCop(r); return; }
       mx = -dxP / (distP || 1); mz = -dzP / (distP || 1); speed = 1.5;
+      }
     } else {
       // pursue
       const hostile = this._hostile();
       const knows = this.t - this.seenT < 4 || r.los;
       const gx = knows ? pp.x : this.lastKnown.x, gz = knows ? pp.z : this.lastKnown.z;
       const dgx = gx - pos.x, dgz = gz - pos.z, dg = hyp(dgx, dgz) || 1;
-      if (distP > 140 && !this._inView(pos.x, pos.z, 1.5)) { this._removeCop(r); return; }
-      if (r.bust && this.bust && r === this.bust.cop) {
+      if (distP > 140 && !this._inView(pos.x, pos.z, 1.5, base + 1.2)) { this._removeCop(r); return; }
+      if (!same && !air && (this._indoors() || !r.los)) {
+        // he is in a building or up on a roof: spread out around the door and keep it covered
+        const a = ped.id * 2.4, R = 4.5 + (ped.id % 3) * 1.7, L = this.lastKnown, tx = L.x + Math.sin(a) * R, tz = L.z + Math.cos(a) * R, d = hyp(tx - pos.x, tz - pos.z);
+        if (d > 1.2 && !(r.siege > this.t)) { const n = this._navTo(r, tx, tz), dn = hyp(n.x - pos.x, n.z - pos.z) || 1; mx = (n.x - pos.x) / dn; mz = (n.z - pos.z) / dn; speed = d > 9 ? 5.6 : Math.min(2.6, d * 1.4); if (d < 7 && (r.siegeT = (r.siegeT || 0) + dt) > 4) { r.siege = this.t + 6; r.siegeT = 0; } }
+        face = Math.atan2(L.x - pos.x, L.z - pos.z); aiming = hostile && d < 8; r.burst = 0; r.flank = null;
+      } else if (air) {
+        // an aircraft overhead: stay out from under it, follow it with the gun, never cuffs
+        if (distP < 9) { mx = -dxP / (distP || 1); mz = -dzP / (distP || 1); speed = 3; } else if (distP > 34) { const n = this._navTo(r, pp.x, pp.z), dn = hyp(n.x - pos.x, n.z - pos.z) || 1; mx = (n.x - pos.x) / dn; mz = (n.z - pos.z) / dn; speed = 5.4; }
+        face = Math.atan2(dxP, dzP); aiming = r.los && distP < 90; r.flank = null;
+        if (aiming && playing && r.token && this.wanted >= 3 && this._playerY() < 70) this._copShoot(r, pp, distP, dt); else r.burst = 0;
+      } else if (r.bust && this.bust && r === this.bust.cop) {
         // cuffing: step in behind the suspect
         const PV = P?.vehicle;
         const h = (PV ? PV.heading : P?.heading) || 0;
@@ -1457,7 +1588,7 @@ export class Police {
         if (r.flank || this.t < (r.coverOffT || 0)) cover = null;
         r.strafeT -= dt;
         if (r.strafeT <= 0) { r.strafeT = 1.6 + Math.random() * 2.2; r.strafe = -r.strafe; if (Math.random() < 0.3) r.pauseT = 0.5 + Math.random() * 0.6; r.pref = 12 + Math.random() * 12; }
-        if (distP < (w >= 3 ? 5 : 3.5)) {
+        if (distP < (r.inside ? 2.6 : w >= 3 ? 5 : 3.5)) {
           // right on top of the suspect: back off to firing range, gun still up
           mx = -dxP / (distP || 1); mz = -dzP / (distP || 1); speed = 3.6;
           r.flank = null;
@@ -1525,15 +1656,15 @@ export class Police {
     if (r.speed > 0.05 && r.mx !== undefined) {
       this._carSlide(r, pos);
       let nx = pos.x + r.mx * r.speed * dt, nz = pos.z + r.mz * r.speed * dt;
-      if (W?.collideCircle) {
-        const c = W.collideCircle(nx, nz, ped.radius || 0.4);
+      if (W?.collideAt) {
+        const c = W.collideAt(nx, nz, r.inside ? 0.32 : ped.radius || 0.4, base);
         if (c) {
           // slide along walls; if blocked hard, sidestep
           if (c.hit && r.speed > 2 && hyp(c.x - pos.x, c.z - pos.z) < r.speed * dt * 0.3) { const t0 = r.mx; r.mx = -r.mz * r.strafe; r.mz = t0 * r.strafe; }
           nx = c.x; nz = c.z;
         }
       }
-      if (W?.isWater?.(nx, nz)) { nx = pos.x; nz = pos.z; }
+      if (base < 1.2 && W?.isWater?.(nx, nz)) { nx = pos.x; nz = pos.z; }
       if (delegate) { ped.vx = (nx - pos.x) / dt; ped.vz = (nz - pos.z) / dt; }
       else { pos.x = nx; pos.z = nz; }
     }
@@ -1548,7 +1679,7 @@ export class Police {
     } else { r.stuckChk = 0; r.stuckX = undefined; }
     // vehicles: don't stand inside police cars / traffic (very cheap push-out)
     const vl = G.vehicles?.list;
-    if (vl && (this.frame + (ped.id || 0)) % 3 === 0) {
+    if (vl && base < 3 && (this.frame + (ped.id || 0)) % 3 === 0) {
       for (let i = 0; i < vl.length; i++) {
         const v = vl[i];
         const ox = pos.x - v.position.x, oz = pos.z - v.position.z;
@@ -1563,7 +1694,7 @@ export class Police {
         }
       }
     }
-    if (!delegate) pos.y = W?.groundHeight ? Math.max(0, W.groundHeight(pos.x, pos.z)) : 0;
+    if (!delegate) pos.y = Math.max(0, W?.floorAt?.(pos.x, pos.z, pos.y) ?? 0);
     // facing
     const wantH = face !== null ? face : (r.speed > 0.3 && r.mx !== undefined ? Math.atan2(r.mx, r.mz) : (ped.heading || 0));
     ped.heading = dampAngle(ped.heading || 0, wantH, 10, dt);
@@ -1603,6 +1734,8 @@ export class Police {
     const pos = r.ped.position, W = this.G.world;
     const out = r.navOut || (r.navOut = { x: 0, z: 0 });
     out.x = tx; out.z = tz;
+    if (pos.y > 500) return this.G.npcs?.roomStep?.(pos.x, pos.z, tx, tz, out) || out; // around the furniture
+    if (pos.y > 1.2) return out;
     if (!W?.nodes?.length || hyp(tx - pos.x, tz - pos.z) < 3) { r.navPath = null; return out; }
     const goalMoved = !r.navGoal || hyp(r.navGoal.x - tx, r.navGoal.z - tz) > 8;
     if (this.t >= (r.navCheckT || 0) || r.navForce) {
@@ -1632,7 +1765,7 @@ export class Police {
   // move that points into a car's footprint and keep going along its side
   _carSlide(r, pos) {
     const vl = this.G.vehicles?.list;
-    if (!vl) return;
+    if (!vl || pos.y > 3) return;
     for (let i = 0; i < vl.length; i++) {
       const v = vl[i];
       const ox = pos.x - v.position.x, oz = pos.z - v.position.z;
@@ -1705,21 +1838,23 @@ export class Police {
   _flankPoint(r, pp, loose = false) {
     const W = this.G.world, pos = r.ped.position;
     const a0 = Math.atan2(pos.x - pp.x, pos.z - pp.z);
-    const R = loose ? 5 + Math.random() * 9 : clamp(r.pref || 16, 10, 22);
+    const by = pos.y || 0, B = by > 500 ? W?.space?.bounds : null;
+    const R = B ? 3 + Math.random() * 5 : loose ? 5 + Math.random() * 9 : clamp(r.pref || 16, 10, 22);
     const s0 = (r.flankSide = -(r.flankSide || (Math.random() < 0.5 ? 1 : -1)));
     for (let i = 0; i < (loose ? 10 : 6); i++) {
       const side = i & 1 ? -s0 : s0;
       const a = loose ? Math.random() * Math.PI * 2 : a0 + side * (0.55 + Math.random() * 0.75);
       const rr = R * (0.8 + Math.random() * 0.4);
       const x = pp.x + Math.sin(a) * rr, z = pp.z + Math.cos(a) * rr;
-      const c = W?.collideCircle?.(x, z, 0.5);
+      if (B && (x < B[0] + 0.5 || x > B[1] - 0.5 || z < B[2] + 0.5 || z > B[3] - 0.5)) continue;
+      const c = W?.collideAt?.(x, z, 0.5, by);
       if (c && (c.hit || hyp(c.x - x, c.z - z) > 0.05)) continue;
-      if (W?.isWater?.(x, z)) continue;
+      if (by < 1.2 && W?.isWater?.(x, z)) continue;
       if (this.cops.some((o) => o !== r && o.flank && hyp(o.flank.x - x, o.flank.z - z) < 3)) continue;
-      if (!this._los(x, 1.5, z, pp.x, 1.25, pp.z)) continue;
-      if (!loose && !this._los(pos.x, 0.9, pos.z, x, 0.9, z)) continue;
+      if (!this._los(x, by + 1.5, z, pp.x, this._playerY() + 1.25, pp.z)) continue;
+      if (!loose && !B && !this._los(pos.x, by + 0.9, pos.z, x, by + 0.9, z)) continue;
       const dd = hyp(x - pos.x, z - pos.z);
-      return { x, z, loose, until: this.t + (loose ? 4 + dd * 1.8 / 4.5 : 1.5 + dd / 3.5) };
+      return { x, z, loose: loose || !!B, until: this.t + (loose ? 4 + dd * 1.8 / 4.5 : 1.5 + dd / 3.5) };
     }
     return null;
   }
@@ -1814,7 +1949,7 @@ export class Police {
     const w = Math.max(1, this.wanted);
     const inCar = !!P.vehicle;
     const dx = pp.x - origin.x, dz = pp.z - origin.z;
-    const dist = hyp(dx, dz) || 1;
+    const dist = hyp(dx, dz, ((inCar ? P.vehicle.position.y : P.position?.y) || 0) - origin.y) || 1;
     const weapon = opts.weapon || 'pistol';
     let dmg = opts.damage ?? COP_DMG[w] * (weapon === 'smg' ? 0.8 : 1);
     const taken = inCar ? dmg * 0.3 : dmg;                    // what the player would actually lose
@@ -1832,7 +1967,7 @@ export class Police {
       ty = baseY + (inCar ? 0.8 + Math.random() * 0.4 : 0.85 + Math.random() * 0.5);
     } else {
       // pass to the side of / over the target: clear of the body (or the car) by a safe margin
-      const px = -dz / dist, pz = dx / dist;
+      const d2 = hyp(dx, dz) || 1, px = -dz / d2, pz = dx / d2;
       const side = Math.random() < 0.5 ? -1 : 1;
       const off = (inCar ? 3.0 : 1.05) + Math.random() * (inCar ? 2.5 : 1.8);
       tx += px * side * off; tz += pz * side * off;
@@ -1928,9 +2063,12 @@ export class Police {
 
   // ======================================================================= helicopter
   _heliLogic(pp, dt) {
-    const w = this.wanted;
-    if (w >= 4 && this._playing() && (!this.heli || this.heli.state === 'gone')) this._spawnHeli(pp);
-    if (this.heli && w < 3 && this.heli.state !== 'leave' && this.heli.state !== 'gone') this.heli.state = 'leave';
+    const w = this.wanted, H = this.heli, air = this._airborne();
+    if (air) this._airT = this.t;
+    const up = w >= 4 || (w >= HELI_AIR_WANTED && this.t - (this._airT ?? -99) < 15);
+    if (up && this._playing() && !H && !(this._indoors() && w < 4)) this._spawnHeli(pp);
+    if (H && H.state === 'leave' && up && hyp(H.pos.x - pp.x, H.pos.z - pp.z) < 220) H.state = 'arrive';
+    if (H && !up && H.state !== 'leave') H.state = 'leave';
   }
 
   _buildHeliMesh() {
@@ -1969,7 +2107,7 @@ export class Police {
     ctx.fillStyle = 'rgba(0,0,0,0)'; ctx.fillRect(0, 0, 256, 64);
     ctx.font = 'bold 40px Arial, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillStyle = '#ffffff'; ctx.fillText('POLICÍA', 128, 26);
-    ctx.font = 'bold 16px Arial, sans-serif'; ctx.fillStyle = '#ffcf3d'; ctx.fillText('PUERTO PALMERA · PP-1', 128, 54);
+    ctx.font = 'bold 16px Arial, sans-serif'; ctx.fillStyle = '#ffcf3d'; ctx.fillText('PUERTO PALMERA · GARZA 1', 128, 54);
     const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
     const decalM = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false });
     const pg = new THREE.PlaneGeometry(2.2, 0.55);
@@ -2020,13 +2158,13 @@ export class Police {
     const a = Math.random() * TAU;
     const H = this.heli = {
       state: 'arrive', mesh: M,
-      pos: new THREE.Vector3(pp.x + Math.cos(a) * 260, 75, pp.z + Math.sin(a) * 260),
+      pos: new THREE.Vector3(pp.x + Math.cos(a) * 260, Math.max(75, this._airborne() ? this._playerY() + 20 : 0), pp.z + Math.sin(a) * 260),
       vel: new THREE.Vector3(), heading: 0, pitch: 0, roll: 0, orbitA: a, spot: new THREE.Vector3(pp.x, 0, pp.z),
-      sees: false, gunT: 3, rotorA: 0, sweepA: Math.random() * TAU, bornT: this.t,
+      sees: false, gunT: 3, voiceT: this.t + 4, rotorA: 0, sweepA: Math.random() * TAU, bornT: this.t,
     };
     H.heading = Math.atan2(pp.x - H.pos.x, pp.z - H.pos.z);
     G.scene.add(M.group); G.scene.add(M.cone); G.scene.add(M.spot);
-    M.group.position.copy(H.pos);
+    M.group.position.copy(H.pos); H.spot.y = 0;
     this.debug.heli++;
   }
 
@@ -2037,7 +2175,9 @@ export class Police {
     const playing = this._playing() || G.state?.phase === 'dead' || G.state?.phase === 'busted';
     if (!playing && G.state?.phase !== 'cutscene') { this._heliAudio(H, pp, 0); return; }
     // goal
-    let gx, gz, gy = 52, maxV = 30;
+    let gx, gz, gy = 52, maxV = 30, kv = 1.2, ky = 1.5, vy = 8;
+    const py = this._indoors() ? 0 : this._playerY(), air = this._airborne() && H.state !== 'leave';
+    if (py > 1.2) gy = py + 34;
     const knows = this.t - this.seenT < 3;
     if (H.state === 'leave') {
       const dx = H.pos.x - pp.x, dz = H.pos.z - pp.z, d = hyp(dx, dz) || 1;
@@ -2051,18 +2191,42 @@ export class Police {
       gx = fx + Math.cos(H.orbitA) * R; gz = fz + Math.sin(H.orbitA) * R;
       const pv = this._playerVel();
       if (knows && pv) { gx += pv.x * 1.2; gz += pv.z * 1.2; }
+      if (air && (knows || H.blind > 0)) {
+        // chase in the air: behind him and a little above, weaving, at his speed (a jet gets away)
+        const sp0 = pv ? hyp(pv.x, pv.z) : 0;
+        let ux, uz; if (sp0 > 6) { ux = pv.x / sp0; uz = pv.z / sp0; } else { const l = hyp(fx - H.pos.x, fz - H.pos.z) || 1; ux = (fx - H.pos.x) / l; uz = (fz - H.pos.z) / l; H.weave = (H.weave || 0) + dt * 0.25; const c = Math.cos(dt * 0.25), s0 = Math.sin(dt * 0.25), q = ux * c - uz * s0; uz = ux * s0 + uz * c; ux = q; }
+        const side = Math.sin(this.t * 0.35) * 13;
+        gx = fx - ux * AIR_BACK - uz * side + (pv ? pv.x * 0.55 : 0); gz = fz - uz * AIR_BACK + ux * side + (pv ? pv.z * 0.55 : 0);
+        gy = Math.max(14, py + AIR_UP + Math.sin(this.t * 0.5) * 2 + (pv?.y || 0) * 0.5); if (H.blind > 5) { gy += Math.min(150, (H.blind - 5) * 14); gx = fx; gz = fz; } maxV = clamp(sp0 + 24, 36, AIR_TOP); kv = 2.4; ky = 2.6; vy = 16;
+      }
     }
     // steer (critically damped toward goal)
     const ex = gx - H.pos.x, ey = gy - H.pos.y, ez = gz - H.pos.z;
     const el = hyp(ex, ez);
-    const desV = Math.min(maxV, el * 0.6);
+    const desV = Math.min(maxV, el * (air ? 0.9 : 0.6));
     const dvx = el > 0.01 ? ex / el * desV : 0, dvz = el > 0.01 ? ez / el * desV : 0;
-    H.vel.x = damp(H.vel.x, dvx, 1.2, dt); H.vel.z = damp(H.vel.z, dvz, 1.2, dt);
-    H.vel.y = damp(H.vel.y, clamp(ey * 0.8, -6, 8), 1.5, dt);
+    const pvA = air && knows ? this._playerVel() : null; // match his speed, close the rest of the gap
+    let wx = dvx + (pvA ? pvA.x * 0.6 : 0), wz = dvz + (pvA ? pvA.z * 0.6 : 0); const wl = hyp(wx, wz); if (wl > maxV) { wx *= maxV / wl; wz *= maxV / wl; }
+    H.vel.x = damp(H.vel.x, wx, kv, dt); H.vel.z = damp(H.vel.z, wz, kv, dt);
+    // a tower or a hill in the way: climb over it, and never through it
+    if ((this.frame & 3) === 0 && G.world?.raycast) {
+      const vl = hyp(H.vel.x, H.vel.z); H.wall = 0;
+      if (vl > 4) { _a.set(H.pos.x, H.pos.y - 1, H.pos.z); _d.set(H.vel.x / vl, 0, H.vel.z / vl); const L = Math.max(26, vl * 2.4), h = G.world.raycast(_a, _d, L); if (h) { H.wall = clamp(1.4 - h.dist / L, 0.3, 1.2); H.nx = h.normal.x; H.nz = h.normal.z; } }
+    }
+    H.blind = air && !H.sees ? (H.blind || 0) + dt : Math.max(0, (H.blind || 0) - dt * 3); const round = air && H.blind < 5; // lost among the towers: go over them and look from above
+    H.wallT = H.wall ? (H.wallT || 0) + dt : Math.max(0, (H.wallT || 0) - dt * 0.5);
+    if (H.wall && round && H.wallT < 7 && (H.nx || H.nz)) { // chasing: round the corner rather than over the roof, always the same way round
+      if (!(H.sideT > this.t)) H.side = (-H.nz * ex + H.nx * ez) >= 0 ? 1 : -1;
+      H.sideT = this.t + 5; const a = 34 * H.wall * dt; H.vel.x += -H.nz * H.side * a; H.vel.z += H.nx * H.side * a;
+      const n = H.vel.x * H.nx + H.vel.z * H.nz; if (n < 0) { const k = 1 - Math.exp(-2.6 * H.wall * dt); H.vel.x -= n * k * H.nx; H.vel.z -= n * k * H.nz; }
+    }
+    H.vel.y = damp(H.vel.y, H.wall && !(round && H.wallT < 7) ? 9 + 14 * H.wall : clamp(ey * 0.8, -vy * 0.8, vy), ky, dt);
+    if (H.wall && !round) { const k = Math.exp(-H.wall * 1.8 * dt); H.vel.x *= k; H.vel.z *= k; }
     H.pos.addScaledVector(H.vel, dt);
+    if (G.world?.collideCircle && H.pos.y < 260) { const c = G.world.collideCircle(H.pos.x, H.pos.z, 3.2, H.pos.y - 1.6, H.pos.y + 2, true); if (c.hit) { H.pos.x = c.x; H.pos.z = c.z; const n = H.vel.x * c.nx + H.vel.z * c.nz; if (n < 0) { H.vel.x -= n * c.nx; H.vel.z -= n * c.nz; } } }
     // keep above tall buildings around
     const W = G.world;
-    if (W?.raycast && (this.frame & 7) === 0) {
+    if (W?.raycast && !air && (this.frame & 7) === 0) {
       _a.set(H.pos.x, H.pos.y + 30, H.pos.z);
       const hit = W.raycast(_a, _down, 80);
       if (hit && hit.point.y > H.pos.y - 14) H.pos.y = damp(H.pos.y, hit.point.y + 16, 6, dt * 8);
@@ -2103,15 +2267,15 @@ export class Police {
         sx = this.lastKnown.x + Math.cos(H.sweepA) * rr; sz = this.lastKnown.z + Math.sin(H.sweepA * 1.37) * rr;
       }
       const k = H.sees ? 4 : 1.4;
-      H.spot.x = damp(H.spot.x, sx, k, dt); H.spot.z = damp(H.spot.z, sz, k, dt);
+      H.spot.x = damp(H.spot.x, sx, air ? 9 : k, dt); H.spot.z = damp(H.spot.z, sz, air ? 9 : k, dt); H.spot.y = damp(H.spot.y, H.sees || air ? py : 0, air ? 9 : 3, dt);
     }
     // cone transform from the belly light to the ground spot
     const lx = H.pos.x + Math.sin(H.heading) * 1.6, lz = H.pos.z + Math.cos(H.heading) * 1.6, ly = g.position.y - 1.1;
-    _d.set(H.spot.x - lx, 0.05 - ly, H.spot.z - lz);
+    _d.set(H.spot.x - lx, H.spot.y + (air ? 0.8 : 0.05) - ly, H.spot.z - lz);
     const L = _d.length();
     _d.multiplyScalar(1 / L);
     _q.setFromUnitVectors(_down, _d);
-    const rad = 6.5;
+    const rad = air ? 2.6 : 6.5;
     M.cone.position.set(lx, ly, lz);
     M.cone.quaternion.copy(_q);
     M.cone.scale.set(rad, L, rad);
@@ -2121,23 +2285,25 @@ export class Police {
     const camIn = cam ? clamp(hyp(cam.position.x - H.spot.x, cam.position.z - H.spot.z) / 14, 0.25, 1) : 1;
     M.coneM.opacity = lightOn ? lerp(0.022, 0.1, night) * camIn : 0;
     M.cone.visible = lightOn && M.coneM.opacity > 0.01;
-    M.spot.position.set(H.spot.x, 0.08, H.spot.z);
+    M.spot.position.set(H.spot.x, H.spot.y + 0.08, H.spot.z);
     M.spot.scale.set(rad * 2.4, 1, rad * 2.4);
     M.spotM.opacity = lightOn ? lerp(0.12, 0.75, night) : 0;
-    M.spot.visible = lightOn;
-    // marksman at 5★
-    if (this.wanted >= 5 && H.sees && this._playing() && H.state === 'orbit') {
+    M.spot.visible = lightOn && !air;
+    // loudspeaker
+    if (air && H.sees && this._playing() && this.t > H.voiceT && H.pos.distanceTo(pp) < 130) { H.voiceT = this.t + 9 + Math.random() * 6; G.hud?.subtitle?.('Garza Uno', SHOUT_AIR[(Math.random() * SHOUT_AIR.length) | 0], 2600); }
+    // marksman at 5★ (from 4★ against an aircraft)
+    if ((this.wanted >= 5 || air && this.wanted >= 4) && H.sees && this._playing() && (H.state === 'orbit' || air)) {
       H.gunT -= dt;
       if (H.gunT <= 0) {
         H.gunT = 2.4 + Math.random() * 1.8;
         _a.set(H.pos.x, H.pos.y - 1.2, H.pos.z);
-        this._fireAtPlayer(_a, { weapon: 'rifle', sound: 'rifle', range: 170, damage: 9, mul: 0.8 });
+        this._fireAtPlayer(_a, { weapon: 'rifle', sound: 'rifle', range: 190, damage: 9, mul: air ? 0.55 : 0.8 });
       }
     }
     // rotor wash shake when it flies low overhead
     const dh = hyp(H.pos.x - pp.x, H.pos.z - pp.z);
-    const vol = clamp(1 - hyp(dh, H.pos.y) / 260, 0, 1);
-    if (dh < 30 && (this.frame % 20) === 0) G.cameraRig?.shake?.(0.04, 0.3);
+    const vol = clamp(1 - hyp(dh, H.pos.y - py) / 260, 0, 1) * (this._indoors() ? 0.15 : 1);
+    if (dh < 30 && !air && !this._indoors() && (this.frame % 20) === 0) G.cameraRig?.shake?.(0.04, 0.3);
     this._heliAudio(H, pp, vol * vol);
   }
 

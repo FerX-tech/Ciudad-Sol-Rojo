@@ -50,6 +50,12 @@ export function dampAngle(a, b, lambda, dt) {
 export const headingToDir = (h, out = new THREE.Vector3()) => out.set(Math.sin(h), 0, Math.cos(h));
 export const dirToHeading = (x, z) => Math.atan2(x, z);
 export const dist2D = (ax, az, bx, bz) => Math.hypot(ax - bx, az - bz);
+export const dist3D = (a, b) => Math.hypot(a.x - b.x, (a.y || 0) - (b.y || 0), a.z - b.z);
+// Are two points / entities on the same storey? Use it next to every 2D distance: roofs, aircraft and interiors
+// (sky pockets at y = 1000) share x,z with the street below them.
+export const sameLevel = (a, b, tol = 3) => Math.abs((a?.y || 0) - (b?.y || 0)) <= tol;
+// Height difference that counts for a blast or a noise: 0 within 2 m. Third argument of Math.hypot(dx, dz, levelGap(a, b)).
+export const levelGap = (ya, yb) => Math.max(0, Math.abs((ya || 0) - (yb || 0)) - 2);
 
 // Canvas texture helper: draw(ctx, w, h) then returns a THREE.CanvasTexture
 export function canvasTexture(w, h, draw, { repeat = false, srgb = true, mipmaps = true } = {}) {
