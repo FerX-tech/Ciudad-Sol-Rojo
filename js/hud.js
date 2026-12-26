@@ -3,6 +3,7 @@
 // money / weapon / wanted / clock, speedometer, subtitles, notifications, help box,
 // big cinematic messages, shop modal, full-screen map, pause menu with settings.
 // Pure DOM + canvas, styles injected from here. Talks to other modules only through G.
+import { LEVELS, OLD_PC, needsReload } from './quality.js';
 import { clamp, damp, formatMoney, wrapAngle, TAU } from './util.js';
 
 // ------------------------------------------------------------------------------------------
@@ -32,13 +33,15 @@ const PLACE_ICONS = {
   aeroclub: { kind: 'prop', label: 'Aeroclub Garza' },
   heliport: { kind: 'heli', label: 'Helipuerto' },
   marina: { kind: 'boat', label: 'Embarcadero del Sol' },
+  faro: { kind: 'light', label: 'Faro de Cayo Faro' },
+  ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8].map((i) => ['gas' + i, { kind: 'gas', label: 'Gasolinera Sol' }])),
 };
 // named places that only matter close up: small label on the big map from zoom 1.3 on
 const MINOR_PLACES = /^(terminal|tower|hangar[A-Z]|runway\d+|clubBack|salinas)$/;
 // glyph names that any marker may use as its `icon` (missions.markers[].icon), besides one or two letters
 const GLYPHS = new Set(['safehouse', 'hospital', 'police', 'gun', 'spray', 'garage', 'ramp', 'shell', 'flag', 'plane', 'prop', 'heli', 'club', 'chute', 'door', 'taxi', 'music', 'boat', 'camera', 'box']);
 // colours match the 3D activity markers (missions.js COL) so radar, map, legend and world agree
-const ICON_COLORS = { safehouse: '#7fe0ff', hospital: '#ffffff', police: '#3d7bff', gun: '#3ddc84', spray: '#3d9bff', garage: C.cyan, mission: '#ffd23f', extra: '#2de2e6', target: C.gold, waypoint: '#c46bff', race: '#ff9f1c', delivery: '#ff3b3b',
+const ICON_COLORS = { gas: '#ff9a3c', light: '#ffe9a8', safehouse: '#7fe0ff', hospital: '#ffffff', police: '#3d7bff', gun: '#3ddc84', spray: '#3d9bff', garage: C.cyan, mission: '#ffd23f', extra: '#2de2e6', target: C.gold, waypoint: '#c46bff', race: '#ff9f1c', delivery: '#ff3b3b',
   plane: '#e8642a', prop: '#e8642a', heli: '#e8642a', club: '#d8317f', door: '#8a2a4c', chute: '#e8642a', taxi: '#d99a14', music: '#d8317f', boat: '#1f7f9c', camera: '#6a5acd', box: '#a8703a' };
 // activity marker letters (missions.markers[].icon) that stand for an icon place: drawn with the place glyph instead
 const MARKER_PLACE = { '$': 'gun', P: 'spray', H: 'safehouse' };
@@ -83,7 +86,8 @@ const CONTROLS = [
 ];
 // story titles by save index (missions.js / story2.js order, which never changes): shown next to "Continuar"
 const STORY_TITLES = ['Vuelta a casa', 'Entrega caliente', 'Cobros pendientes', 'Sin colas', 'Fuego en el puerto', 'Calor azul', 'El gran golpe',
-  'La luz del fondo', 'Noche en la puerta', 'Bajo continuo', 'Alas prestadas', 'Azotea con vistas', 'Fotos de familia', 'La silla de Ramos', 'Correo nocturno', 'Salida internacional', 'Sol rojo'];
+  'La luz del fondo', 'Noche en la puerta', 'Bajo continuo', 'Alas prestadas', 'Azotea con vistas', 'Fotos de familia', 'La silla de Ramos', 'Correo nocturno', 'Salida internacional', 'Sol rojo',
+  'Se traspasa', 'La lonja', 'La curva del faro', 'Temporal', 'Inventario', 'El faro apagado', 'El último puente', 'El otro lado'];
 
 const INTRO_LINES = [
   ['Telmo', 'Veinte meses contando merluzas a treinta bajo cero. Puerto Palmera sigue oliendo a salitre, gasolina y promesas rotas.', 4200],
@@ -169,6 +173,10 @@ function drawGlyph(ctx, kind, s) {
       ctx.moveTo(-8 * u, -5 * u); ctx.lineTo(8 * u, -5 * u); ctx.lineTo(8 * u, -1 * u); ctx.lineTo(-1 * u, -1 * u);
       ctx.lineTo(-2 * u, 1 * u); ctx.lineTo(-3.5 * u, 7 * u); ctx.lineTo(-8 * u, 7 * u); ctx.lineTo(-6 * u, -1 * u); ctx.lineTo(-8 * u, -1 * u);
       ctx.closePath(); ctx.fill(); break;
+    case 'gas':
+      ctx.rect(-6 * u, -8 * u, 9 * u, 16 * u); ctx.fill(); ctx.beginPath(); ctx.lineWidth = 1.8 * u; ctx.moveTo(3 * u, 1 * u); ctx.lineTo(6 * u, 1 * u); ctx.lineTo(6 * u, 6 * u); ctx.lineTo(8.5 * u, 5 * u); ctx.lineTo(8.5 * u, -4 * u); ctx.lineTo(5.5 * u, -7 * u); ctx.stroke(); ctx.globalCompositeOperation = 'destination-out'; ctx.fillRect(-4 * u, -6 * u, 5 * u, 4.5 * u); ctx.globalCompositeOperation = 'source-over'; break;
+    case 'light':
+      ctx.moveTo(-4 * u, 8 * u); ctx.lineTo(-2 * u, -3 * u); ctx.lineTo(2 * u, -3 * u); ctx.lineTo(4 * u, 8 * u); ctx.closePath(); ctx.rect(-2.5 * u, -7 * u, 5 * u, 3 * u); ctx.fill(); break;
     case 'spray':
       ctx.rect(-4 * u, -3 * u, 8 * u, 11 * u); ctx.rect(-2 * u, -6 * u, 4 * u, 3 * u); ctx.fill();
       ctx.beginPath(); ctx.arc(6 * u, -7 * u, 1.2 * u, 0, TAU); ctx.arc(8.5 * u, -4.5 * u, 1 * u, 0, TAU); ctx.arc(4.5 * u, -9.5 * u, 0.9 * u, 0, TAU); ctx.fill(); break;
@@ -343,6 +351,7 @@ body.sr-shopon #sr-sub,body.sr-shopon #sr-obj,body.sr-shopon #sr-help,body.sr-sh
 /* ---------- radar ---------- */
 #sr-radar{position:absolute;left:var(--pad);bottom:var(--pad);width:var(--rs);transform-origin:left bottom;transition:opacity .3s,transform .3s cubic-bezier(.2,.8,.2,1)}
 /* over-the-shoulder aim: the radar shrinks into the corner and fades so it never covers Telmo */
+#sr-gps{position:absolute;left:var(--pad);bottom:calc(var(--pad) + var(--rs) + 116px);display:none;align-items:center;gap:10px;padding:7px 14px 7px 10px;border-radius:12px;background:rgba(16,9,30,.72);border-left:4px solid var(--gc,#ffd23f);font-weight:700;font-size:17px;color:#fff}#sr-gps.on{display:flex}#sr-gps b{font-size:28px;line-height:1;color:var(--gc,#ffd23f);min-width:26px;text-align:center}#sr-gps span{display:flex;flex-direction:column;line-height:1.15}#sr-gps small{font-size:12px;font-weight:500;opacity:.8}#hud.touch #sr-gps{left:calc(var(--pad) + var(--rs) + 10px);top:var(--pad);bottom:auto}
 #hud.aiming #sr-radar{transform:scale(.7);opacity:.5}
 #hud.aiming #sr-radar .zone{opacity:0}
 #sr-radar .ring{position:relative;width:var(--rs);height:var(--rs);border-radius:50%;padding:4px;background:conic-gradient(from 210deg,#ff6a2f,#ff3b33,#8a1238,#ffc46b,#ff6a2f);box-shadow:0 8px 26px #000a,0 0 0 1px #0008}
@@ -1167,6 +1176,7 @@ export class HUD {
 <div id="sr-cine" class="sr-layer"><div class="lb t"></div><div class="lb b"></div></div>
 <div id="sr-game" class="sr-layer">
   <div id="sr-flash"></div><div id="sr-lowhp"></div>
+  <div id="sr-gps" class="sr-hide-dead sr-hide-cut"></div>
   <div id="sr-radar" class="sr-hide-dead sr-hide-cut">
     <div id="sr-purse"><div id="sr-money" class="sr-ts"><span class="cur">$</span><span class="v">0</span></div><div id="sr-clock" class="sr-ts"><svg viewBox="0 0 24 24"></svg><span>00:00</span></div></div>
     <div class="ring"><div id="sr-stars" class="none"></div><canvas></canvas><div class="gloss"></div></div>
@@ -1633,13 +1643,12 @@ ${brand}
   _settingsItems(back) {
     const G = this.G, S = G.settings;
     const save = () => { try { G.saveSettings?.(); } catch (e) { /* ignore */ } };
-    const q0 = S.quality;
+    const q0 = 0; void q0;
     const toggle = (label, key, def = false) => ({ label, type: 'toggle', get: () => S[key] ?? def, set: (v) => { S[key] = v; save(); } });
     const pct = (v) => Math.round(v * 100) + ' %';
     return [
-      { label: 'Calidad gráfica', type: 'choice', options: [{ value: 'low', label: 'Baja' }, { value: 'high', label: 'Alta' }], get: () => S.quality,
-        set: (v) => { S.quality = v; save(); this._qualityNote(v !== q0); } },
-      { label: 'Recargar ahora', hidden: () => S.quality === q0, action: () => { if (G.state.phase !== 'title') { try { if (this._canSave()) G.save?.(); } catch (e) { /* ignore */ } } location.reload(); } },
+      { label: 'Gráficos y rendimiento', sub: `${LEVELS[S.gfx]?.label || 'Alta'} · resolución, sombras, tráfico, ordenadores antiguos`, action: () => { const L = this._settingsList(); L?.set(this._gfxItems(() => L.set(this._settingsItems(back)))); this._uiSound?.('ok'); } },
+      { label: 'Flechas del GPS en la calle', type: 'toggle', get: () => S.gpsLine !== false, set: (v) => { S.gpsLine = v; save(); } },
       { label: 'Volumen general', type: 'slider', min: 0, max: 1, step: 0.05, get: () => S.volume ?? 0.8, set: (v) => { S.volume = v; save(); G.audio?.setVolume?.(v); }, format: pct },
       { label: 'Volumen de la música', type: 'slider', min: 0, max: 1, step: 0.05, get: () => S.musicVolume ?? 1, set: (v) => { S.musicVolume = v; save(); }, format: pct },
       { label: 'Sensibilidad de la cámara', type: 'slider', min: 0.2, max: 3, step: 0.1, get: () => S.mouseSens ?? 1, set: (v) => { S.mouseSens = v; save(); }, format: (v) => v.toFixed(1).replace('.', ',') },
@@ -1649,8 +1658,30 @@ ${brand}
       toggle('Invertir cabeceo al volar', 'invertFly'),
       toggle('Vibración del mando', 'rumble', true),
       { label: 'Subtítulos', type: 'choice', options: [{ value: 'normal', label: 'Normales' }, { value: 'big', label: 'Grandes' }], get: () => S.subSize || 'normal', set: (v) => { S.subSize = v; save(); this._applySubSize(); } },
-      toggle('Mostrar FPS', 'showFps'),
       { label: 'Volver', action: back },
+    ];
+  }
+  // the list that is on screen: the one of the title or the one of the pause menu
+  _settingsList() { return this.G.state.phase === 'title' ? this.titleSettings : this.pauseSettings; }
+  _gfxItems(back) {
+    const G = this.G, S = G.settings, note = () => this._qualityNote(needsReload(G)), set = (k, v) => { S[k] = v; try { G.saveSettings?.(); } catch (e) { /* ignore */ } G.refreshScale?.(); note(); };
+    const ch = (label, k, opts, d = 'auto', sub) => ({ label, sub, type: 'choice', options: opts.map(([value, l]) => ({ value, label: l })), get: () => S[k] ?? d, set: (v) => set(k, v) });
+    const go = () => { if (G.state.phase !== 'title') { try { if (this._canSave()) G.save?.(); } catch (e) { /* ignore */ } } location.reload(); };
+    return [
+      ch('Calidad gráfica', 'gfx', Object.entries(LEVELS).map(([k, L]) => [k, L.label.toUpperCase()]), 'high'),
+      { label: 'Aplicar y recargar', sub: 'Tu progreso guardado se mantiene', hidden: () => !needsReload(G), action: go },
+      { label: 'Ordenador antiguo', sub: 'Lo pone todo al mínimo y recarga: para equipos muy viejos', action: () => { Object.assign(S, OLD_PC); G.saveSettings?.(); go(); } },
+      { label: 'Resolución', type: 'slider', min: 0.4, max: 1.2, step: 0.05, get: () => S.res ?? 1, set: (v) => set('res', v), format: (v) => Math.round(v * 100) + ' %' },
+      { label: 'Resolución automática', sub: 'Baja la nitidez sola si el juego va a tirones', type: 'toggle', get: () => S.dynRes !== false, set: (v) => set('dynRes', v) },
+      ch('Límite de fotogramas', 'fpsCap', [[0, 'Sin límite'], [60, '60'], [45, '45'], [30, '30']], 0),
+      ch('Sombras', 'shadows', [['auto', 'Según calidad'], ['off', 'Sin sombras'], ['low', 'Bajas'], ['high', 'Altas'], ['max', 'Máximas']]),
+      ch('Distancia de dibujado', 'view', [['auto', 'Según calidad'], ['short', 'Corta'], ['medium', 'Media'], ['long', 'Larga']]),
+      ch('Efectos de luz', 'effects', [['auto', 'Según calidad'], ['off', 'No'], ['on', 'Sí']]),
+      ch('Tráfico', 'traffic', [['auto', 'Según calidad'], ['few', 'Poco'], ['normal', 'Normal'], ['many', 'Mucho']]),
+      ch('Gente en la calle', 'crowd', [['auto', 'Según calidad'], ['few', 'Poca'], ['normal', 'Normal'], ['many', 'Mucha']]),
+      ch('Tiendas en 3D', 'shops', [['auto', 'Según calidad'], ['none', 'Ninguna'], ['few', 'Pocas'], ['many', 'Muchas']]),
+      { label: 'Mostrar FPS', type: 'toggle', get: () => !!S.showFps, set: (v) => set('showFps', v) },
+      { label: 'Volver', action: () => { back(); this._uiSound?.('back'); } },
     ];
   }
   _qualityNote(changed) {
@@ -2633,22 +2664,18 @@ ${brand}
   _targetPos() {
     const M = this.G.missions;
     const t = M?.target;
+    if (this.waypoint) return this.waypoint;                       // what the player marks goes before the mission
     if (t && Number.isFinite(t.x) && Number.isFinite(t.z)) return t;
-    if (this.waypoint) return this.waypoint;
     return null;
   }
   _updateRoute(rdt) {
     const G = this.G, P = G.player, W = G.world, t = this._targetPos();
-    if (!t || !P || !W?.nodes?.length) { this._route.length = 0; return; }
+    if (!t || !P || !W?.nodes?.length) { this._route.length = 0; G.gps?.plan(null); return; }
     // waypoint reached
-    if (t === this.waypoint && Math.hypot(t.x - P.position.x, t.z - P.position.z) < 14) { this.waypoint = null; this.notify('Has llegado a tu destino', 1800); this._route.length = 0; return; }
-    this._routeT -= rdt;
-    if (P.vehicle?.air || P.motion) { this._route = [P.position.x, P.position.z, t.x, t.z]; this._routeKey = ''; return; }   // nobody follows streets in the air
-    const key = Math.round(t.x) + ',' + Math.round(t.z);
-    if (this._routeT > 0 && key === this._routeKey) return;
-    this._routeT = 1.2; this._routeKey = key;
-    this._route = this._astar(P.position.x, P.position.z, t.x, t.z);
+    if (t === this.waypoint && Math.hypot(t.x - P.position.x, t.z - P.position.z) < 14) { this.waypoint = null; this.notify('Has llegado a tu destino', 1800); this._route.length = 0; G.gps?.plan(null); return; }
+    this._route = G.gps ? G.gps.plan(t, this._routeColor(t), rdt) : this._astar(P.position.x, P.position.z, t.x, t.z);
   }
+  _routeColor(t) { return (t && t.color) || (t === this.waypoint ? '#ff5fc4' : C.gold); }
   _astar(sx, sz, tx, tz) {
     const W = this.G.world;
     if (!this._nodeMap) { this._nodeMap = new Map(); for (const n of W.nodes) this._nodeMap.set(n.id, n); }
@@ -2687,12 +2714,23 @@ ${brand}
     return out;
   }
 
+  // dark casing, wide colour, white dashes that run towards the destination
+  _strokeRoute(ctx, col, u) {
+    ctx.strokeStyle = 'rgba(8,4,18,.8)'; ctx.lineWidth = 9 * u; ctx.stroke(); ctx.strokeStyle = col; ctx.lineWidth = 6 * u; ctx.stroke();
+    ctx.setLineDash([5 * u, 11 * u]); ctx.lineDashOffset = -(performance.now() * 0.02 * u) % (16 * u); ctx.strokeStyle = 'rgba(255,255,255,.95)'; ctx.lineWidth = 2.2 * u; ctx.stroke(); ctx.setLineDash([]);
+  }
+  // next bend and distance left, over the radar
+  _drawTurn() {
+    const g = this.G.gps, el = this.el.gps || (this.el.gps = this.root.querySelector('#sr-gps')); if (!el || !g) return; const on = g.route.length >= 4 && !this.G.world.space && this.G.state.phase === 'playing'; el.classList.toggle('on', on); if (!on) return;
+    const t = g.turn, m = (d) => (d >= 950 ? (d / 1000).toFixed(1).replace('.', ',') + ' km' : Math.max(10, Math.round(d / 10) * 10) + ' m'), a = t ? { left: '↰', right: '↱', back: '⮌' }[t.dir] : '↑', k = a + (t ? m(t.d) : 'Sigue recto') + m(g.dist) + g.color;
+    if (k !== this._cache.gps) { this._cache.gps = k; el.innerHTML = `<b>${a}</b><span>${t ? m(t.d) : 'Sigue recto'}<small>Destino a ${m(g.dist)}</small></span>`; el.style.setProperty('--gc', g.color); }
+  }
   // ---------------------------------------------------------------- radar
   _updateRadar(rdt) {
     const G = this.G, P = G.player, ctx = this.radarCtx, cv = this.el.radarCanvas;
     if (!ctx || !P) return;
     if (!this.base) this._buildRadarBase();
-    this._updateRoute(rdt);
+    this._updateRoute(rdt); this._drawTurn();
     const W = cv.width, H = cv.height, R = W / 2;
     const px = P.position.x, pz = P.position.z;
     const yaw = G.cameraRig?.yaw ?? P.heading ?? 0;
@@ -2724,7 +2762,7 @@ ${brand}
       ctx.save();
       ctx.translate(R, R); ctx.rotate(th); ctx.scale(s / K, s / K);
       ctx.translate(-(px + ox) * K, -(pz + oz) * K);
-      if (px + range > 470) { ctx.fillStyle = '#18547a'; ctx.fillRect((470 + ox) * K, (pz + oz - range * 1.6) * K, 3000 * K, range * 3.2 * K); }
+      if (px + range > 470) { ctx.fillStyle = '#18547a'; ctx.fillRect((470 + ox) * K, (pz + oz - range * 1.6) * K, 3000 * K, range * 3.2 * K); } // (the key and its bridge come with the picture)
       // only the visible source window
       const span = range * 1.45 * K;
       const sx0 = clamp((px + ox) * K - span, 0, this.base.width), sy0 = clamp((pz + oz) * K - span, 0, this.base.height);
@@ -2758,13 +2796,12 @@ ${brand}
     // GPS route
     const route = this._route;
     const tgt = this._targetPos();
-    const tcol = (tgt && tgt.color) || (tgt === this.waypoint ? ICON_COLORS.waypoint : C.gold);
+    const tcol = this._routeColor(tgt);
     if (route.length >= 4) {
       ctx.beginPath();
       for (let i = 0; i < route.length; i += 2) { toScreen(route[i], route[i + 1], tmp); if (i) ctx.lineTo(tmp.x, tmp.y); else ctx.moveTo(tmp.x, tmp.y); }
       ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-      ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.lineWidth = 7 * ui; ctx.stroke();
-      ctx.strokeStyle = tcol; ctx.lineWidth = 4 * ui; ctx.stroke();
+      this._strokeRoute(ctx, tcol, ui);
     }
     // places + activity markers. Only the story 'M' marker and the safehouse stay pinned to the rim when out of
     // range; everything else is drawn only inside the radar. Activity markers for icon places ($ P H) use the
@@ -3189,13 +3226,12 @@ ${brand}
     }
     // route
     const route = this._route, tgt = this._targetPos();
-    const tcol = (tgt && tgt.color) || (tgt === this.waypoint ? ICON_COLORS.waypoint : C.gold);
+    const tcol = this._routeColor(tgt);
     if (route.length >= 4) {
       ctx.beginPath();
       for (let i = 0; i < route.length; i += 2) { const x = X(route[i]), y = Y(route[i + 1]); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
       ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-      ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.lineWidth = 7 * u; ctx.stroke();
-      ctx.strokeStyle = tcol; ctx.lineWidth = 4 * u; ctx.stroke();
+      this._strokeRoute(ctx, tcol, u);
     }
     // district names (zoomed out) and named places (no icon)
     const places = G.world?.places || {};

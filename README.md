@@ -10,13 +10,17 @@ Juegas como **Telmo Varela**, un conductor de fugas que vuelve a Puerto Palmera 
 
 **[▶ Ver el tráiler (91 s, 1080p)](https://ferx-tech.github.io/Ciudad-Sol-Rojo/media/trailer.mp4)**: todo lo que se ve son imágenes reales del juego, con música original. Cómo se hizo: [`trailer/`](trailer/STORYBOARD.md). Es de la versión 1: el protagonista ha cambiado de nombre y de ropa desde entonces.
 
-## Qué incluye (versión 3.0)
+## Qué incluye (versión 3.0, segunda edición)
+- **Calidad gráfica a elegir:** baja, media, alta y máxima, un modo «Ordenador antiguo» y ajustes sueltos de resolución, sombras, distancia, tráfico, peatones, efectos y límite de FPS.
+- **GPS por calles:** marca un sitio en el mapa y la ruta sale en el mapa, en el radar y con flechas en la calzada, con aviso del próximo giro.
+- **Robar coches:** los aparcados están cerrados. **F** rompe el cristal y salta la alarma; **G** fuerza la cerradura en silencio. La policía reconoce los coches robados con ruido.
+- **Cayo Faro:** una isla nueva con faro, playa y casas, unida por el Puente de las Sirenas. Hay seis gasolineras en el mapa.
 - **Locales de verdad:** los escaparates cercanos ya no son dibujos. Detrás del cristal está la tienda en 3D, y se entra andando, sin pulsar nada. Se abren unas 8.000 puertas, incluidos los locales vacíos.
 - **Físicas:** agarre distinto en seco, mojado, hierba y arena, reparto de peso al frenar y acelerar, suspensión por rueda, pinchazos, abolladuras y piezas que se sueltan. Los objetos de la calle se empujan, se cogen, se lanzan y se cargan en la camioneta.
 - **Simulación:** hambre, sueño, gasolina, calendario con alquiler, móvil, taxis, mudanzas y negocios propios en los locales que compres.
-- **Historia:** un comienzo jugable, 22 misiones en tres actos con decisiones que se recuerdan, 8 encargos y un diario.
-- **Vehículos por tierra, mar y aire:** 12 tipos de coche y moto con cabina completa, entre ellos la camioneta Dromedario 4x4 y el descapotable Levante Spider; aviones, helicópteros, paracaídas, lancha, moto de agua y pesquero.
-- **La ciudad:** centro, barrio art déco, playa, puerto, Las Salinas y el Aeropuerto Punta Garza, con día, noche y lluvia, y el club La Medusa Eléctrica.
+- **Historia:** una apertura de cine, un comienzo jugable, 25 misiones con decisiones que se recuerdan, 8 encargos y un diario.
+- **Vehículos por tierra, mar y aire:** 15 tipos de coche y moto con cabina completa, entre ellos el superdeportivo eléctrico Centella E, el pequeño Guisante y la camper Caracola Surf; aviones, helicópteros, paracaídas, lancha, moto de agua y pesquero.
+- **La ciudad:** centro, barrio art déco, playa, puerto, Las Salinas y el Aeropuerto Punta Garza, con día, noche y lluvia, y el club La Medusa Eléctrica, con cuatro espectáculos.
 - Peatones que reaccionan, una banda rival (Los Tiburones) y policía con nivel de búsqueda de 0 a 5.
 - Mando, controles táctiles y ajustes de calidad. Todo el sonido se sintetiza con WebAudio.
 
@@ -43,7 +47,8 @@ Tras la primera carga, el juego también funciona sin conexión, porque el servi
 | Moverse / conducir | WASD |
 | Correr | Shift |
 | Saltar / freno de mano | Espacio |
-| Entrar o salir de un vehículo, subir a un barco | F |
+| Entrar o salir de un vehículo, subir a un barco, romper el cristal de un coche cerrado | F |
+| Forzar la cerradura de un coche cerrado, de rodillas | G |
 | Usar ascensores y objetos, hablar, coger cosas (clic para lanzarlas), repostar | G |
 | Abrir puertas | Andar hacia ellas (o G) |
 | Móvil: diario, coche, trabajos, negocios, llamadas | N |
@@ -66,5 +71,6 @@ También funciona con mando y con controles táctiles.
 - `js/world.js`, `camera.js`, `player.js`, `vehicles.js`, `npcs.js`, `police.js`, `combat.js`, `missions.js`, `hud.js`, `audio.js` — sistemas del juego
 - `js/aircraft.js`, `boats.js`, `carmodels.js`, `interiors.js`, `club.js`, `story2.js`, `intro.js`, `gfx.js`, `layout.js` — novedades de la versión 2
 - `js/physics.js`, `shopfronts.js`, `vida.js`, `story3.js` — novedades de la versión 3
+- `js/quality.js`, `gps.js`, `story4.js`, `clubfx.js` — novedades de la segunda edición
 - `DESIGN.md`, `DESIGN-V2.md` — contrato de diseño entre módulos
 - `test/smoke.mjs` — prueba automática con Playwright (`npm i three@0.160.0` y luego `node test/smoke.mjs --scenario all --steps 6`)

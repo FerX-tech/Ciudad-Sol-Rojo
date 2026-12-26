@@ -37,6 +37,9 @@ const DIARY = [
   ['La curva del faro', 'Se corre por orgullo, dice Tito. Yo corrí por él, que es otra manera de decir lo mismo.'],
   ['Temporal', 'Llovió como si alguien lavara la ciudad. Saqué a cuatro personas del agua. Ninguna me preguntó por mi pasado.'],
   ['Inventario', 'He hecho cuentas. No de dinero. Salgo a deber, pero ya sé a quién.'],
+  ['El faro apagado', 'He cruzado un puente con una bombilla de dos metros en el asiento de atrás. Con cinturón. Doscientas personas llegaron a casa.'],
+  ['El último puente', 'Marisol me pidió que no llamara la atención. Crucé el puente con media ciudad detrás. Discreto, para ser yo.'],
+  ['El otro lado', 'Hemos visto amanecer desde el faro. La ciudad cabe entera en una ventana. Desde aquí ya no parece tan grande.'],
 ];
 
 const CSS = `

@@ -7,7 +7,11 @@
 export const BOUNDS_V1 = { x0: -600, x1: 600, z0: -600, z1: 600 };
 export const BOUNDS_V2 = { x0: -600, x1: 600, z0: -600, z1: 1100 };
 // Active extents. Package MUNDO switches this line to BOUNDS_V2 in the same change that generates the south.
-export const BOUNDS = BOUNDS_V2;
+export const BOUNDS_V3 = { x0: -600, x1: 1000, z0: -600, z1: 1100 }; // the bay with its key
+export const BOUNDS = BOUNDS_V3;
+
+// ---- the key across the bay: CAYO FARO, joined to Calle Mirador (z 480) by a bridge ----
+export const CAYO = { name: 'Cayo Faro', rect: [676, 924, 366, 516], x: [720, 800, 880], z: [400, 480], bridgeZ: 480, light: { x: 904, z: 384 } };
 
 // Interior spaces are built in "sky pockets": same x,z as the door, floor at y = SPACE_Y (see DESIGN-V2.md, 5).
 export const SPACE_Y = 1000;
@@ -15,8 +19,8 @@ export const SPACE_Y = 1000;
 // Flight envelope (aircraft.js). Outside `warn` the HUD warns, outside `hard` the controls turn the aircraft back.
 export const FLIGHT = {
   ceiling: 380,                                   // soft ceiling, metres above y = 0 (highest roof is about 235)
-  warn: [-850, 1000, -850, 1350],
-  hard: [-1050, 1250, -1050, 1550],
+  warn: [-850, 1300, -850, 1350],
+  hard: [-1050, 1550, -1050, 1550],
 };
 
 // ---- south extension: district "Las Salinas" (two block rows, z 560..720) ----

@@ -802,7 +802,7 @@ export class Player {
     return true;
   }
 
-  enterVehicle(v) {
+  enterVehicle(v, opts = {}) {
     if (!v || this.vehicle || this._enter || !this.alive || v.wrecked || v.driver === 'script' || this.G.interiors?.busy) return false;
     if (v.driver === 'player') return false;
     const hadDriver = v.driver === 'ai' || v.driver === 'police';
@@ -812,7 +812,8 @@ export class Player {
     if (hadDriver) v.stopRequested = true;
     this.setAiming(false);
     this._exitQueued = false;
-    this._enter = { v, t: 0, stage: 'walk', door, sitFrom: new THREE.Vector3(), sitT: 0, hadDriver, ejected: false };
+    const shut = !!this.G.vehicles?.shut?.(v);
+    this._enter = { shut, pick: !!opts.pick || shut && !!v.meta?.bike, v, t: 0, stage: 'walk', door, sitFrom: new THREE.Vector3(), sitT: 0, hadDriver, ejected: false };
     this.state = 'entering';
     return true;
   }
@@ -835,7 +836,7 @@ export class Player {
 
   _cancelEnter() {
     const E = this._enter;
-    if (!E) return;
+    if (!E) return; this.G.vehicles?.swingDoor?.(null, 0);
     if (E.stage === 'sit') this._attachModelToSelf();
     if (E.hadDriver && !E.ejected && E.v && (E.v.driver === 'ai' || E.v.driver === 'police')) E.v.stopRequested = false;
     this._enter = null;
@@ -875,8 +876,8 @@ export class Player {
         if (Math.hypot(a.x, a.y) > 0.6 && d > 0.05 && (mx * dx + mz * dz) / (Math.hypot(mx, mz) * d) < -0.2) { this._cancelEnter(); return; }
       }
       if (d < 0.3 || E.t > 1.3) {
-        E.stage = 'open'; E.t = 0;
-        this.G.audio?.play?.('door', { position: this.position });
+        E.stage = E.shut ? 'break' : 'open'; E.t = 0;
+        if (!E.shut) this.G.audio?.play?.('door', { position: this.position });
         this._carjackDriver(E);
       } else {
         const sp = Math.min(RUN * 0.8, d / dt);
@@ -886,7 +887,20 @@ export class Player {
         this.speed = Math.min(RUN * 0.8, d / Math.max(dt, 1e-3));
       }
     }
+    if (E.stage === 'break') { // F: elbow through the glass · G: down on one knee with a piece of wire, slower and silent
+      const G = this.G; this.velocity.set(0, 0, 0); this.speed = 0; const s = v.object.localToWorld(_v1.copy(E.door)); this.position.x = damp(this.position.x, s.x, 12, dt); this.position.z = damp(this.position.z, s.z, 12, dt);
+      const cx = v.position.x - this.position.x, cz = v.position.z - this.position.z, fw = Math.cos(v.heading || 0) * cx - Math.sin(v.heading || 0) * cz; this.heading = wrapAngle(dampAngle(this.heading, (v.heading || 0) + (fw > 0 ? Math.PI / 2 : -Math.PI / 2), 14, dt));
+      if (canControl && E.t > 0.25 && G.input?.axis) { const a = G.input.axis(); if (Math.hypot(a.x, a.y) > 0.6 && E.pick) { G.hud?.help?.('', 1); this._cancelEnter(); return; } }
+      if (E.pick) {
+        const T = v.meta?.bike ? 1.8 : 3.4, k = clamp(E.t / T, 0, 1), n = Math.floor(k * 8); if (n !== E.n) { E.n = n; G.hud?.help?.(`Forzando la cerradura {${'●'.repeat(n)}${'○'.repeat(8 - n)}}`, 900); G.audio?.play?.('ui', { pitch: 0.5 + Math.random() * 0.4, volume: 0.35 }); }
+        if (k >= 1) { G.audio?.play?.('door', { position: this.position }); G.hud?.help?.('', 1); v.hot = G.vehicles.t + 150; G.events.emit('crime', { type: 'carTheft', position: this.position.clone(), severity: 0.5, vehicle: v, quiet: true }); E.stage = 'open'; E.t = 0; }
+      } else {
+        if (E.t > 0.12 && !E.swing) { E.swing = 1; this.playAnim('punch'); } if (E.t > 0.36 && !E.hit) { E.hit = 1; const h = this.heading; G.vehicles.smashWindow(v, this.position.x + Math.sin(h) * 0.55, this.position.z + Math.cos(h) * 0.55); }
+        if (E.t > 0.95) { G.audio?.play?.('door', { position: this.position }); E.stage = 'open'; E.t = 0; }
+      }
+    }
     if (E.stage === 'open') {
+      this.G.vehicles?.swingDoor?.(v, easeInOut(clamp(E.t / 0.22, 0, 1)), E.side ?? (E.side = E.door.x >= 0 ? 1 : -1));
       this.velocity.set(0, 0, 0); this.speed = 0;
       const dw = v.object.localToWorld(_v1.copy(E.door));
       this.position.x = damp(this.position.x, dw.x, 12, dt);
@@ -909,7 +923,7 @@ export class Player {
       }
     }
     if (E.stage === 'sit') {
-      const k = easeInOut(clamp(E.t / 0.38, 0, 1));
+      const k = easeInOut(clamp(E.t / 0.38, 0, 1)); this.G.vehicles?.swingDoor?.(v, 1 - easeInOut(clamp((E.t - 0.16) / 0.2, 0, 1)), E.side ?? 1);
       const seat = _v2; let sc = 1;
       if (v.meta?.eye) sc = this._carSeat(v, seat); else { this._seatLocal(v, seat); seat.y -= SEAT_BUTT; }
       this.model.scale.setScalar(lerp(1, sc, k));
@@ -925,7 +939,7 @@ export class Player {
   }
 
   _finishEnter(v) {
-    this._enter = null;
+    this._enter = null; this.G.vehicles?.swingDoor?.(null, 0);
     this.vehicle = v;
     this.state = 'car';
     v.driver = 'player';
@@ -1049,6 +1063,10 @@ export class Player {
       this.object.rotation.y = this.heading;
     }
     this._animate(dt);
+    if (this._enter?.stage === 'break' && this._enter.pick && this.model.parent === this.object) { // on one knee at the lock
+      const J = this.J, k = clamp(this._enter.t * 4, 0, 1), w = Math.sin(this._enter.t * 9) * 0.03; this.model.position.y -= 0.46 * k; J.lTh.rotation.x = -1.55 * k; J.lKn.rotation.x = 1.6 * k; J.rTh.rotation.x = 0.12 * k; J.rKn.rotation.x = 1.75 * k; J.rAn.rotation.x = 0.7 * k; this.object.updateMatrixWorld(true);
+      for (const q of [1, -1]) { _v1.set(q * 0.07 + w * q, 0.86 + w, 0.44); this.object.localToWorld(_v1); this._solveArm(q > 0 ? J.lSh : J.rSh, q > 0 ? J.lEl : J.rEl, 0.29, 0.265, _v1, q * 0.4, k, q > 0 ? 'l' : 'r'); }
+    }
     if (this.holding && this.model.parent === this.object) { // both hands under what he carries
       const h = G.physics?.held, J = this.J, w = h ? Math.min(0.26, h.h[0] + 0.02) : 0.2; this.object.updateMatrixWorld(true);
       for (const q of [1, -1]) { _v1.set(q * w, 1.02, 0.34); this.object.localToWorld(_v1); this._solveArm(q > 0 ? J.lSh : J.rSh, q > 0 ? J.lEl : J.rEl, 0.29, 0.265, _v1, q * 0.35, 1, q > 0 ? 'l' : 'r'); }
@@ -1466,10 +1484,11 @@ export class Player {
       this._helpCooldown -= dt;
       if (near && near !== this._helpVeh && this._helpCooldown <= 0) {
         this._helpVeh = near; this._helpCooldown = 6;
-        G.hud?.help?.(near.boat ? 'Pulsa F para subir a la embarcación' : near.driver === 'ai' || near.driver === 'police' ? 'Pulsa F para sacar al conductor y robar el vehículo' : 'Pulsa F para entrar al vehículo', 2500);
+        G.hud?.help?.(near.boat ? 'Pulsa F para subir a la embarcación' : near.driver === 'ai' || near.driver === 'police' ? 'Pulsa F para sacar al conductor y robar el vehículo' : G.vehicles.shut?.(near) ? (near.meta?.bike ? 'Pulsa [G] para hacerle el puente a la moto' : 'Cerrado. {[F]} romper el cristal · {[G]} forzar la cerradura sin ruido') : 'Pulsa F para entrar al vehículo', 3600);
       }
       if (!near) this._helpVeh = null;
       if (near && input.action('enter')) this.enterVehicle(near);
+      else if (near && !this.holding && G.vehicles.shut?.(near) && input.action('interact')) { input.consume('interact'); this.enterVehicle(near, { pick: true }); }
     } else this.nearVehicle = null;
   }
 

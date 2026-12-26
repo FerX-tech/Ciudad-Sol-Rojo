@@ -4,7 +4,7 @@
 // traffic lights and optional bloom post-processing.
 import * as THREE from 'three';
 import { makeRng, clamp, lerp, smoothstep, canvasTexture, TAU } from './util.js';
-import { BOUNDS, SPECIAL_DOORS, AIRPORT, SALINAS, CLUB, FLIGHT } from './layout.js';
+import { BOUNDS, SPECIAL_DOORS, AIRPORT, SALINAS, CLUB, FLIGHT, CAYO } from './layout.js';
 
 // post-processing modules are requested while the page boots (before the service worker takes control of the page)
 // and stay optional: if they fail the game runs without bloom
@@ -107,6 +107,8 @@ const SPECIALS = [
   { kind: 'cinema', lx: 240, lz: 240, front: 'px' },
   { kind: 'gas', lx: -320, lz: 160, front: 'px' },
   { kind: 'gas', lx: 160, lz: 400, front: 'nz' },
+  { kind: 'gas', lx: 160, lz: -320, front: 'nz' },
+  { kind: 'gas', lx: -480, lz: -160, front: 'px' },
   { kind: 'rampLot', lx: 80, lz: 400, front: 'nz' },
   { kind: 'rampLot', lx: -400, lz: -480, front: 'pz' },
   { kind: 'motel', lx: -480, lz: 480, front: 'nx' },
@@ -114,7 +116,7 @@ const SPECIALS = [
 ];
 // the 24 cells of Las Salinas by 'lx,lz' (see _genSalinas)
 const SAL_CELLS = {
-  '-560,560': 'pans', '-480,560': 'pans', '-400,560': 'works', '-320,560': 'naves', '-240,560': 'flats', '-160,560': 'naves',
+  '-560,560': 'pans', '-480,560': 'pans', '-400,560': 'works', '-320,560': 'naves', '-240,560': 'flats', '-160,560': 'gas',
   '-80,560': 'flats', '0,560': 'plaza', '80,560': 'flats', '160,560': 'naves', '240,560': 'flats', '320,560': 'sea',
   '-560,640': 'pans', '-480,640': 'naves', '-400,640': 'rental', '-320,640': 'motel', '-240,640': 'naves', '-160,640': 'flats',
   '-80,640': 'hotel', '0,640': 'parking', '80,640': 'hotel', '160,640': 'flats', '240,640': 'naves', '320,640': 'club',
@@ -2441,6 +2443,7 @@ function southTemplates(cyl, boxG) {
 // ---------------------------------------------------------------------------------------------
 // World
 // ---------------------------------------------------------------------------------------------
+const ms0 = (G) => G.q?.shadows || 2048;
 export class World {
   constructor(G) {
     this.G = G;
@@ -2540,6 +2543,13 @@ export class World {
         link({ a, b, axis, width: W, name: S.name, line: axis === 'z' ? a.x : a.z });
       }
     }
+    // Cayo Faro: the bridge from Bulevar del Mar and a loop with a street across
+    {
+      const [xa, xb, xc] = CAYO.x, [za, zb] = CAYO.z, n = {}; for (const x of CAYO.x) for (const z of CAYO.z) n[x + ',' + z] = addNode(x, z, 12, 12);
+      const L = (a, b, axis, name) => link({ a, b, axis, width: 12, name, line: axis === 'z' ? a.x : a.z });
+      L(nodeMap.get(key(385, zb)), n[xa + ',' + zb], 'x', 'Puente de las Sirenas'); for (const z of CAYO.z) { L(n[xa + ',' + z], n[xb + ',' + z], 'x', z === za ? 'Calle del Farero' : 'Calle Mirador'); L(n[xb + ',' + z], n[xc + ',' + z], 'x', z === za ? 'Calle del Farero' : 'Calle Mirador'); }
+      for (const [x, nm] of [[xa, 'Paseo de Poniente'], [xb, 'Calle Nasa'], [xc, 'Paseo de Levante']]) L(n[x + ',' + za], n[x + ',' + zb], 'z', nm);
+    }
     const nodes = [...nodeMap.values()].filter((n) => n.links.length > 0);
     nodes.forEach((n, i) => { n.id = i; });
     for (const n of nodes) {
@@ -2584,11 +2594,12 @@ export class World {
         x0: lx0 + widthX(lx0) / 2, x1: lx1 - widthX(lx1) / 2, z0: lz0 + widthZ(lz0) / 2, z1: lz1 - widthZ(lz1) / 2,
         walk: { nx: 1, px: 1, nz: 1, pz: 1 },
         main: { nx: MAIN_X.has(lx0), px: MAIN_X.has(lx1), nz: MAIN_Z.has(lz0), pz: MAIN_Z.has(lz1) },
-        district: 'salinas', cell: SAL_CELLS[lx0 + ',' + lz0],
+        district: 'salinas', cell: SAL_CELLS[lx0 + ',' + lz0], ...(SAL_CELLS[lx0 + ',' + lz0] === 'gas' ? { special: 'gas', front: 'pz' } : {}),
       });
     }
     blocks.push({ x0: -600, x1: -570, z0: 600, z1: ZS1 + 9, walk: { px: 1 }, main: {}, district: 'edge', zone: 'edgeW2' });
     for (const a of AIR_BLOCKS) blocks.push({ x0: a.rect[0], x1: a.rect[1], z0: a.rect[2], z1: a.rect[3], lz0: ZS1, lz1: 880, lx0: -400, lx1: -240, walk: a.walk, main: { nz: true }, district: 'airport', zone: a.name });
+    { const [xa, xb, xc] = CAYO.x, [za, zb] = CAYO.z; for (const [a, c, o] of [[xa, xb, { district: 'suburb' }], [xb, xc, { district: 'cayo', special: 'gas', front: 'pz' }]]) blocks.push({ lx0: a, lx1: c, lz0: za, lz1: zb, x0: a + 6, x1: c - 6, z0: za + 6, z1: zb - 6, walk: { nx: 1, px: 1, nz: 1, pz: 1 }, main: {}, ...o }); }
     for (const b of blocks) {
       b.ix0 = b.x0 + (b.walk.nx ? SIDEWALK : 0); b.ix1 = b.x1 - (b.walk.px ? SIDEWALK : 0);
       b.iz0 = b.z0 + (b.walk.nz ? SIDEWALK : 0); b.iz1 = b.z1 - (b.walk.pz ? SIDEWALK : 0);
@@ -2607,6 +2618,7 @@ export class World {
     // ground default: 0 = lot/ground
     fill(SHORE_X, BZ0, BX1, BZ1, 4);      // water
     fill(PROM_X1, QUAY_Z + 20, SHORE_X, BZ1, 3); // sand
+    { const [x0, x1, z0, z1] = CAYO.rect; fill(x0, z0, x1, z1, 3); fill(x0 + 22, z0 + 14, x1 - 22, z1 - 14, 0); }
     for (const b of blocks) {
       const w = b.walk;
       if (w.nz) fill(b.x0, b.z0, b.x1, b.z0 + SIDEWALK, 2);
@@ -4214,13 +4226,15 @@ export class World {
     const rngOld = rng;
     const Z0 = QUAY_Z + 20, Z1 = 598, ZE = PROM_Z1 + 15, r2 = makeRng(0x5a11a5); // everything past the old end (z 600) uses its own generator
     // promenade
-    this.gq(G_PROM, PROM_X0 + 0.32, Z0, PROM_X1, ZE, CURB_H, 4);
-    this.gq(G_CURB, PROM_X0, Z0, PROM_X0 + 0.32, ZE, CURB_H, 4);
-    this.gface(G_CURB, PROM_X0, Z0, PROM_X0, ZE, 0, CURB_H, 'nx');
-    this.gface(G_CURB, PROM_X1, Z0, PROM_X1, ZE, -0.2, CURB_H, 'px'); this.gface(G_CURB, PROM_X0, ZE, PROM_X1, ZE, -0.2, CURB_H, 'pz');
-    for (let z = Z0 + 8; z < 566; z += 32) this.addLamp(PROM_X0 + 0.8, z, -Math.PI / 2);
-    for (let z = Z0 + 16; z < Z1 - 4; z += 14) { if (Math.abs(z - 96) < 8) continue; this.addPalm(PROM_X1 - 1.6, z, rng, 1.1); this.collider(PROM_X1 - 2, z - 0.4, PROM_X1 - 1.2, z + 0.4, 4); }
-    for (let z = Z0 + 23; z < Z1 - 4; z += 28) this.brkTpl('bench', this.T.bench, PROM_X1 - 3.2, CURB_H, z, -Math.PI / 2);
+    const BR = CAYO.bridgeZ, gap = (z, m = 9) => Math.abs(z - BR) < m;
+    for (const [za, zb] of [[Z0, BR - 6], [BR + 6, ZE]]) {
+      this.gq(G_PROM, PROM_X0 + 0.32, za, PROM_X1, zb, CURB_H, 4); this.gq(G_CURB, PROM_X0, za, PROM_X0 + 0.32, zb, CURB_H, 4);
+      this.gface(G_CURB, PROM_X0, za, PROM_X0, zb, 0, CURB_H, 'nx'); this.gface(G_CURB, PROM_X1, za, PROM_X1, zb, -0.2, CURB_H, 'px');
+      this.gface(G_CURB, PROM_X0, za === Z0 ? BR - 6 : BR + 6, PROM_X1, za === Z0 ? BR - 6 : BR + 6, 0, CURB_H, za === Z0 ? 'pz' : 'nz');
+    } this.gface(G_CURB, PROM_X0, ZE, PROM_X1, ZE, -0.2, CURB_H, 'pz');
+    for (let z = Z0 + 8; z < 566; z += 32) if (!gap(z)) this.addLamp(PROM_X0 + 0.8, z, -Math.PI / 2);
+    for (let z = Z0 + 16; z < Z1 - 4; z += 14) { if (Math.abs(z - 96) < 8 || gap(z)) continue; this.addPalm(PROM_X1 - 1.6, z, rng, 1.1); this.collider(PROM_X1 - 2, z - 0.4, PROM_X1 - 1.2, z + 0.4, 4); }
+    for (let z = Z0 + 23; z < Z1 - 4; z += 28) if (!gap(z)) this.brkTpl('bench', this.T.bench, PROM_X1 - 3.2, CURB_H, z, -Math.PI / 2);
     // western limit of the south: a ranch fence with scrub at its foot, over the seam of the two grounds
     for (let z = 562; z < 728; z += 4) { this.pbox(BX0 + 0.9, 0, z - 0.09, BX0 + 1.08, 1.25, z + 0.09, '#8a6a4c'); if (z < 724) for (const y of [0.45, 0.95]) this.pbox(BX0 + 0.95, y, z, BX0 + 1.03, y + 0.13, z + 4, '#9b7a58'); if (r2() < 0.8) { const h = 0.35 + r2() * 0.5, w = 0.5 + r2() * 0.9, q = z + r2() * 3; this.pbox(BX0 + 0.1, 0, q - w, BX0 + 0.8, h, q + w, r2() < 0.5 ? '#6d7f45' : '#7f8a4e'); } }
     // the promenade past the airport: lamps, palms, benches and a bay to watch the planes come in
@@ -4232,7 +4246,7 @@ export class World {
     // beach props
     const umbrellas = this.T.umbrellas;
     for (let z = Z0 + 10; z < 590; z += 6 + rng() * 9) {
-      if (Math.abs(z - 96) < 14) continue;
+      if (Math.abs(z - 96) < 14 || gap(z, 12)) continue;
       const x = 412 + rng() * 48;
       if (rng() < 0.55) {
         this.brkTpl('umbrella', umbrellas[(rng() * umbrellas.length) | 0], x, 0, z, rng() * TAU, 1);
@@ -4320,6 +4334,33 @@ export class World {
     for (const cz of [-540, -478, -416]) this._crane(452, cz);
     // cargo ship
     this._ship(512, -500);
+    try { this._genCayo(makeRng(0xfa40)); } catch (e) { console.error('[world gen cayo]', e); }
+    { const seen = []; for (const p of this.pumps) if (!seen.some((q) => Math.hypot(q.x - p.x, q.z - p.z) < 30)) { seen.push(p); this.places['gas' + seen.length] = { x: p.x, z: p.z, name: 'Gasolinera Sol' }; } }
+  }
+
+  // ------------------------------------------------------------------------- the bridge and Cayo Faro
+  _genCayo(rng) {
+    const BR = CAYO.bridgeZ, [X0, X1, Z0, Z1] = CAYO.rect, conc = '#cfc8ba', x0 = 471, x1 = X0 + 6;
+    // deck, piers and parapets; two gates of white steel hold it with stays
+    this.pbox(x0 - 1, -0.95, BR - 7, x1, -0.03, BR + 7, conc, M_PROPBIG); for (let x = x0 + 8; x < x1; x += 17) this.pbox(x - 1.1, -7, BR - 5.6, x + 1.1, -0.9, BR + 5.6, '#b5ad9e', M_PROPBIG);
+    for (const s of [-1, 1]) { const z = BR + s * 6.7; this.pbox(x0, 0, z - 0.22, x1, 0.55, z + 0.22, '#efe9dc', M_PROPBIG); this.pbox(x0, 0.95, z - 0.06, x1, 1.05, z + 0.06, '#2de2e6', M_PROPBIG); this.collider(x0, z - 0.3, x1, z + 0.3, 1.05); for (let x = x0 + 1; x < x1; x += 4) this.pbox(x - 0.05, 0.55, z - 0.05, x + 0.05, 0.98, z + 0.05, '#f4f1ea'); }
+    for (let x = x0 + 14; x < x1 - 6; x += 30) this.addLamp(x, BR + ((x / 30 | 0) % 2 ? 6.3 : -6.3), (x / 30 | 0) % 2 ? Math.PI : 0);
+    const B = this.B(M_PROPBIG, 573, BR), rope = (ax, ay, az, bx, by, bz) => { B.color('#e9e4d8'); const w = 0.09; for (const f of [1, -1]) { const p = [[ax, ay - w, az], [bx, by - w, bz], [bx, by + w, bz], [ax, ay + w, az]]; if (f < 0) p.reverse(); B.quad(...p[0], ...p[1], ...p[2], ...p[3], 0, 0, 1, 1); } };
+    for (const x of [540, 606]) { for (const s of [-1, 1]) { this.pbox(x - 0.9, -7, BR + s * 7.9 - 0.8, x + 0.9, 27, BR + s * 7.9 + 0.8, '#f4f1ea', M_PROPBIG); this.collider(x - 0.9, BR + s * 7.9 - 0.8, x + 0.9, BR + s * 7.9 + 0.8, 27); for (const d of [-58, -44, -30, -16, 16, 30]) rope(x, 26, BR + s * 7.4, x + d * (x > 570 ? -1 : 1), 0.6, BR + s * 6.9); this.sbox(x - 0.4, 27, BR + s * 7.9 - 0.4, x + 0.4, 27.6, BR + s * 7.9 + 0.4, 'white', '#ff4a3a'); } for (const y of [14, 25]) this.pbox(x - 0.6, y, BR - 8, x + 0.6, y + 1.2, BR + 8, '#e8443a', M_PROPBIG); }
+    // the key: sand all round with its slope into the water, a green middle under the houses
+    const S = this.B(M_GROUND, 800, 440), sand = (a, b, c, d) => { S.t = G_SAND; S.color('#ffffff'); S.quad(...a, ...b, ...c, ...d, 0, 0, 12, 2); };
+    this.gq(G_SAND, X0, Z0, X1, Z1, -0.012, 8); this.gq(G_GRASS, X0 + 24, Z0 + 16, X1 - 24, Z1 - 16, -0.005, 8);
+    const o = 26, y = -3.2; sand([X0 - o, y, Z1 + o], [X1 + o, y, Z1 + o], [X1, 0, Z1], [X0, 0, Z1]); sand([X1 + o, y, Z0 - o], [X0 - o, y, Z0 - o], [X0, 0, Z0], [X1, 0, Z0]); sand([X1 + o, y, Z1 + o], [X1 + o, y, Z0 - o], [X1, 0, Z0], [X1, 0, Z1]); sand([X0 - o, y, Z0 - o], [X0 - o, y, Z1 + o], [X0, 0, Z1], [X0, 0, Z0]);
+    // palms, umbrellas, rocks
+    for (let i = 0; i < 46; i++) { const k = i % 4, t = rng(), x = k < 2 ? X0 + 8 + t * (X1 - X0 - 16) : k === 2 ? X0 + 5 + rng() * 12 : X1 - 5 - rng() * 12, z = k === 0 ? Z0 + 4 + rng() * 9 : k === 1 ? Z1 - 4 - rng() * 9 : Z0 + 8 + t * (Z1 - Z0 - 16); if (Math.abs(z - BR) < 11 && x < 730 || Math.hypot(x - CAYO.light.x, z - CAYO.light.z) < 13) continue; if (i % 3) { this.addPalm(x, z, rng, 0.85 + rng() * 0.3); this.collider(x - 0.35, z - 0.35, x + 0.35, z + 0.35, 4, { walk: false }); } else this.brkTpl('umbrella', this.T.umbrellas[(rng() * this.T.umbrellas.length) | 0], x, 0, z, rng() * TAU, 1); }
+    for (let i = 0; i < 26; i++) { const a = -0.9 + i / 25 * 2.6; this.tpl(this.T.rocks[i % 3], CAYO.light.x + Math.sin(a + 1.2) * (26 + rng() * 4), -0.5, CAYO.light.z - Math.cos(a + 1.2) * (22 + rng() * 4), rng() * TAU, 1.6 + rng() * 1.2); }
+    // lighthouse: a tapering tower in red and white, gallery, lantern, keeper's house
+    const L = CAYO.light, W = '#f7f3ea', R = '#d8432f', T = new Template(), H = 34, r = (h) => 4.1 - 1.7 * h / H;
+    for (let i = 0; i < 6; i++) { const a = i * H / 6, b = (i + 1) * H / 6; T.add(new THREE.CylinderGeometry(r(b), r(a), b - a, 20, 1, true), M4(0, (a + b) / 2, 0), i % 2 ? R : W); }
+    T.add(new THREE.CylinderGeometry(3.7, 3.3, 0.6, 20), M4(0, H + 0.3, 0), '#33363c').add(new THREE.TorusGeometry(3.6, 0.07, 5, 24), M4(0, H + 1.6, 0, Math.PI / 2), '#33363c').add(new THREE.CylinderGeometry(1.7, 1.7, 3, 12, 1, true), M4(0, H + 2.1, 0), '#a9d3da').add(new THREE.ConeGeometry(2.5, 2.2, 14), M4(0, H + 4.7, 0), R).add(new THREE.SphereGeometry(0.4, 8, 6), M4(0, H + 6, 0), '#33363c');
+    this.tpl(T, L.x, 0, L.z, 0, 1, M_PROPBIG); this.collider(L.x - 3.4, L.z - 3.4, L.x + 3.4, L.z + 3.4, H, { walk: false }); this.sbox(L.x - 0.7, H + 1.2, L.z - 0.7, L.x + 0.7, H + 2.8, L.z + 0.7, 'white', '#fff3c4'); this.lamps.push({ x: L.x, y: H + 2, z: L.z, big: true });
+    this.lightTop = { x: L.x, y: H + 2, z: L.z };
+    this.places.cayo = { x: 800, z: 488, name: CAYO.name }; this.places.faro = { x: L.x - 8, z: L.z + 9, name: 'El Faro' };
   }
 
   _crane(x, z) {
@@ -5776,8 +5817,8 @@ export class World {
     // dynamic shadow box following the player: 160 m at 2048 (≈8 cm texels). Small props / foliage only cast
     // from nearby 60 m cells and buildings are cheap, so the bigger box costs little; beyond it the far city
     // shadow map takes over (see _makeFarShadow)
-    this.shExt = low ? 62 : 80;
-    const ms = low ? 1024 : 2048;
+    this.shExt = low || ms0(G) <= 1024 ? 62 : ms0(G) >= 4096 ? 96 : 80;
+    const ms = G.q?.shadows || (low ? 1024 : 2048);
     S.mapSize.set(ms, ms);
     S.camera.left = -this.shExt; S.camera.right = this.shExt; S.camera.top = this.shExt; S.camera.bottom = -this.shExt;
     S.camera.near = 1; S.camera.far = 900;
@@ -5810,13 +5851,13 @@ export class World {
   }
   _renderFarShadow() {
     const G = this.G, r = G.renderer, cam = this._farCam, d = this.sunDir;
-    const C = _v1.set((BX0 + BX1) / 2 + 60, 0, (BZ0 + BZ1) / 2);
+    const C = _v1.set((BX0 + 600) / 2 + 60, 0, (BZ0 + BZ1) / 2); // the far shadows cover the mainland
     cam.position.copy(C).addScaledVector(d, 1800);
     cam.up.set(0, 1, 0); if (Math.abs(d.y) > 0.98) cam.up.set(0, 0, 1);
     cam.lookAt(C); cam.updateMatrixWorld(true);
     const inv = cam.matrixWorldInverse;
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
-    for (const X of [BX0 - 25, BX1 + 25]) for (const Y of [-8, 240]) for (const Z of [BZ0 - 25, BZ1 + 25]) {
+    for (const X of [BX0 - 25, 625]) for (const Y of [-8, 240]) for (const Z of [BZ0 - 25, BZ1 + 25]) {
       _v2.set(X, Y, Z).applyMatrix4(inv);
       x0 = Math.min(x0, _v2.x); x1 = Math.max(x1, _v2.x); y0 = Math.min(y0, _v2.y); y1 = Math.max(y1, _v2.y); z0 = Math.min(z0, _v2.z); z1 = Math.max(z1, _v2.z);
     }
@@ -6286,7 +6327,7 @@ export class World {
     }
     if (rec.lamp >= 0 && this._flareGeo) {
       const fa = this._flareGeo.attributes.position;
-      fa.setY(rec.lamp, on ? this.lamps[rec.lamp].y : -5000);
+      fa.setY(rec.lamp, on ? this.lamps[rec.lamp].y : -5000); this.lamps[rec.lamp].dead = !on;
       fa.addUpdateRange(rec.lamp * 3, 3); fa.needsUpdate = true;
     }
   }
@@ -6442,7 +6483,7 @@ export class World {
   isWater(x, z) {
     if (x > SHORE_X) {
       const p = this.pier; if (p && x >= p.x0 && x <= p.x1 && z >= p.z0 && z <= p.z1) return false;
-      return true;
+      return x < 560 && Math.abs(z - CAYO.bridgeZ) > 7 || (this._rast(x, z) === 4 || this._rast(x, z) === 255);
     }
     const P = this.pond;
     if (P && ((x - P.x) / P.rx) ** 2 + ((z - P.z) / P.rz) ** 2 < 0.92) return true;
@@ -6468,6 +6509,7 @@ export class World {
   streetName(x, z) { const i = this.roadAt(x, z); return i >= 0 ? this.roads[i].name : null; }
   districtName(x, z) {
     if (this.inAirport(x, z)) return AIRPORT.name;
+    if (x > 600 && z > CAYO.rect[2] - 60 && z < CAYO.rect[3] + 60) return CAYO.name;
     if (x > PROM_X1 && z > QUAY_Z) return 'Playa Coral';
     if (x > PROM_X0 && z <= QUAY_Z) return 'Puerto de Carga';
     if (BZ1 > 600 && z > 560) return SALINAS.name;
@@ -6577,6 +6619,7 @@ export class World {
       G.scene.fog.color.copy(P.fog).multiplyScalar(lerp(1, 0.6, night)); // the far city stays under the brightness of the night sky
       if (low) { const far = G.camera.position.y > 30 ? 1700 : 820; if (G.camera.far !== far) { G.camera.far = far; G.camera.updateProjectionMatrix(); } G.scene.fog.near = lerp(140, 80, night); G.scene.fog.far = lerp(720, 560, night); }
       else { G.scene.fog.near = lerp(430, 90, night); G.scene.fog.far = lerp(2700, 1350, night); /* clear days show the green of the hills, 880 m away */ }
+      const vw = G.q?.view ?? 1; if (vw < 1 || low && vw > 1) { const k = G.camera.position.y > 30 ? Math.max(vw, 0.85) : vw; G.scene.fog.near *= k; G.scene.fog.far *= k; const far = Math.min(low ? G.camera.far : 2500, G.scene.fog.far * 1.14 + 30); if (Math.abs(G.camera.far - far) > 4) { G.camera.far = far; G.camera.updateProjectionMatrix(); } } else if (!low && G.camera.far !== 2500 && !this.space) { G.camera.far = 2500; G.camera.updateProjectionMatrix(); }
     }
     const wx = G.gfx?.weather;
     if (wx) {

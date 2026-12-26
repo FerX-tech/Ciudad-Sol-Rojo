@@ -12,7 +12,7 @@ import {
 // ----------------------------------------------------------------------------- constants
 const GRAV = 9.81 * 1.2;
 const TYPE_CAP = 56;          // instances per model (far shapes)
-const NEAR_CAP = 9;           // near shapes on screen at once: the 8 closest cars + the player's own
+let NEAR_CAP = 9;           // near shapes on screen at once: the 8 closest cars + the player's own
 const NEAR_DIST = 48;         // metres; a near car keeps its detail up to 15 % further, so the shapes never flicker
 const GEAR_TOPS = [0.2, 0.36, 0.54, 0.76, 1.0]; // same gearbox as the engine sound (audio.js), so dials and ears agree
 // traffic lives in a tight ring around the player (spawned out of sight: behind the camera or round a corner)
@@ -33,6 +33,9 @@ const SPECS = {
   truck:   { top: 31, accel: 3.8, brake: 8, grip: 7.0, latAcc: 8.5, steer: 0.5, mass: 6500, revTop: 6, oversteer: 0.05, names: ['Camión Buey'] },
   suv:     { top: 52, accel: 7.6, brake: 13, grip: 8.5, latAcc: 13.5, steer: 0.56, mass: 2200, revTop: 9, oversteer: 0.2, names: ['Terral 4x4'] },
   pickup:  { top: 48, accel: 7.0, brake: 12, grip: 8.2, latAcc: 13, steer: 0.56, mass: 2350, revTop: 9, oversteer: 0.28, names: ['Dromedario 4x4'] },
+  centella: { top: 74, accel: 12.5, brake: 17, grip: 11.6, latAcc: 20, steer: 0.55, mass: 1620, revTop: 10, oversteer: 0.3, names: ['Centella E'] },
+  guisante: { top: 33, accel: 6.2, brake: 13, grip: 9.4, latAcc: 14, steer: 0.68, mass: 720, revTop: 8, oversteer: 0.05, names: ['Guisante'] },
+  caracola: { top: 37, accel: 4.2, brake: 11, grip: 8.4, latAcc: 11.5, steer: 0.56, mass: 1750, revTop: 8, oversteer: 0.08, names: ['Caracola Surf'] },
   spider:  { top: 58, accel: 8.8, brake: 15, grip: 10.5, latAcc: 18, steer: 0.58, mass: 1020, revTop: 9, oversteer: 0.5, names: ['Levante Spider'] },
   bike:    { top: 58, accel: 9.5, brake: 13, grip: 9.5, latAcc: 16, steer: 0.7, mass: 260, revTop: 4, oversteer: 0.4, names: ['Moto Colibrí'] },
 };
@@ -47,14 +50,17 @@ const PAINT_BY_TYPE = {
   van: ['#f2f2ee', '#e9e5da', '#c3c9cd', '#24364d', '#8c959a', '#6c7a3a', '#c0392b'],
   truck: ['#f4f4f0', '#e9e5da', '#c0392b', '#2e86de', '#f2c12e'],
   pickup: ['#c8763a', '#5f7a5a', '#e9e5da', '#2f5d73', '#8c3a2b', '#d9b45a', '#3a3f45'],
+  centella: ['#e9ecef', '#2de2e6', '#ff3d81', '#15171a', '#7a5cff', '#c6f432'],
+  guisante: ['#8fc93a', '#ffd166', '#ff8fab', '#7fd8d4', '#f4f1ea', '#f28f3b'],
+  caracola: ['#2ea39a', '#f2704e', '#e8b53a', '#6f9fd8', '#d9678d'],
   spider: ['#e8443a', '#f4efe2', '#7fc4b8', '#f2b632', '#2f4f7f', '#1f2226'],
   suv: ['#1c1e21', '#e9e5da', '#24364d', '#8c959a', '#5a2a27', '#3a4f3a', '#c3c9cd'],
 };
 const SKIN = ['#f1c9a5', '#e0ac69', '#c68642', '#8d5524', '#5c3a1e', '#f5d5c0'];
 const SHIRT = ['#e74c3c', '#ecf0f1', '#2980b9', '#27ae60', '#f39c12', '#8e44ad', '#2c3e50', '#16a085', '#ff7eb6', '#34495e', '#d35400', '#f1c40f'];
 
-const TRAFFIC_WEIGHTS = [['sedan', 25], ['compact', 21], ['taxi', 10], ['van', 9], ['suv', 8], ['pickup', 7], ['spider', 5], ['muscle', 7], ['sports', 6], ['truck', 6], ['bike', 4]];
-const PARKED_WEIGHTS = [['sedan', 26], ['compact', 24], ['suv', 9], ['pickup', 9], ['spider', 7], ['van', 8], ['muscle', 9], ['sports', 7], ['taxi', 4], ['bike', 6]];
+const TRAFFIC_WEIGHTS = [['sedan', 25], ['compact', 21], ['taxi', 10], ['van', 9], ['suv', 8], ['pickup', 7], ['spider', 5], ['centella', 2], ['guisante', 9], ['caracola', 5], ['muscle', 7], ['sports', 6], ['truck', 6], ['bike', 4]];
+const PARKED_WEIGHTS = [['sedan', 26], ['compact', 24], ['suv', 9], ['pickup', 9], ['spider', 7], ['centella', 3], ['guisante', 11], ['caracola', 7], ['van', 8], ['muscle', 9], ['sports', 7], ['taxi', 4], ['bike', 6]];
 
 // ----------------------------------------------------------------------------- scratch objects
 const _c = new THREE.Color(), _c2m = new THREE.Color();
@@ -258,7 +264,7 @@ class Skids {
 // springs per type: k stiffness, c damping, soft = how much the body leans (weight transfer)
 const SUSP = {
   sedan: { k: 120, c: 9, soft: 1.3 }, compact: { k: 135, c: 9, soft: 1.35 }, sports: { k: 210, c: 17, soft: 0.8 }, muscle: { k: 105, c: 7.5, soft: 1.6 }, taxi: { k: 100, c: 7.5, soft: 1.5 },
-  pickup: { k: 88, c: 6.5, soft: 1.7 }, spider: { k: 170, c: 13, soft: 1.0 },
+  pickup: { k: 88, c: 6.5, soft: 1.7 }, spider: { k: 170, c: 13, soft: 1.0 }, centella: { k: 230, c: 19, soft: 0.7 }, guisante: { k: 150, c: 10, soft: 1.2 }, caracola: { k: 80, c: 6, soft: 1.8 },
   police: { k: 150, c: 12, soft: 1.1 }, suv: { k: 92, c: 7, soft: 1.8 }, van: { k: 95, c: 7, soft: 1.7 }, truck: { k: 80, c: 7.5, soft: 1.2 }, bike: { k: 130, c: 10, soft: 1.4 },
 };
 export class Vehicles {
@@ -285,7 +291,7 @@ export class Vehicles {
   // =========================================================================== init
   async init() {
     const G = this.G, scene = G.scene;
-    const low = this.low = G.settings?.quality === 'low';
+    const low = this.low = G.settings?.quality === 'low'; if (!low) NEAR_CAP = Math.max(6, G.q?.near || 9);
     this.trafficTarget = low ? 22 : 40;
     this.trafficBase = this.trafficTarget;
     this.root = new THREE.Group(); this.root.name = 'vehicles'; scene.add(this.root);
@@ -833,6 +839,7 @@ export class Vehicles {
     this._pedHits(dt);
     // damage fx, wreck lifetime
     for (let i = list.length - 1; i >= 0; i--) this._fx(list[i], dt);
+    for (const v of list) if (v.alarmT > 0) { v.alarmT -= dt; const on = Math.sin(this.t * 7) > 0; v.hazard = true; v.indicator = 0; if (on && !v._alOn && v.distP < 120) G.audio?.play?.('horn', { position: v.position, volume: 0.5, pitch: 1.25 }); v._alOn = on; if (v.alarmT <= 0) v.hazard = false; }
     if (this._jets?.length) this._hydrantJets(dt);
     const own = G.player?.vehicle; if (own && !own.ext) this._gauges(own, dt);
     this._render(dt);
@@ -1361,18 +1368,33 @@ export class Vehicles {
   _onPlayerEnter(v) {
     if (!v) return;
     const G = this.G;
-    v.playerUsed = true; v.sleep = false; v.stopRequested = false;
+    v.playerUsed = true; v.missionLock = false; v.sleep = false; v.stopRequested = false;
     if (v.ai) v.ai.mode = v.ai.mode === 'park' ? 'traffic' : v.ai.mode;
     if (v.parked) {
       v.parked = false;
       if (v.spot) { v.spot.v = null; v.spot.gone = true; v.spot = null; }
       if (v.locked) {
-        G.audio?.play?.('glass', { position: v.position });
-        G.hud?.notify?.('Ventanilla rota: has forzado el coche', 1800);
-        G.events?.emit?.('crime', { type: 'carTheft', position: v.position.clone(), severity: 1, vehicle: v });
         v.locked = false;
       }
     }
+  }
+
+  // somebody else's parked car, never driven by Telmo: it has to be opened first
+  shut(v) { return !!v && !v.ext && (v.parked && !v.persistent || v.missionLock) && !v.playerUsed && !v.homeCar && v.driver === null && !v.wrecked; }
+  // the side window goes: glass on the pavement, the alarm on, and somebody picks up the phone
+  smashWindow(v, x, z) {
+    const G = this.G; v.glassBroken = true; v.alarmT = 16; v.hot = this.t + 300; G.audio?.play?.('glass', { position: { x, y: 1.1, z }, volume: 1 }); G.cameraRig?.shake?.(0.16, 0.18);
+    for (let i = 0; i < 34; i++) { const a = Math.random() * TAU, s = 0.5 + Math.random() * 2.2; this.fire.spawn(x + (Math.random() - 0.5) * 0.3, v.y + 0.95 + Math.random() * 0.3, z + (Math.random() - 0.5) * 0.3, Math.cos(a) * s, 0.8 + Math.random() * 2, Math.sin(a) * s, 0.7 + Math.random() * 0.6, 0.07, 0.05, 0.6, 0.85, 0.95, 0.95, 0.4, 0.5, 0.6, 11, 0.4); }
+    G.events?.emit?.('crime', { type: 'carTheft', position: v.position.clone(), severity: 1.2, vehicle: v, loud: true });
+  }
+  // a door that swings: a dark doorway over the flank and a leaf in the colour of the car. k = 0 shut .. 1 open
+  _doorMesh() {
+    const g = new THREE.Group(), leaf = new THREE.Group(), std = (c, r = 0.4) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: 0.3 }); this._doorPaint = std('#ffffff'); const dark = new THREE.MeshBasicMaterial({ color: '#060607' }), trim = std('#1b1c20', 0.8), B = (w, h, d, m, x, y, z, p) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y, z); p.add(o); return o; };
+    B(0.02, 1, 1, dark, 0, 0.5, -0.5, g); B(0.05, 0.62, 1, this._doorPaint, 0.02, 0.31, -0.5, leaf); B(0.03, 0.6, 0.96, trim, -0.012, 0.31, -0.5, leaf); for (const z of [-0.03, -0.97]) B(0.035, 0.4, 0.05, trim, 0.015, 0.8, z, leaf); B(0.035, 0.05, 1, trim, 0.015, 0.99, -0.5, leaf); B(0.05, 0.03, 0.14, std('#c8cdd2', 0.2), 0.055, 0.5, -0.88, leaf); g.add(leaf); g.userData.leaf = leaf; g.visible = false; this.root.add(g); return g;
+  }
+  swingDoor(v, k, side = 1) {
+    const D = this._door || (this._door = this._doorMesh()), M = v?.meta; if (!v || k <= 0.01 || M?.bike || v.ext) { D.visible = false; return; }
+    const open = M.open, h = open ? 0.5 : Math.min(1.15, M.H * 0.62), y = Math.max(0.24, M.H * 0.2), len = Math.min(1.12, M.L * 0.235); if (D.parent !== v.object) v.object.add(D); D.visible = true; D.position.set(side * (M.W / 2 - (M.H > 1.7 ? 0.02 : 0.035)), y, M.seat.z + len * 0.72); D.scale.set(side, h, len); D.userData.leaf.rotation.y = -k * 1.05; this._doorPaint.color.copy(v.color);
   }
 
   _doorWorld(v) {
@@ -2213,7 +2235,7 @@ export class Vehicles {
     for (const v of this.list) if (v.driver === 'ai' && !v.isPolice && !v.persistent) n++;
     this.trafficCount = n;
     // budget scales with the district (busy downtown / deco, quiet hills and suburbs)
-    const want = Math.round(this.trafficTarget * this._density(c.x, c.z));
+    const want = Math.round(this.trafficTarget * this._density(c.x, c.z) * (this.G.q?.traffic ?? 1));
     this.trafficWant = want;
     for (let k = 0; k < 3 && n < want; k++) if (this._spawnTraffic(c, false)) n++;
   }

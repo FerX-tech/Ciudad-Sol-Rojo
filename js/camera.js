@@ -372,7 +372,9 @@ export class CameraRig {
       }
     }
 
-    const distT = aimK ? AIM_DIST : fv.dist + (player?.isSprinting ? 0.5 : 0) - 0.45 * hipK;
+    // indoors: a shorter boom that fits the room, never turns by itself, and becomes his own eyes when there is no space behind him
+    const room = G.world?.space || null, rb = room?.bounds, small = rb ? clamp(Math.min(rb[1] - rb[0], rb[3] - rb[2]) * 0.3, 1.9, 3.3) : 0; this._indoor = !!room;
+    const distT = aimK ? AIM_DIST : room ? Math.min(small, fv.dist) : fv.dist + (player?.isSprinting ? 0.5 : 0) - 0.45 * hipK;
     this._dist = damp(this._dist, distT, aimK ? 14 : 5, dt);
     // squeezed against a wall/car (exploring): come in over his head and look down past him
     this._shoulder = damp(this._shoulder, aimK ? AIM_SHOULDER : (fv.shoulder + 0.14 * hipK) * (1 - 0.7 * this._raise), 10, dt);
@@ -384,18 +386,18 @@ export class CameraRig {
 
     // tight spaces (exploring): swing the orbit toward open space when the boom stays blocked or a
     // wall / palm hides Telmo — before pulling in and fading him
-    if (!aimK && hipK < 0.05) this._swingSolve(dt, this._pivotS, player, looking, fv.dist, this._shoulder * this._sideS);
+    if (!aimK && hipK < 0.05 && !room) this._swingSolve(dt, this._pivotS, player, looking, fv.dist, this._shoulder * this._sideS);
     else { this._swingTarget = null; this._blockT = 0; }
 
     // shoulder side: preferred side, or the other one while the preferred is pinned to a wall
     // (lateral room) or its boom is blocked while the other side's is clear
-    this._updateAutoSide(dt, this._pivotS, player, aimK ? AIM_DIST : fv.dist, aimK ? AIM_SHOULDER : fv.shoulder, aimK ? 0 : 0.28);
+    this._updateAutoSide(dt, this._pivotS, player, aimK ? AIM_DIST : room ? small : fv.dist, aimK ? AIM_SHOULDER : fv.shoulder, aimK ? 0 : 0.28);
     const effSide = this._autoSide || this.side;
     this._sideS = damp(this._sideS, effSide, 7, dt);
     // aim: push the shoulder out further while Telmo would sit on the crosshair (short boom near walls)
     this._aimExtra = damp(this._aimExtra, aimK && this._aimCover ? 0.38 : 0, aimK && this._aimCover ? 6 : 3, dt);
 
-    const fovT = aimK ? FOV_AIM : FOV_FOOT + (player?.isSprinting ? 6 : 0) - 3 * hipK;
+    const fovT = aimK ? FOV_AIM : (room ? FOV_FOOT + 5 : FOV_FOOT) + (player?.isSprinting ? 6 : 0) - 3 * hipK;
     this.fov = damp(this.fov, fovT, 8, dt);
 
     this._orbitYP(this._pivotS, this.yaw, this.pitch, this._dist, (this._shoulder + this._aimExtra * aimK) * this._sideS, aimK ? 0 : 0.28, dt, 0, player);
@@ -669,9 +671,11 @@ export class CameraRig {
     } else { this._thinLat = 0; this._thinPull = 0; }
 
     // 3) squeezed against the player: rise over the shoulder instead of entering his head
-    const close = player ? 1 - smoothstep(0.7, 1.7, d) : 0;
+    const inside = player && !car && this._indoor && this.mode !== 'aim', close = inside ? 0 : player ? 1 - smoothstep(0.7, 1.7, d) : 0;
     this._raise = damp(this._raise, close, 10, dt);
     if (this._raise > 0.001) pos.y += 0.7 * this._raise;
+    this._eyes = damp(this._eyes || 0, inside && d < (this._eyes > 0.5 ? 1.25 : 0.95) ? 1 : 0, 9, dt);
+    if (this._eyes > 0.002) { const e = this._eyes; pos.set(lerp(pos.x, pivot.x + _fwd.x * 0.1, e), lerp(pos.y, player.position.y + 1.62, e), lerp(pos.z, pivot.z + _fwd.z * 0.1, e)); }
 
     // 3b) backed against a wall in a car: slide up over the roof instead of into the cabin
     if (car) {
@@ -685,7 +689,7 @@ export class CameraRig {
     this._pushOut(pos, sx, sz);
 
     // 5) height caps under tree canopies / shop awnings (they have no colliders)
-    const capT = Math.min(this._heightCap(pos, sy, sx, sz, !!player && !car), 999);
+    const capT = Math.min(this._heightCap(pos, sy, sx, sz, !!player && !car), 1e6);
     const capCur = Math.min(this._capY, pos.y + 0.6);
     this._capY = capT < capCur ? damp(capCur, capT, 12, dt) : damp(capCur, capT, 2.5, dt);
     if (pos.y > this._capY) pos.y = Math.max(this._capY, sy - 0.3);
@@ -704,7 +708,7 @@ export class CameraRig {
       // distance to the body's vertical axis segment (knees .. top of the head)
       const dy = pos.y - clamp(pos.y, pp.y + 0.4, pp.y + 1.75);
       dh = Math.hypot(pos.x - pp.x, dy, pos.z - pp.z);
-      let f = smoothstep(0.35, 0.95, dh);
+      let f = smoothstep(0.35, 0.95, dh); if (this._eyes > 0.4) f = 0;
       if (this.mode === 'aim') {
         // aiming: ghost him while he would sit on the crosshair (boom squeezed by a wall), and keep
         // a ghost of the gun/shoulder when very close
@@ -724,7 +728,7 @@ export class CameraRig {
 
     // orientation straight from yaw/pitch so the screen centre matches the aim ray
     _look.set(pos.x + _fwd.x * 10, pos.y + _fwd.y * 10, pos.z + _fwd.z * 10);
-    if (lift) {
+    if (lift && !(this._eyes > 0.5)) {
       // the camera was lifted: aim at the pivot instead (third-person framing)
       _look.set(sx + _fwd.x * (4 + lookAhead * 2), sy + _fwd.y * 4 + 0.15 * lookAhead, sz + _fwd.z * (4 + lookAhead * 2));
       if (player && this._raise > 0.01) {

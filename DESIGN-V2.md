@@ -489,3 +489,15 @@ gives 1-3 fps: it can judge errors, draw calls and logic, never smoothness. Ever
 - `js/vida.js` (`G.vida`): hunger, sleep, petrol (`v.fuel`, `v.dry`), calendar and rent, phone (N), premises, moving job. Saved as `vida`.
 - `js/story3.js`: the first morning (`Morning`, not a mission) and Act 3: traspaso, lonja, curva, temporal, inventario.
 - Cars: `pickup` (Dromedario 4x4, `spec.bed`) and `spider` (Levante Spider, `spec.open`).
+
+## 18. Version 3, second edition
+
+- `js/quality.js`: `settings.gfx` = low | medium | high | max, plus separate switches; `G.level` and `G.q` hold what the modules may use.
+  `settings.quality` stays the internal 'low' | 'high'. `OLD_PC` is the preset for old computers.
+- `js/gps.js` (`G.gps`): street route (A*), arrows on the road, next turn; the map and the radar draw `G.gps.route`.
+- Theft: `vehicles.shut(v)` (locked), `smashWindow`, `v.hot`; crimes `loud`, `quiet`, `phone` in police.js. `v.missionLock` locks a job's car.
+- Map: `CAYO` and `BOUNDS_V3` in layout.js, `_genCayo` in world.js. Petrol stations: places `gas1` to `gas6`.
+- `js/story4.js`: the lighthouse beam and jobs 23 to 25 (apagado, puente, solrojo). The first intro shot is a glimpse of job 24.
+- `js/clubfx.js`: stage machinery of the show `carnaval` (wings, sparks, confetti, moon). `ped.airY` holds a performer in the air.
+- gfx.js composite: cloud shadows, lens flare, damp streets at night; `_makeCones` lights the air under the lamps. Tune in `gfx.look`.
+- Camera indoors: `_indoor` shortens the boom, `_eyes` turns to first person where there is no room.

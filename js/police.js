@@ -42,8 +42,8 @@ const HELI_AIR_WANTED = 3, AIR_BACK = 34, AIR_UP = 9, AIR_TOP = 78;
 const CRIMES = {
   assault: { min: 1, heat: 0.35 },
   shooting: { min: 1, heat: 0.28, hear: 60 },
-  carjack: { min: 1, heat: 0.45 },
-  carTheft: { min: 1, heat: 0.3 },
+  carjack: { min: 1, heat: 0.55, phone: true, delay: 5 },   // the driver has a phone too
+  carTheft: { min: 1, heat: 0.4 },                             // a broken window and its alarm are always reported (loud)
   hitPed: { min: 1, heat: 0.35 },
   murder: { min: 2, heat: 1.0, phone: true },
   explosion: { min: 1, heat: 0.6, hear: 80, phone: true },
@@ -285,6 +285,7 @@ export class Police {
       const dead = e.type === 'murder' || victim?.alive === false;
       if (dead) { min = 3; heat = 1.5; } else { min = Math.max(min, 1); heat += 0.25; }
     }
+    if (/^car/.test(e.type) && e.vehicle && !e.vehicle.hot) e.vehicle.hot = (G.vehicles?.t || 0) + 300;
     if (polVeh && e.type !== 'ramPolice') { witnessed = true; min = Math.max(min, 2); heat += 0.3; }
     if (e.type === 'hitPed' && (e.severity || 1) >= 2) heat += 0.2;
     if (!witnessed) witnessed = this._witnessed(pos, cfg.hear || 0);
@@ -292,9 +293,9 @@ export class Police {
       // heat scales a bit with reported severity
       const sev = typeof e.severity === 'number' ? clamp(e.severity, 0.2, 2) : 1;
       this._raise(min, heat * (0.75 + sev * 0.25));
-    } else if (cfg.phone || (e.severity || 0) >= 1 && (e.type === 'murder' || e.type === 'hitPed')) {
+    } else if (cfg.phone || e.loud || (e.severity || 0) >= 1 && (e.type === 'murder' || e.type === 'hitPed')) {
       // a civilian may call it in
-      if (this.calls.length < 4) this.calls.push({ t: this.t + 3, x: pos.x, y: pos.y || 0, z: pos.z, type: e.type });
+      if (this.calls.length < 4) this.calls.push({ t: this.t + (cfg.delay || (e.loud ? 6 : 3)), stolen: /^car/.test(e.type) ? e.vehicle : null, x: pos.x, y: pos.y || 0, z: pos.z, type: e.type });
     }
   }
 
@@ -468,6 +469,9 @@ export class Police {
     const playing = this._playing();
     this._updateFrustum();
 
+    // patrols carry the plates of the cars reported today: driving one past them is enough
+    this._hotT = (this._hotT || 0) - dt; const hv = G.player?.vehicle;
+    if (this._hotT <= 0) { this._hotT = 0.8; if (hv?.hot > (G.vehicles?.t || 0) && this.wanted === 0 && !G.missions?.run?.quiet && this._playing()) for (const v of G.vehicles.list) { if (!v.isPolice || v === hv || v.wrecked || v.driver === null) continue; const d = hyp(v.position.x - hv.position.x, v.position.z - hv.position.z); if (d < 42 && this._los(v.position.x, 1.3, v.position.z, hv.position.x, 1, hv.position.z)) { G.hud?.subtitle?.('Patrulla', ['Esa matrícula está en la lista. ¡Pare el coche!', 'Coche robado delante. Vamos a por él.'][(Math.random() * 2) | 0], 3000); this._raise(1, 0.5); break; } } }
     // delayed witness calls
     if (this.calls.length) {
       for (let i = this.calls.length - 1; i >= 0; i--) {

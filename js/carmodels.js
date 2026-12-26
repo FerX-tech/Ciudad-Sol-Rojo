@@ -1230,6 +1230,58 @@ CAR_SPECS.spider = {
     if (hi) { const q = c.con.filter((k) => k.s === 0), m = T.mark, a = c.cab.T(q[0], 1), b = c.cab.T(q[q.length - 1], 1); sTube(T, [[a[0], a[1], a[2]], [b[0], b[1], b[2]]], 0.02, 6, '#c4cad0'); T.mirror(m); sTube(T, [[b[0], b[1], b[2]], [0, c.cab.T(q[q.length - 1], 0)[1] + 0.012, c.cab.T(q[q.length - 1], 0)[2]], [-b[0], b[1], b[2]]], 0.018, 6, '#c4cad0'); exhaust(T, 0.42, 0.26, -2.0, 0.045); exhaust(T, -0.42, 0.26, -2.0, 0.045); }
   },
 };
+// Centella: electric wedge. One line from the nose to a cut tail, a light bar across each end and a glass canopy
+CAR_SPECS.centella = {
+  L: 4.62, W: 2.04, H: 1.1, clr: 0.12, wr: 0.36, ww: 0.29, wb: 2.74, ax: 0.02, gap: 0.035, cF: 1.78, cR: -1.82, nF: 3.4, nR: 5, r: 0.03, flare: 0.05, flareW: 0.26, blend: 0.6,
+  nose: [[0.11, 2.2], [0.18, 2.3], [0.28, 2.32], [0.36, 2.28], [0.44, 2.16]], tail: [[0.18, -2.1], [0.34, -2.24], [0.62, -2.3], [0.86, -2.3], [0.96, -2.24]],
+  plan: [[-2.31, 0.97], [-1.4, 1], [-0.6, 0.95], [0.3, 0.915], [1.0, 0.95], [1.6, 0.98], [2.32, 0.9]], sec: [[0, 0.9], [0.28, 0.94], [0.5, 0.93], [0.74, 0.985], [0.82, 1], [0.9, 0.985], [1, 0.92]],
+  edge: [[-2.31, 0.94], [-1.7, 0.95], [-1.0, 0.9], [-0.3, 0.8], [0.4, 0.74], [1.2, 0.72], [1.78, 0.62], [2.1, 0.5], [2.32, 0.38]], crown: [[-2.2, 0], [-1.4, 0], [0.8, 0], [1.3, -0.03], [1.7, -0.07], [2.1, 0]], sv: [0.12, 0.3, 0.5, 0.66, 0.78, 0.84, 0.92],
+  fy: [0.15, 0.21, 0.25, [0.28, 0.31], [0.3, 0.38], [0.315, 0.43], [0.33, 0.46]], ry: [0.28, 0.4, 0.55, 0.7, 0.78, 0.84, 0.89], lo: [2, 5],
+  front: [{ kind: 'led', u0: 0.05, u1: 0.86, j0: 5, j1: 6, d: 0.03, lens: [0.88], r: 0.02, wall: '#0c0d0f', back: '#17191c' }, { kind: 'grille', u0: 0.5, u1: 0.84, j0: 1, j1: 3, d: 0.1, bars: 1, barHex: '#1c1e21' }],
+  rear: [{ kind: 'tail', u0: 0, u1: 0.92, j0: 5, j1: 6, d: 0.03, sig: 'bars' }, { kind: 'grille', u0: 0, u1: 0.8, j0: 1, j1: 3, d: 0.1, bars: 5 }],
+  cab: { A: [1.46], B: [0.16, 1.07], C: [-0.5, 1.08], D: [-1.9], w1: 0.56, pA: 0.04, pC: 0.16, windows: [[-0.55, 1.2]], arch: 0.03, bowF: 0.34, bowR: 0.05, rB: 0.24, rC: 0.34, cBlend: 0.4, hex: '#0b0c0e', sideHex: '#0b0c0e', frameHex: '#0b0c0e', rg0: 0.05, rg1: 0.45, ins: 0.06, tum: 1.05, crown: 0.05, roofTaper: 0.16, roof: (a, b) => (a.s === 1 && b.s === 1 ? 'glass' : null) },
+  det: { doors: [[0.86, -0.52, { lean: -0.14, leanR: -0.16, y: 0.16 }]], handles: [], hood: [1.95, 0.78, 0.6], badgeR: null, badgeF: null, mirror: { dx: 0.2, dy: 0.08, w: 0.16, h: 0.06, black: true }, sillH: 0.1, wiper: { single: true } },
+  seat: [0.4, 0.19, -0.3], lowSeat: true, plates: { f: 0.23, r: 0.5, fo: 0.02 }, marks: { engine: { z: -1.3, y: 0.85 } }, rimColor: '#22252a', wheelStyle: 'sport', rearWide: 1.12, occScale: 0.92, innerHex: '#e4e2dc', seatHex: '#f2efe8',
+  extra(c) {
+    const { P, hi } = c, T = P.trim, B = P.body; valance(c, 0, 0.05, 0.16);
+    // blades along the sills, a fin down the spine and a low lip across the tail
+    for (const s of [1, -1]) { sBox(T, s * 0.97, 0.2, 0, 0.05, 0.05, 1.9, '#0c0d0f'); sBox(P.tail, s * 0.9, 0.885, -2.27, 0.16, 0.012, 0.02, RED); }
+    sPill(B, 0, 0.985, -2.14, 1.62, 0.035, 0.2, 0.014, '#ffffff', -0.2); if (hi) { sPill(T, 0, 1.0, -1.5, 0.035, 0.12, 0.9, 0.012, '#0b0c0e', 0.13); for (const x of [-0.55, -0.3, 0.3, 0.55]) sBox(T, x, 0.2, -2.16, 0.014, 0.13, 0.2, '#0c0d0e'); }
+  },
+};
+// Guisante: electric town car for two, round as a pea, wheels at the corners
+CAR_SPECS.guisante = {
+  L: 2.86, W: 1.58, H: 1.56, clr: 0.2, wr: 0.28, ww: 0.17, wb: 1.96, ax: 0.0, cF: 1.24, cR: -1.24, nF: 2.4, nR: 2.6, r: 0.05, flare: 0.04, flareW: 0.16,
+  nose: [[0.2, 1.34], [0.32, 1.42], [0.5, 1.43], [0.66, 1.38], [0.8, 1.26]], tail: [[0.22, -1.34], [0.36, -1.42], [0.6, -1.43], [0.8, -1.4], [0.95, -1.32]],
+  plan: [[-1.44, 0.93], [-0.8, 0.99], [0, 1], [0.8, 0.985], [1.44, 0.92]], sec: [[0, 0.92], [0.3, 0.965], [0.55, 0.99], [0.66, 1], [0.74, 0.985], [1, 0.92]],
+  edge: [[-1.44, 0.94], [-0.8, 0.97], [0.1, 0.955], [0.7, 0.92], [1.1, 0.84], [1.43, 0.72]], crown: [[-1.36, 0], [-0.9, 0.02], [0, 0.02], [0.8, 0.05], [1.1, 0.04], [1.38, 0]], sv: [0.1, 0.24, 0.4, 0.55, 0.66, 0.74, 0.88],
+  fy: [0.26, 0.37, 0.45, 0.52, 0.58, 0.65, 0.68], ry: [0.3, 0.42, 0.5, 0.58, 0.68, 0.8, 0.86], lo: [2, 4, 6],
+  front: [{ kind: 'round', make: ringLamp, x0: 0.36, x1: 0.62, j0: 4, j1: 6, d: 0.04, back: '#0e0f11' }, { kind: 'grille', u0: 0, u1: 0.42, j0: 1, j1: 2, d: 0.05, bars: 1 }],
+  rear: [{ kind: 'tail', u0: 0.55, u1: 0.9, j0: 4, j1: 6, d: 0.03, sig: 'loop' }],
+  cab: { A: [0.98], B: [0.46, 1.48], C: [-0.86, 1.52], D: [-1.2], w1: 0.66, pA: 0.05, pC: 0.12, windows: [[-0.5, 0.9], [-1.0, -0.58]], pillars: [[-0.58, -0.5]], arch: 0.05, bowF: 0.2, bowR: 0.14, rB: 0.2, rC: 0.2, rg0: 0.2, rg1: 0.8, cBlend: 0.3, tum: 1.5, roof: (a, b, q) => (a.s === 1 && b.s === 1 && q <= 0.6 ? 'glass' : null) },
+  det: { doors: [[0.84, -0.54, { lean: 0.02 }]], handles: [[-0.4, 0.84]], hood: [1.2, 0.8, 0.7], badgeF: 0.6, badgeR: 0.72, mirror: { w: 0.14, h: 0.12 }, wiper: { single: true }, fuel: [-0.95, 0.82, 0.06] },
+  seat: [0.34, 0.44, -0.16], plates: { f: 0.4, r: 0.5 }, marks: { engine: { z: 1.0, y: 0.85 } }, rimColor: '#f2f2ee', wheelStyle: 'steel', innerHex: '#e9e2d2', seatHex: '#3f7d78',
+  extra: (c) => { const T = c.P.trim; valance(c, 0, 0.05, 0.09); if (c.hi) { for (const s of [1, -1]) sBox(T, s * 0.4, 1.545, -0.2, 0.03, 0.03, 0.9, '#2b2d30'); sPill(T, 0, 1.6, -0.24, 0.62, 0.1, 0.56, 0.04, '#2f8f86'); } },
+};
+// Caracola: surf camper. Tall cream upper half over a coloured belly, long windows, boards on the roof
+CAR_SPECS.caracola = {
+  L: 4.68, W: 1.94, H: 2.28, clr: 0.27, wr: 0.35, ww: 0.23, wb: 2.84, ax: 0.08, gap: 0.05, cF: 2.0, cR: -2.0, nF: 3.4, nR: 5, r: 0.05, flare: 0.025, flareW: 0.14,
+  nose: [[0.28, 2.2], [0.42, 2.31], [0.66, 2.34], [0.92, 2.31], [1.1, 2.22]], tail: [[0.3, -2.26], [0.46, -2.33], [0.9, -2.34], [1.12, -2.3]],
+  plan: [[-2.35, 0.95], [-1.5, 1], [1.4, 1], [2.34, 0.92]], sec: [[0, 0.94], [0.25, 0.975], [0.6, 0.995], [0.74, 1], [0.8, 0.985], [1, 0.955]],
+  edge: [[-2.35, 1.17], [0.6, 1.17], [1.5, 1.16], [2.0, 1.12], [2.34, 1.02]], crown: [[-2.3, 0], [1.5, 0.01], [2.0, 0.03], [2.3, 0]], sv: [0.1, 0.22, 0.38, 0.56, 0.73, 0.79, 0.9],
+  fy: [0.36, 0.48, 0.58, 0.68, 0.76, 0.94, 0.98], ry: [0.4, 0.52, 0.62, 0.74, 0.82, 1.0, 1.05], lo: [2, 4, 6],
+  front: [{ kind: 'round', make: ringLamp, x0: 0.56, x1: 0.86, j0: 4, j1: 6, d: 0.05, back: '#0e0f11' }, { kind: 'grille', x0: 0, x1: 0.42, j0: 2, j1: 3, d: 0.05, bars: 3, barHex: '#c4cad0' }],
+  rear: [{ kind: 'tail', x0: 0.78, x1: 0.92, j0: 3, j1: 6, d: 0.03, sig: 'stack', rev: [0.1, 0.9, 0.05, 0.28], ind: [0.1, 0.9, 0.34, 0.56] }],
+  cab: { A: [2.02], B: [1.5, 1.98], C: [-2.02, 2.02], D: [-2.26], w1: 0.8, pA: 0.06, rail: 0.08, pC: 0.08, windows: [[0.72, 1.94], [-0.52, 0.62], [-1.9, -0.62]], pillars: [[0.62, 0.72], [-0.62, -0.52]], arch: 0.05, bowF: 0.2, bowR: 0.08, rB: 0.16, rC: 0.14, tum: 1.6, crown: 0.05, hex: '#f3ecd9', sideHex: '#f3ecd9' },
+  det: { doors: [[1.78, 0.68, { lean: 0, y: 0.13 }]], handles: [[0.8, 1.03, 0.18]], hood: null, mirror: { black: true, w: 0.16, h: 0.2 }, sillH: 0.08, badgeF: 0.88, fuel: [-1.5, 0.98, 0.07], trunkCut: [[0.6, 0.6, 1.14]] },
+  seat: [0.42, 0.78, 0.86], rearSeat: [-0.9, 0.92], zBack: -2.0, plates: { f: 0.46, r: 0.6, fo: 0.09, ro: 0.09 }, marks: { engine: { z: -2.0, y: 1.0 } }, rimColor: '#f3ecd9', wheelStyle: 'steel', innerHex: '#c9b48c', seatHex: '#3f8f8a',
+  extra(c) {
+    const { P, hi } = c, T = P.trim; barBumper(c, true, 0.4, 0.16, '#dfe3e6', 0.075); barBumper(c, false, 0.4, 0.16, '#dfe3e6', 0.075);
+    // roof rack with two boards and a rolled awning down one side
+    for (const z of [0.7, -0.4, -1.5]) sBox(T, 0, 2.11, z, 1.36, 0.035, 0.05, '#2a2c30'); for (const [x, L, a, b] of [[0.3, 2.6, '#f26b4e', '#f7e6b8'], [-0.24, 2.3, '#2ec4b6', '#ffffff']]) { sPill(T, x, 2.17, -0.35, 0.46, 0.06, L, 0.028, a, -0.01); if (hi) { sBox(T, x, 2.206, -0.35, 0.06, 0.006, L * 0.8, b); sPill(T, x, 2.27, -0.35 - L * 0.42, 0.02, 0.14, 0.16, 0.008, '#22252a', 0.3); } }
+    if (hi) { sTube(T, [[0.86, 1.97, 0.5], [0.86, 1.97, -1.9]], 0.05, 8, '#e9b44c'); sDisc(T, [0, 1.0, -2.4], [0, 0, -1], 0.3, 0.27, 0.13, 20, '#f3ecd9'); }
+  },
+};
 CAR_SPECS.suv_police = Object.assign({}, CAR_SPECS.suv, { H: 2.02, police: true, rimColor: '#3a3d42', wheelStyle: 'offroad' });
 function ringLamp({ P, hi }, o) {
   const p0 = o.at(o.u0, 0.5), p1 = o.at(o.u1, 0.5), p = [(p0[0] + p1[0]) / 2 - 0.012, p0[1], o.at(o.u0, 0.5, 0.012)[2]], n = [0, 0, 1], q = [p[0] + 0.0, p[1], p[2]];
@@ -1681,6 +1733,9 @@ const CABINS = {
   van: { style: 'block', eye: [0.45, 1.56, 1.13], wheel: [0.45, 1.24, 1.55, 0.2, 0.72], dash: '#33363a', lower: '#24272a', seat: '#33383f', seam: '#6f7a86', head: '#a5a6a4', accent: '#3f444a', dial: 'white', max: 180, rmax: 5, spokes: 2, vents: 'slot', shift: 'dash', radio: 'slim', clip: true, floor: 0.52 },
   truck: { style: 'block', eye: [0.55, 2.2, 2.93], wheel: [0.55, 1.86, 3.28, 0.235, 0.95], dash: '#3a332c', lower: '#262320', seat: '#5a3b2c', seam: '#c9a27a', head: '#8c7d6a', accent: '#6b3d20', dial: 'amber', max: 140, rmax: 3, spokes: 2, vents: 'round', shift: 'long', radio: 'knobs', cb: true, pennants: true, floor: 1.12, toy: 'dados' },
   pickup: { style: 'block', eye: [0.42, 1.44, 0.17], wheel: [0.42, 1.16, 0.68, 0.19, 0.45], dash: '#3a2f26', lower: '#4a4238', seat: '#8a5f3c', seam: '#c98a3a', head: '#a9a294', accent: '#8a8f94', dial: 'white', max: 220, rmax: 6, spokes: 4, vents: 'round', shift: 'two', radio: 'screen', grab: true, toy: 'brujula' },
+  centella: { style: 'pod', eye: [0.4, 0.83, -0.24], wheel: [0.4, 0.63, 0.28, 0.165, 0.32], dash: '#e9e6df', lower: '#23252a', seat: '#f2efe8', seam: '#2de2e6', head: '#d9d6cf', accent: 'paint', dial: 'race', max: 360, rmax: 9, spokes: 2, flat: true, vents: 'slot', shift: 'auto', radio: 'screen', bucket: true },
+  guisante: { style: 'sweep', eye: [0.34, 1.12, -0.1], wheel: [0.34, 0.88, 0.36, 0.17, 0.44], dash: '#e9e2d2', lower: '#cbbfa6', seat: '#3f7d78', seam: '#f4efe2', head: '#ddd6c6', accent: 'paint', dial: 'cream', max: 140, rmax: 6, spokes: 2, vents: 'round', shift: 'auto', radio: 'slim', toy: 'gato' },
+  caracola: { style: 'plank', eye: [0.42, 1.48, 0.92], wheel: [0.42, 1.16, 1.36, 0.205, 0.7], dash: '#3f8f8a', lower: '#e2d3ad', seat: '#3f8f8a', seam: '#f3ecd9', head: '#efe6d0', accent: '#c99a5c', dial: 'cream', max: 160, rmax: 5, spokes: 2, wood: true, vents: 'round', shift: 'column', radio: 'knobs', toy: 'palmera', beads: true, bench: true, floor: 0.48 },
   spider: { style: 'plank', eye: [0.36, 0.98, -0.24], wheel: [0.36, 0.77, 0.27, 0.178, 0.38], dash: '#1a1614', lower: '#7a3f28', seat: '#a85a36', seam: '#b3122e', head: '#1f1b19', accent: '#6b3d20', dial: 'cream', max: 240, rmax: 7, spokes: 3, holes: true, wood: true, vents: 'round', shift: 'ball', radio: 'knobs', toy: 'dados', bucket: true },
   bike: { style: 'bike', eye: [0, 1.46, -0.2], wheel: [0, 1.045, 0.36, 0.33, 0.35], dial: 'race', max: 240, rmax: 11 },
 };
@@ -1821,7 +1876,7 @@ export function buildModel(key) {
   const pose = cockpitPose(key, N); M.eye = pose.eye; M.wheelPos = pose.wheel;
   return M;
 }
-export const MODEL_KEYS = ['compact', 'sedan', 'taxi', 'sports', 'muscle', 'police', 'suv', 'suv_police', 'van', 'van_pollo', 'truck_mango', 'truck_faro', 'bike', 'pickup', 'spider'];
+export const MODEL_KEYS = ['compact', 'sedan', 'taxi', 'sports', 'muscle', 'police', 'suv', 'suv_police', 'van', 'van_pollo', 'truck_mango', 'truck_faro', 'bike', 'pickup', 'spider', 'centella', 'guisante', 'caracola'];
 
 // One draw for every lamp of a model: `mat` (MeshBasicMaterial, vertexColors) multiplies each lamp by its own per-instance level.
 // Levels used by v1: head 2.6 on / 0.75 off; tail 3.4 braking / 1.25 lit / 0.42 off; rev 2.6 / 0.25; indicators 3.2 / 0.45; sirens 4.5 / 0.35.

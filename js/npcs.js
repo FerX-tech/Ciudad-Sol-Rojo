@@ -1709,7 +1709,7 @@ export class NPCs {
     cam.getWorldDirection(_v1);
     const low = G.settings?.quality === 'low';
     const night = this._isNightHour();
-    let target = low ? 30 : 54;
+    let target = Math.min(78, Math.round((low ? 34 : 54) * (G.q?.crowd ?? 1)));
     if (night) target = Math.round(target * 0.62);
     let dname = '';
     try { dname = W.districtName?.(A.x, A.z) || ''; } catch (e) { dname = ''; }
@@ -2327,7 +2327,7 @@ export class NPCs {
     if (W) { nx = W.clampX(nx); nz = W.clampZ(nz); }
     p.position.x = nx; p.position.z = nz;
     const gy = this._groundY(p.position.x, p.position.z, p.position.y);
-    p.groundY = Math.abs(gy - p.groundY) > 0.5 ? gy : damp(p.groundY, gy, 16, dt);
+    p.groundY = p.airY ?? (Math.abs(gy - p.groundY) > 0.5 ? gy : damp(p.groundY, gy, 16, dt)); // airY: held up by a stage machine
     // walk phase
     if (p.speed > 0.05) {
       const run = p.speed > 2.6;

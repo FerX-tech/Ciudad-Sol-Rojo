@@ -20,6 +20,9 @@ import { Interiors } from './interiors.js';
 import { Club } from './club.js';
 import { Shopfronts } from './shopfronts.js';
 import { Vida } from './vida.js';
+import { Gps } from './gps.js';
+import { Story4 } from './story4.js';
+import { setup as setupQuality } from './quality.js';
 import { Story3 } from './story3.js';
 import { Story2 } from './story2.js';
 import { Intro } from './intro.js';
@@ -135,7 +138,7 @@ async function boot(hotData) {
   G.simSteps = +(new URLSearchParams(location.search).get('steps') || 1);
 
   if (safe) { G.settings.quality = 'low'; G.safeMode = true; } // light mode after a WebGL failure (not saved)
-  if (G.settings.quality === 'low') { renderer.setPixelRatio(1); renderer.shadowMap.enabled = false; }
+  setupQuality(G); renderer.setPixelRatio(G.q.pr); renderer.shadowMap.enabled = G.q.shadows > 0;
   G.renderScale = renderer.getPixelRatio();
 
   const order = [
@@ -157,13 +160,15 @@ async function boot(hotData) {
     ['missions', Missions, 'Escribiendo la historia'],
     ['story2', Story2, 'Atando cabos'],
     ['story3', Story3, 'Deshaciendo la maleta'],
+    ['story4', Story4, 'Subiendo al faro'],
     ['intro', Intro, 'Ensayando la entrada'],
+    ['gps', Gps, 'Desplegando el mapa'],
     ['hud', HUD, 'Pintando la interfaz'],
     ['audio', Audio, 'Afinando la radio'],
     ['vida', Vida, 'Poniendo el calendario'],
   ];
   // systems added in v2: absent from old saves, so loading or resetting always calls their deserialize({})
-  const V2 = ['gfx', 'aircraft', 'interiors', 'club', 'story2', 'vida', 'story3', 'intro'];
+  const V2 = ['gfx', 'aircraft', 'interiors', 'club', 'story2', 'vida', 'story3', 'story4', 'intro'];
   const systems = [];
   for (const [key, Cls] of order) {
     try { G[key] = new Cls(G); systems.push(key); }
@@ -391,8 +396,7 @@ async function boot(hotData) {
 
   // ---- resolution: base pixel ratio per quality + adaptive scaling (G.renderScale) ----
   const dpr = devicePixelRatio || 1;
-  const prMax = G.settings.quality === 'low' ? 1 : Math.min(dpr, 1.5);
-  const prMin = Math.min(prMax, 0.75);
+  let prMax = G.q.pr, prMin = G.q.prMin; void dpr;
   G.renderScale = prMax;
   renderer.setPixelRatio(G.renderScale);
   // automation renders at ~1-3 fps by design: never downscale screenshots there
@@ -407,6 +411,7 @@ async function boot(hotData) {
     G.events.emit('renderscale', { scale: pr });
   };
   G.setRenderScale = applyScale;
+  G.refreshScale = () => { prMax = G.q.pr; prMin = G.q.prMin; G.dynamicResolution = G.settings.dynRes !== false && !navigator.webdriver && G.simSteps <= 1; applyScale(prMax); };
   const dyn = { acc: 0, n: 0, cool: 3 };
   const dynStep = (raw) => {
     if (!G.dynamicResolution) return;
@@ -418,8 +423,11 @@ async function boot(hotData) {
     const fps = dyn.n / dyn.acc;
     dyn.acc = 0; dyn.n = 0;
     if (dyn.cool > 0) { dyn.cool--; return; }   // let shaders warm up after load / a change
-    if (fps < 50 && G.renderScale > prMin) { applyScale(G.renderScale - (fps < 35 ? 0.15 : 0.1)); dyn.cool = 1; }
-    else if (fps > 58 && G.renderScale < prMax) applyScale(G.renderScale + 0.05);
+    // still slow at the smallest picture: say once what can be done about it
+    dyn.slow = fps < 24 && G.renderScale <= prMin + 0.01 ? (dyn.slow || 0) + 1 : 0; if (dyn.slow === 6 && !G.settings.slowTold) { G.settings.slowTold = 1; G.saveSettings?.(); G.hud?.notify?.('¿Va lento? En Ajustes, Gráficos, prueba «Ordenador antiguo»', 7000); }
+    const goal = G.q.fps ? G.q.fps * 0.85 : 50;
+    if (fps < goal && G.renderScale > prMin) { applyScale(G.renderScale - (fps < 35 ? 0.15 : 0.1)); dyn.cool = 1; }
+    else if (fps > (G.q.fps ? G.q.fps * 0.95 : 58) && G.renderScale < prMax) applyScale(G.renderScale + 0.05);
   };
 
   // ---- resize ----
@@ -433,14 +441,16 @@ async function boot(hotData) {
 
   // ---- loop ----
   const clock = new THREE.Clock();
-  const simOrder = ['world', 'player', 'vehicles', 'aircraft', 'boats', 'physics', 'npcs', 'police', 'combat', 'interiors', 'club', 'fronts', 'missions', 'story2', 'vida', 'story3', 'intro'];
-  const alwaysOrder = ['cameraRig', 'gfx', 'hud', 'audio'];
+  const simOrder = ['world', 'player', 'vehicles', 'aircraft', 'boats', 'physics', 'npcs', 'police', 'combat', 'interiors', 'club', 'fronts', 'missions', 'story2', 'vida', 'story3', 'story4', 'intro'];
+  const alwaysOrder = ['cameraRig', 'gfx', 'hud', 'gps', 'audio'];
   let fpsAcc = 0, fpsN = 0;
   G.fps = 60;
   G.time.scale = 1;          // gameplay time scale (other modules may set it, e.g. the weapon wheel)
   G.time.realDt = 0;
-  const frame = () => {
+  let lastFrame = 0;
+  const frame = (now) => {
     requestAnimationFrame(frame);
+    if (G.q.fps && now) { if (now - lastFrame < 1000 / G.q.fps - 2) return; lastFrame = now; } // frame limiter: a steady 30 beats a shaky 40
     const raw = clock.getDelta();
     const dt = Math.min(raw, 0.05);
     fpsAcc += raw; fpsN++;

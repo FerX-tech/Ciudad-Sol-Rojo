@@ -1,0 +1,47 @@
+// Stage machinery of La Medusa for «Carnaval de la Bahía»: fans of light worn like wings, fountains of cold sparks along the edge,
+// paper confetti and a moon-shaped swing that lifts one acrobat over the floor. Everything in world space; nothing runs outside a show.
+import * as THREE from 'three';
+import { clamp, damp, smoothstep, TAU } from './util.js';
+
+const FE = 11, WG = 6 * 2 * FE, CF = 420, JETS = [[-5.6, 23.9], [-3.4, 23.9], [3.4, 23.9], [5.6, 23.9], [-1.3, 18.2], [1.3, 18.2]], SP = 90;
+const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(0, 0, 0, 'YXZ'), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _c = new THREE.Color(), _o = {};
+export class ClubFx {
+  constructor(club) {
+    this.C = club; const g = this.group = new THREE.Group(); g.name = 'club-fx'; g.visible = false; club.G.scene.add(g); const low = club.low;
+    // one plume: a long leaf bent backwards, bright rib, soft edge
+    const pl = new THREE.PlaneGeometry(0.2, 1, 2, 6); pl.translate(0, 0.5, 0); { const a = pl.attributes.position; for (let i = 0; i < a.count; i++) { const y = a.getY(i); a.setX(i, a.getX(i) * (0.35 + 1.2 * Math.sin(Math.min(1, y * 1.05) * Math.PI * 0.72))); a.setZ(i, -0.28 * y * y); } }
+    const mat = new THREE.ShaderMaterial({ side: THREE.DoubleSide, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { uB: { value: 0 } },
+      vertexShader: 'varying vec2 vU; varying vec3 vC; void main(){ vU = uv; vC = instanceColor; gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0); }',
+      fragmentShader: 'varying vec2 vU; varying vec3 vC; uniform float uB; void main(){ float x = abs(vU.x - 0.5) * 2.0, r = 1.0 - smoothstep(0.0, 0.12, x), b = 0.55 + 0.45 * sin(vU.y * 46.0 + x * 16.0); float run = pow(max(0.0, 1.0 - abs(fract(uB * 0.5) * 1.5 - vU.y) * 4.0), 2.0); float a = (r * 0.9 + (1.0 - x) * 0.35 * b + run * 0.8) * smoothstep(0.0, 0.08, vU.y) * (1.0 - smoothstep(0.9, 1.0, vU.y)); gl_FragColor = vec4(vC * a, 1.0); }' });
+    this.wings = new THREE.InstancedMesh(pl, mat, WG); this.wings.setColorAt(0, _c.set('#fff')); this.wings.frustumCulled = false; g.add(this.wings);
+    this.conf = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.075, 0.11), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }), low ? 160 : CF); this.conf.frustumCulled = false; this.conf.count = this.conf.instanceMatrix.count; const pal = ['#ff3d8b', '#2de2e6', '#ffd23f', '#ff7a3d', '#f4efe4', '#8be04e']; for (let i = 0; i < this.conf.count; i++) { this.conf.setColorAt(i, _c.set(pal[i % 6])); } g.add(this.conf); this.cp = Array.from({ length: this.conf.count }, () => ({ x: 0, y: -9, z: 0, vx: 0, vy: 0, vz: 0, a: 0, s: 1 }));
+    // sparks live in the shader: seed + a clock for each fountain
+    const n = JETS.length * (low ? 40 : SP), P = new Float32Array(n * 3), S = new Float32Array(n * 2), geo = new THREE.BufferGeometry(); for (let i = 0; i < n; i++) { const j = i % JETS.length, w = club._wp(JETS[j][0], JETS[j][1], 1.32); P.set([w.x, w.y, w.z], i * 3); S.set([Math.random(), Math.random()], i * 2); } geo.setAttribute('position', new THREE.BufferAttribute(P, 3)); geo.setAttribute('aS', new THREE.BufferAttribute(S, 2));
+    this.sm = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { uT: { value: 0 }, uK: { value: 0 } }, vertexShader: 'attribute vec2 aS; uniform float uT, uK; varying float vL; void main(){ float l = fract(uT * (0.9 + aS.x * 0.5) + aS.y * 7.0); vL = l; float a = aS.y * 6.2831 * 9.0, v = 4.2 + aS.x * 1.6; vec3 p = position + vec3(cos(a) * (0.25 + aS.x * 0.5) * l, (v * l - 4.6 * l * l) * uK, sin(a) * (0.25 + aS.x * 0.5) * l); vec4 q = modelViewMatrix * vec4(p, 1.0); gl_Position = projectionMatrix * q; gl_PointSize = uK * (1.0 - l * 0.6) * 46.0 / -q.z; }', fragmentShader: 'varying float vL; uniform float uK; void main(){ float d = length(gl_PointCoord - 0.5) * 2.0; float a = pow(max(0.0, 1.0 - d), 2.0) * uK * (1.0 - vL); gl_FragColor = vec4(mix(vec3(1.0, 0.95, 0.8), vec3(1.0, 0.6, 0.25), vL) * a * 1.8, 1.0); }' });
+    this.sparks = new THREE.Points(geo, this.sm); this.sparks.frustumCulled = false; g.add(this.sparks);
+    // the moon: a crescent of bulbs on two cables
+    const M = this.moon = new THREE.Group(), gold = new THREE.MeshBasicMaterial({ color: '#ffd98a' }), wire = new THREE.MeshBasicMaterial({ color: '#8d93a8' }); const cres = new THREE.Shape(); cres.absarc(0, 0, 1.15, -2.7, 0.75, false); cres.absarc(0.12, 0.38, 0.98, 0.42, -2.98 + TAU - TAU, true); const cg = new THREE.ExtrudeGeometry(cres, { depth: 0.16, bevelEnabled: false, curveSegments: 20 }); cg.translate(0, 0, -0.08); M.add(new THREE.Mesh(cg, new THREE.MeshStandardMaterial({ color: '#c9ccda', emissive: '#7f86c9', emissiveIntensity: 0.6, roughness: 0.3, metalness: 0.6 })));
+    const bulbs = new THREE.InstancedMesh(new THREE.SphereGeometry(0.035, 6, 5), gold, 40); for (let i = 0; i < 40; i++) { const a = -2.6 + (i % 20) / 19 * 3.25; bulbs.setMatrixAt(i, _m.makeTranslation(Math.cos(a) * 1.1, Math.sin(a) * 1.1, i < 20 ? 0.11 : -0.11)); } M.add(bulbs); for (const s of [-1, 1]) { const w = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 8, 4), wire); w.position.set(s * 0.95, 4.3, 0); M.add(w); } g.add(M);
+    this.k = 0; this.shot = 0; this.t = 0;
+  }
+  burst() { const C = this.C; for (const p of this.cp) { const s = Math.random() < 0.5 ? 1 : -1, w = { ...C._wp(s * 6.4, 22 + Math.random() * 1.5, 2.2) }, t = C._wp(-s * Math.random() * 6, 9 + Math.random() * 11, 7.5); const k = 0.55 + Math.random() * 0.5; p.x = w.x; p.y = w.y; p.z = w.z; p.vx = (t.x - w.x) * k; p.vy = 5 + Math.random() * 4; p.vz = (t.z - w.z) * k; p.a = Math.random() * TAU; p.s = 1; } C.G.audio?.play?.('thud', { volume: 0.7, pitch: 1.6 }); }
+  // the acrobat's height over the stage at beat b
+  lift(b) { return 2.5 * smoothstep(36, 48, b) * (1 - smoothstep(98, 110, b)); }
+  update(dt) {
+    const C = this.C, s = C.show, D = s?.D, on = !!D?.carnival && C.inside && s.phase !== 'wait'; this.k = damp(this.k, on ? 1 : 0, 3, dt); const live = this.k > 0.02 || this.cp.some((p) => p.y > -5 && p.s > 0); this.group.visible = live && C.inside; if (!this.group.visible) { this.shot = 0; return; }
+    this.t += dt; const b = on ? Math.max(0, s.beat) : 0, cast = C.people.cast; this.wings.material.uniforms.uB.value = C.beat % 512;
+    const bow = s?.phase === 'bow';
+    // the moon and who sits on it
+    const h = on && !bow ? this.lift(b) : 0, w = C._wp(0, 20.6, 1.3, Math.PI, _o), rise = on ? smoothstep(28, 36, b) * (1 - smoothstep(110, 118, b)) : 0; this.moon.visible = rise > 0.01; this.moon.position.set(w.x, w.y + 7 * (1 - rise) + 1.38 + h, w.z); this.moon.rotation.y = w.heading + Math.sin(b * 0.098) * 0.7 * Math.min(1, h);
+    const a = cast.find((p) => p.cast === 0); if (a && !a.removed) { const up = h > 0.02; if (up !== !!this._up) { this._up = up; a.ai.idle = up ? 'sitBar' : 'clubShow'; a.ai.seatH = up ? 0.8 : undefined; a.ai.t = 0; a.extName = null; if (!up) a.airY = undefined; } if (up) { a.position.x = w.x; a.position.z = w.z; a.groundY = a.position.y = a.airY = w.y + h + 0.06; a.heading = this.moon.rotation.y; } }
+    // wings: opened by the beat, folded for the bow
+    let n = 0; const pal = D?.pal || ['#ff3d8b', '#2de2e6', '#ffd23f'], open = bow ? 0.55 : 0.55 + 0.45 * smoothstep(0, 1, 0.5 + 0.5 * Math.sin(b * 0.3927));
+    if (on) for (const p of cast) { if (p.removed) continue; const i = p.cast || 0; _c.set(pal[i % 3]); for (const sd of [1, -1]) for (let f = 0; f < FE && n < WG; f++) { const u = f / (FE - 1), h = p.heading, up = p.position.y + 1.22 + (p._up || 0); _p.set(-0.13, 0, 0); const sh = Math.sin(h), ch = Math.cos(h), ax = sd * 0.08; _p.set(p.position.x + ch * ax - sh * 0.15, up, p.position.z - sh * ax - ch * 0.15); _e.set(0.18, h, -sd * (0.12 + u * 2.15 * open + Math.sin(this.t * 2.2 + u * 3 + i) * 0.04)); _q.setFromEuler(_e); const L = (0.75 + 0.55 * Math.sin(u * Math.PI * 0.8 + 0.5)) * this.k; _m.compose(_p, _q, _s.set(1, L, 1)); this.wings.setMatrixAt(n, _m); this.wings.setColorAt(n, _c.set(pal[(i + (f % 3 ? 0 : 1)) % 3])); n++; } }
+    this.wings.count = n; this.wings.instanceMatrix.needsUpdate = true; if (this.wings.instanceColor) this.wings.instanceColor.needsUpdate = true;
+    // sparks on the big beats
+    const jet = on && (bow || b % 32 > 27 || b % 64 < 2 || b > 152); this.sm.uniforms.uT.value = this.t; this.sm.uniforms.uK.value = damp(this.sm.uniforms.uK.value, jet ? 1 : 0, jet ? 10 : 5, dt); this.sparks.visible = this.sm.uniforms.uK.value > 0.02;
+    const want = on ? (bow ? 4 : b > 128 ? 3 : b > 64 ? 2 : b > 1 ? 1 : 0) : 0; if (want > this.shot) { this.shot = want; if (want > 1) this.burst(); }
+    const floor = C._wp(0, 15, 0.03).y; for (let i = 0; i < this.cp.length; i++) { const p = this.cp[i]; if (p.y > -5) { p.vx *= 1 - 1.4 * dt; p.vz *= 1 - 1.4 * dt; p.vy = Math.max(-0.9, p.vy - 7 * dt); p.a += dt * (3 + i % 5); p.x += (p.vx + Math.sin(p.a) * 0.4) * dt; p.y += p.vy * dt; p.z += (p.vz + Math.cos(p.a * 0.8) * 0.4) * dt; if (p.y < floor) { p.y = floor; p.s = clamp(p.s - dt * 0.12, 0, 1); p.vx = p.vz = 0; } } _e.set(p.y > floor + 0.01 ? p.a : HPI, p.a * 0.7, 0); _q.setFromEuler(_e); _m.compose(_p.set(p.x, p.y, p.z), _q, _s.setScalar(p.y > -5 ? p.s : 0)); this.conf.setMatrixAt(i, _m); } this.conf.instanceMatrix.needsUpdate = true;
+  }
+}
+const HPI = Math.PI / 2;

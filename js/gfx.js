@@ -26,6 +26,8 @@ export const TIERS = {
   high: { post: true, msaa: 4, maxPixelRatio: 1.25, shadows: true, ao: true, shafts: true, interiorMapping: true, detailNormals: true,
     cabinMirror: 'env', carLod: 8, interiorLights: 4, calls: 400, tris: 700e3 },
 };
+TIERS.medium = { ...TIERS.high, msaa: 0, ao: false, shafts: false, interiorMapping: false, calls: 340, tris: 560e3 };
+TIERS.max = { ...TIERS.high, msaa: 8, maxPixelRatio: 2, calls: 560, tris: 1100e3 };
 const SCALABLE = ['ao', 'shafts', 'interiorMapping']; // switched off first when the machine cannot keep up
 
 // Looks by hour: tint of shadows / highlights (multipliers around 1), contrast around middle grey, saturation, exposure factor,
@@ -43,8 +45,8 @@ const LOOKS = {
 export class Gfx {
   constructor(G) {
     this.G = G;
-    this.tier = G.settings.quality === 'low' ? 'low' : 'high';
-    this.caps = { ...TIERS[this.tier] };   // what the other modules ask: G.gfx.caps.interiorMapping, ...
+    this.tier = G.settings.quality === 'low' ? 'low' : TIERS[G.level] ? G.level : 'high';
+    this.caps = { ...TIERS[this.tier] }; if (this.caps.post && G.q && !G.q.effects) this.caps.ao = this.caps.shafts = false;   // what the other modules ask: G.gfx.caps.interiorMapping, ...
     this.envMats = [];                     // [material, factor] that follow the shared sky reflection map
     this.envMap = null;
     // Grading of the current frame, written by world.update (day / night / interiors) and read by the post chain. A chain
@@ -54,7 +56,7 @@ export class Gfx {
     // The rain itself (streaks, splashes) is drawn by gfx.js; wet ground is a shader in world.js (package FACHADAS).
     this.weather = { kind: 'clear', rain: 0, wet: 0, haze: 0 };
     this.weatherLock = false;
-    this.look = { ao: 1.0, aoRadius: 1.5, shafts: 1.0, scatter: 1.0, bloom: 1.0, fill: 1.0, sharpen: 0.35, wet: 1.0, overcast: true, debug: 0 }; // debug: 1 occlusion, 2 bloom, 3 shafts
+    this.look = { ao: 1.0, aoRadius: 1.5, shafts: 1.0, scatter: 1.0, bloom: 1.0, fill: 1.0, sharpen: 0.35, wet: 1.0, overcast: true, clouds: 1, flare: 1, cones: 1, debug: 0 }; // debug: 1 occlusion, 2 bloom, 3 shafts
     this.chain = null; this.worldPost = null;
     this._wx = { rng: makeRng(0x5017), next: 0, end: 0, lastT: null, sky: 0, scripted: false };
     this._ov = new Map(); this._rel = new THREE.Vector3(); this._camPrev = null; this._cover = 0; this._coverT = 0;
@@ -64,9 +66,24 @@ export class Gfx {
   async init() {
     const G = this.G;
     this._scheduleWeather(420);
-    this._makeRain();
+    this._makeRain(); if (this.caps.post) this._makeCones();
     if (this.caps.post) this._startChain();
     G.events.on('renderscale', () => this._scaleCaps());
+  }
+
+  // cones of lit air under the street lamps nearest to the eye: one draw call, at night only
+  _makeCones() {
+    const g = new THREE.CylinderGeometry(0.22, 3.1, 1, 14, 1, true); g.translate(0, -0.5, 0); const n = this.N_CONES = this.caps.ao ? 34 : 18;
+    const m = this.coneMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, uniforms: { uK: { value: 0 } },
+      vertexShader: 'varying float vY, vF; varying vec3 vC; void main(){ vY = -position.y; vC = instanceColor; vec4 w = instanceMatrix * vec4(position, 1.0); vec3 n = normalize(vec3(position.x, 0.0, position.z)), e = normalize(cameraPosition - w.xyz); vF = pow(abs(dot(n, normalize(vec3(e.x, 0.0, e.z) + 1e-5))), 2.0); float d = distance(cameraPosition, w.xyz); vF *= smoothstep(3.0, 9.0, d) * (1.0 - smoothstep(70.0, 105.0, d)); gl_Position = projectionMatrix * viewMatrix * w; }',
+      fragmentShader: 'varying float vY, vF; varying vec3 vC; uniform float uK; void main(){ gl_FragColor = vec4(vC * uK * vF * pow(1.0 - vY, 1.6) * smoothstep(0.0, 0.03, vY), 1.0); }' });
+    const I = this.cones = new THREE.InstancedMesh(g, m, n); I.frustumCulled = false; I.renderOrder = 4; I.setColorAt(0, new THREE.Color('#fff')); I.count = 0; I.visible = false; this.G.scene.add(I); this._coneT = 0;
+  }
+  _updateCones(dt) {
+    const I = this.cones; if (!I) return; const G = this.G, W = G.world, nf = W.space ? 0 : W.nightFactor || 0, k = nf * 0.17 * (1 + this.weather.haze * 0.9 + this.weather.rain * 0.8) * this.look.cones; this.coneMat.uniforms.uK.value = k; I.visible = k > 0.008; if (!I.visible || (this._coneT -= dt) > 0) return; this._coneT = 0.4;
+    const c = G.camera.position, L = []; for (const l of W.lamps) { if (l.small || l.big || l.size || l.y < 5) continue; const d = (l.x - c.x) ** 2 + (l.z - c.z) ** 2; if (d < 11000) L.push([d, l]); } L.sort((a, b) => a[0] - b[0]);
+    const M = new THREE.Matrix4(), C = new THREE.Color(); let n = 0; for (const [, l] of L) { if (n >= this.N_CONES) break; if (l.off || l.broken || l.dead) continue; M.makeScale(1, l.y - 0.1, 1).setPosition(l.x, l.y - 0.12, l.z); I.setMatrixAt(n, M); I.setColorAt(n, C.set(l.col || '#ffd9a0')); n++; }
+    I.count = n; I.instanceMatrix.needsUpdate = true; if (I.instanceColor) I.instanceColor.needsUpdate = true;
   }
 
   // ------------------------------------------------------------------------- reflections
@@ -122,12 +139,12 @@ export class Gfx {
   _scaleCaps() {
     const G = this.G, T = TIERS[this.tier];
     if (!T.post) return;
-    const max = Math.min(devicePixelRatio || 1, 1.5), min = Math.min(max, 0.75), s = G.renderScale;
+    const max = G.q?.pr ?? 1.5, min = G.q?.prMin ?? 0.75, s = G.renderScale;
     if (min >= max) return;
     const off = s <= min + 0.005 ? true : s >= Math.min(max, min + 0.2) - 0.005 ? false : !!this.reduced;
     if (off === !!this.reduced) return;
     this.reduced = off;
-    for (const k of SCALABLE) this.caps[k] = off ? false : T[k];
+    for (const k of SCALABLE) this.caps[k] = off ? false : T[k] && (k === 'interiorMapping' || G.q?.effects !== false);
     if (!this.chain) this.caps.ao = this.caps.shafts = false;
     G.events.emit('gfx:caps', { caps: this.caps });
   }
@@ -268,6 +285,7 @@ export class Gfx {
   }
 
   update(dt = 0) {
+    this._updateCones(dt);
     this._updateWeather();
     this._overcast();
     this._updateRain(dt);
@@ -430,6 +448,7 @@ varying vec2 vUv;
 uniform sampler2D tMap, tAO, tBloom, tWet, tShaft, tLum; uniform vec2 uTexel, uAoSize; uniform vec3 uFx; // ao on, shafts, bloom
 uniform vec3 uShaftCol, uSunV, uSunC, uUpV, uShT, uHiT, uAoTint; uniform vec4 uScat; // sun haze strength, scale (m), camera height, height falloff
 uniform float uExp, uSat, uVig, uCon, uFill, uCla, uSharp, uAspect; uniform vec4 uWet; uniform mat3 uCamM; uniform mat4 uVP; uniform vec3 uCamP; uniform float uDbg; uniform vec4 uCloud; // overcast sky: colour, amount
+uniform vec4 uCS, uFl; // drifting cloud shadows: strength, time, wind; lens flare: sun on screen, strength
 ${DEPTH}${PACK}
 vec3 safe(vec3 c) { return (c.r + c.g + c.b < 1e5) ? clamp(c, 0.0, 60.0) : vec3(0.0); } // false for NaN and infinity too
 float aoAt(vec2 uv, float z) {
@@ -506,6 +525,10 @@ void main() {
       a = mix(a, 1.0, 0.6 * smoothstep(0.35, 1.3, l) + 0.4 * smoothstep(1.3, 2.5, l));
       c *= mix(uAoTint, vec3(1.0), a) * a + (1.0 - a) * 0.06;
     }
+    if (uCS.x > 0.0) { // clouds pass over the city: soft, cooler patches that drift with the wind
+      vec3 wp = uCamP + uCamM * dir * (z / max(-dir.z, 0.05)); vec2 q = wp.xz * 0.0085 + uCS.y * uCS.zw; float n = vnoise(q) * 0.66 + vnoise(q * 2.7 + 9.0) * 0.34;
+      c *= mix(vec3(1.0), vec3(0.60, 0.67, 0.80), uCS.x * smoothstep(0.50, 0.70, n));
+    }
     if (uWet.w > 0.0) c = wetGround(c, uCamM * dir, z / max(-dir.z, 0.05), facesUp(z));
     // haze lit by the sun: warm air in front of distant things when looking toward it, thinner with height
     float dist = z / max(-dir.z, 0.05), hy = uScat.z + dot(dir, uUpV) * dist * 0.5;
@@ -514,6 +537,16 @@ void main() {
   }
   if (uFx.y > 0.0) c += texture2D(tShaft, vUv).rgb * uShaftCol * uFx.y;
   c += texture2D(tBloom, vUv).rgb * uFx.z;
+  if (uFl.z > 0.0) { // lens flare: only as much as the sun is really in sight
+    float vis = 0.0; for (int i = 0; i < 6; i++) { float a = float(i) * 1.047; vis += step(0.9999999, textureLod(tDepth, uFl.xy + vec2(cos(a) / uAspect, sin(a)) * 0.012, 0.0).x); }
+    vis = vis / 6.0 * uFl.z; if (vis > 0.0) {
+      vec2 A = vec2(uAspect, 1.0), p = (vUv - 0.5) * A, s = (uFl.xy - 0.5) * A; vec3 f = vec3(0.0); float r = length(p - s);
+      f += vec3(1.0, 0.72, 0.42) * exp(-r * 5.5) * 0.30; f += vec3(1.0, 0.62, 0.38) * exp(-abs(p.y - s.y) * 90.0) * exp(-abs(p.x - s.x) * 2.6) * 0.30;
+      float g1 = length(p + s * 0.45), g2 = length(p + s * 0.95), g3 = length(p - s * 0.38), g4 = length(p + s * 1.45);
+      f += vec3(0.35, 0.9, 0.75) * smoothstep(0.075, 0.055, g1) * 0.035; f += vec3(1.0, 0.45, 0.6) * smoothstep(0.17, 0.12, g2) * 0.03; f += vec3(1.0, 0.8, 0.4) * smoothstep(0.035, 0.02, g3) * 0.07;
+      f += vec3(0.5, 0.6, 1.0) * smoothstep(0.02, 0.0, abs(g4 - 0.26)) * 0.03; c += f * vis;
+    }
+  }
   if (sky) c = mix(c, uCloud.rgb * (0.8 + 0.5 * smoothstep(0.0, 0.7, dot(dir, uUpV))), uCloud.a);
   c *= uExp;
   { // shadow fill: gain from the brightness around the pixel and of the pixel itself
@@ -563,7 +596,7 @@ class PostChain {
       down: this._mat('bloomDown', DOWN_FS, { tMap: T(), uTexel: V2(), uThr: V3() }),
       up: this._mat('bloomUp', UP_FS, { tMap: T(), uTexel: V2(), uK: F(1) }, { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor, transparent: true }),
       comp: this._mat('composite', COMP_FS, { ...D, tMap: main, tAO: T(this.ao[0].texture), tBloom: T(this.mips[0].texture), tShaft: T(this.sh[0].texture), tLum: T(this.mips[3].texture), tWet: T(this.mips[2].texture), uTexel: V2(), uAoSize: V2(), uFx: V3(),
-        uShaftCol: V3(), uSunV: sunV, uSunC: V3(), uUpV: V3(), uShT: V3(), uHiT: V3(), uAoTint: V3(), uScat: { value: new THREE.Vector4() }, uExp: F(1), uSat: F(1), uVig: F(0), uCon: F(1), uFill: F(0), uCla: F(0), uCloud: { value: new THREE.Vector4() }, uWet: { value: new THREE.Vector4() }, uCamM: { value: new THREE.Matrix3() }, uVP: { value: new THREE.Matrix4() }, uCamP: V3(), uDbg: F(0), uSharp: F(0), uAspect: F(1.7) }),
+        uShaftCol: V3(), uSunV: sunV, uSunC: V3(), uUpV: V3(), uShT: V3(), uHiT: V3(), uAoTint: V3(), uScat: { value: new THREE.Vector4() }, uExp: F(1), uSat: F(1), uVig: F(0), uCon: F(1), uFill: F(0), uCla: F(0), uCS: { value: new THREE.Vector4() }, uFl: { value: new THREE.Vector4() }, uCloud: { value: new THREE.Vector4() }, uWet: { value: new THREE.Vector4() }, uCamM: { value: new THREE.Matrix3() }, uVP: { value: new THREE.Matrix4() }, uCamP: V3(), uDbg: F(0), uSharp: F(0), uAspect: F(1.7) }),
     };
     // one big triangle, drawn with a plain camera: a single draw call per pass
     const g = new THREE.BufferGeometry();
@@ -692,9 +725,11 @@ class PostChain {
     C.uShT.value.fromArray(L.sh); C.uHiT.value.fromArray(L.hi); C.uCon.value = L.con; C.uFill.value = L.fill * look.fill; C.uCla.value = L.cla;
     C.uSat.value = 1 + (g.sat * L.sat - 1) * 1.0; C.uVig.value = g.vig; C.uExp.value = this.r.toneMappingExposure * L.exp; C.uSharp.value = look.sharpen;
     const fc = G.scene.fog?.color; if (fc) C.uCloud.value.set(fc.r, fc.g, fc.b, out ? sky * 0.82 : 0);
-    const wet = out ? gfx.weather.wet * look.wet : 0;
+    const damp = gfx.caps.ao ? 0.3 * clamp(g.night || 0, 0, 1) : 0, wet = out ? Math.max(gfx.weather.wet * look.wet, damp) : 0; // warm nights leave the streets a little damp: neon and lamps show in them
+    const cs = out && look.clouds ? smoothstep(0.02, 0.22, e) * (1 - sky) * 0.85 : 0; C.uCS.value.set(cs, G.time.t % 3600, 0.012, 0.0055);
+    { const inF = out && gfx.caps.shafts && sunV.z < -0.12, fx = inF ? sunV.x / -sunV.z / (ty * cam.aspect) : 9, fy = inF ? sunV.y / -sunV.z / ty : 9; C.uFl.value.set(fx * 0.5 + 0.5, fy * 0.5 + 0.5, Math.max(Math.abs(fx), Math.abs(fy)) < 1.02 ? smoothstep(-0.02, 0.05, e) * (1 - sky) * look.flare : 0, 0); }
     if (fc) { const l = Math.max(fc.r * 0.2126 + fc.g * 0.7152 + fc.b * 0.0722, 1e-3); C.uWet.value.set(fc.r / l, fc.g / l, fc.b / l, wet); }
-    if (wet > 0) { C.uCamM.value.setFromMatrix4(cam.matrixWorld); C.uCamP.value.setFromMatrixPosition(cam.matrixWorld); C.uVP.value.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); }
+    if (wet > 0 || cs > 0) { C.uCamM.value.setFromMatrix4(cam.matrixWorld); C.uCamP.value.setFromMatrixPosition(cam.matrixWorld); C.uVP.value.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); }
     C.uDbg.value = look.debug;
     this._pass(M.comp, null);
   }

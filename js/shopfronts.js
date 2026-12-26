@@ -33,7 +33,7 @@ export class Shopfronts {
 
   init() {
     const G = this.G, W = G.world, low = this.low = G.settings?.quality === 'low'; if (!W?.U?.uHole || !G.interiors?.preview) return;
-    this.max = low ? 5 : 9; this.root.name = 'shopfronts'; G.scene.add(this.root);
+    this.max = Math.min(12, G.q?.shops ?? (low ? 5 : 9)); if (!this.max) return; this.root.name = 'shopfronts'; G.scene.add(this.root);
     // every painted bay with its opening, in a grid of 40 m
     this.grid = new Map(); let n = 0;
     for (const d of W.doors) {

@@ -16,7 +16,7 @@ import * as THREE from 'three';
 import { clamp, lerp, damp, smoothstep, wrapAngle, TAU } from './util.js';
 import { AIRPORT, CLUB } from './layout.js';
 
-const HP = Math.PI / 2, START_HOUR = 17.5, SKIP_FROM = 0.6;
+const HP = Math.PI / 2, START_HOUR = 17.5, SKIP_FROM = 0.6, hyp2 = Math.hypot;
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const ease = (k) => smoothstep(0, 1, k);
 
@@ -102,6 +102,34 @@ const BALDO = { female: false, scale: 1.02, gT: 1.14, gH: 1.05, skin: '#c48a62',
 // ------------------------------------------------------------------------------------------------ the shots
 // { dur, hour: [from, to], enter(I, S), update(I, S, t, k, dt) }: t = seconds of the shot, k = 0..1. say: [second, speaker, text, ms]
 const SHOTS = [
+  { // 0a. weeks later: the bridge at night, a silent car and half the city behind it (job 24, story4.js)
+    id: 'puente', dur: 7.4, hour: [0.45, 0.47], say: [[0.7, 'Telmo', 'Marisol me pidió una sola cosa el día que volví.', 2700], [3.7, 'Telmo', '«No llames la atención».', 2600]],
+    enter(I, S) {
+      const G = I.G, F = G.vehicles, P = G.player; S.sky = G.gfx?.weather?.kind; try { G.gfx.weatherLock = false; G.gfx.setWeather('shower', { seconds: 60, instant: true }); } catch (e) { /* dry night */ }
+      I._unride(); P.teleport(700, 0, 477, -HP); for (const v of [...F.list]) if (!v.air && !v.homeCar && !v.boat && v.position.x > 470 && Math.abs(v.position.z - 480) < 9) F.remove(v);
+      const run = (type, x, z, sp, o) => { const v = F.spawn(type, x, z, -HP, { persistent: true, ...o }); if (!v) return null; v.driver = 'script'; v.velocity.set(-sp, 0, 0); v.speed = sp; v.sleep = false; v.lightsOn = true; v.autopilot = (c) => { const q = c.ctrl, w = z + (type === 'centella' ? Math.sin(I.st * 1.3) * 1.6 : 0); q.steer = clamp((c.position.z - w) * 0.05 * -1 - wrapAngle(c.heading + HP) * 1.4, -0.35, 0.35) ; q.accel = clamp((sp - c.speed) * 0.5, 0, 1); q.brake = 0; q.reverse = 0; q.handbrake = false; }; S.cast.push(v); return v; };
+      S.cast = []; S.hero = run('centella', 676, 478, 27, { color: '#e9ecef' }); S.cops = [run('police', 694, 482.4, 26.6), run('police', 703, 477.4, 26.8), run('suv', 716, 482, 26.4, { police: true, color: '#1b2a4a' })].filter(Boolean); for (const v of S.cops) v.sirenOn = true;
+      const d = G.npcs.spawnPed(676, 470, { arch: 'casual', look: G.npcs.makeLook('casual', { female: false, shirt: '#157a7a', hair: '#17110d', hairStyle: 'S', skin: '#b97f57', beard: false, hat: null, bag: false }), persistent: true, idle: 'stand' }); S.extra = d; if (d && S.hero && !G.npcs.seatPed(d, S.hero, 'driver')) G.npcs.remove(d);
+      if (S.hero) { S.hero.driver = 'script'; P.rideAs(S.hero); } if (G.story4) { G.story4.k = 1; G.story4.a = 1.1; } G.audio?.play?.('thud', { volume: 0.9, pitch: 0.5 });
+    },
+    update(I, S, t, k) {
+      const v = S.hero; if (!v) return; I.G.player.setModelVisible?.(false); const p = v.position, F = I.G.vehicles; for (const c of S.cops) c.sirenOn = true; for (const c of [...F.list]) if (!S.cast.includes(c) && !c.air && !c.homeCar && !c.boat && c.position.x > 400 && Math.abs(c.position.z - 480) < 9) F.remove(c); // the bridge is closed to everybody else
+      if (t < 3.5) { const e = t / 3.5; I._lens(p.x - lerp(11, 6.2, ease(e)), 0.75 + e * 0.2, p.z + lerp(-2.4, -1.6, e), p.x + 14, 1.5, 480.5, 36, 0.3); }
+      else if (t < 5.6) I._lens(p.x + 1.5, 1.1, p.z + 3.4, p.x - 5, 1.0, p.z - 1.2, 56, 0.2);
+      else I._lens(p.x - 36, 17, 489, p.x + 24, 1, 479, 40, 0.5);
+      if (t > 6.9 && !S.cut) { S.cut = 1; I.G.fade(1, 0.35); }
+    },
+    leave(I, S) { const G = I.G; I._unride(); for (const v of S.cast || []) if (!v.removed) G.vehicles.remove(v); if (S.extra && !S.extra.removed) G.npcs.remove(S.extra); S.cast = []; S.extra = null; G.player.setModelVisible?.(true); try { G.gfx.setWeather('clear', { seconds: 900, instant: true }); } catch (e) { /* keeps the rain */ } if (G.story4) G.story4.k = 0; },
+  },
+  { // 0b. black
+    id: 'antes', dur: 2.3, hour: [18.9, 18.9], say: [],
+    enter(I) { I.G.fade(1, 0); I._title('SEIS SEMANAS ANTES', 'A mil metros sobre la bahía'); }, update(I, S, t) { I._lens(1100, 60, 420, 900, 40, 400, 40, 0.5); if (t > 1.9 && !S.in) { S.in = 1; I._title(null); I.G.fade(0, 0.8); } }, leave(I) { I._title(null); I.G.fade(0, 0.5); },
+  },
+  { // 0c. the lighthouse of the key: the old plane comes out of the sun and leans round it
+    id: 'faro', dur: 5.4, hour: [19.05, 19.12], say: [[0.6, 'Baldo', 'A su izquierda, Cayo Faro. A su derecha, la puerta. No la toque, que se abre.', 4200]],
+    enter(I) { I._plane(1040, 40, 352, -HP + 0.02, 40, [{ x: 560, y: 46, z: 340, speed: 42 }]); },
+    update(I, S, t, k) { const p = S.plane.position, e = ease(k); I._lens(lerp(862, 846, e), lerp(30, 34, e), lerp(424, 432, e), lerp(p.x, 905, 0.42), S.plane.y - 2.5, lerp(p.z, 384, 0.42), lerp(46, 40, e), 0.5); },
+  },
   { // 1. the red bay: the old plane goes home into the sun
     id: 'bahia', dur: 5.6, hour: [19.33, 19.37], say: [[0.9, 'Telmo', 'Veinte meses contando merluzas a treinta bajo cero. Puerto Palmera sigue oliendo a salitre, gasolina y promesas rotas.', 4300]],
     enter(I) { I._plane(1010, 74, 120, -HP + 0.05, 42, [{ x: 200, y: 66, z: 150, speed: 42 }]); },
@@ -133,6 +161,16 @@ const SHOTS = [
     id: 'pista', dur: 4.5, hour: [19.4, 19.42], say: [[1.75, 'Baldo', '¿Eso era el suelo? ¡Pues era mi último vuelo! Desde mañana enseño desde abajo.', 3000]],
     enter(I, S) { const R = AIRPORT.runway; I._plane(496, 6.2, R.z, -HP, 32, [{ x: R.touchdown27 + 62, y: 0, z: R.z, speed: 31, land: true }, { x: -300, y: 0, z: R.z, speed: 12 }]); },
     update(I, S, t, k) { const p = S.plane.position, R = AIRPORT.runway; I._lens(424 - k * 5, 1.5 + k * 0.4, R.z + 14, p.x - 3, S.plane.y + 1.9, R.z, 42 - 10 * smoothstep(0.55, 1, k), 0.3); },
+  },
+  { // 4b. somebody else was waiting for that plane
+    id: 'tiburones', dur: 5.6, hour: [19.5, 19.52], say: [[0.5, 'Tiburón', 'Señor letrado, ha aterrizado. Lleva una bolsa y cara de sueño.', 2700], [3.2, 'El Letrado', 'Que nadie le toque. Un hombre sin nada que perder siempre acaba encontrando algo. Quiero que lo encuentre para mí.', 4700]],
+    enter(I, S) {
+      const G = I.G, N = G.npcs, x = 58, z = 737; I._unride(); if (S.baldo) { N.remove(S.baldo); S.baldo = null; } if (S.plane) { G.vehicles.remove(S.plane); S.plane = null; } G.player.teleport(x + 16, 0, z + 1, 0); for (const v of [...G.vehicles.list]) if (!v.air && !v.homeCar && !v.boat && hyp2(v.position.x - x, v.position.z - z) < 13) G.vehicles.remove(v);
+      const a = G.vehicles.spawn('sedan', x, z, HP, { persistent: true, color: '#0d0e12' }); S.cast = [a].filter(Boolean); const M = (dx, dz, h, idle, o) => { const p = N.spawnPed(x + dx, z + dz, { arch: 'business', look: N.makeLook('business', { female: false, bag: false, ...o }), persistent: true, idle, heading: h }); if (p) { p.controller = () => {}; S.crew.push(p); } return p; }; S.crew = [];
+      M(-0.4, -1.55, 2.9, 'phone', { shirt: '#20222c', pants: '#20222c', hair: '#17110d', hairStyle: 'S', beard: true, glasses: true, glassCol: '#0c0c10', scale: 1.05 }); M(1.25, -1.75, 3.4, 'armsCrossed', { shirt: '#f1ede2', pants: '#e4dfd0', hair: '#c9c4ba', beard: false, glasses: true, glassCol: '#b3122e', scale: 1.0 });
+    },
+    update(I, S, t, k) { const e = ease(k); I._lens(58 + lerp(-2.6, 1.6, e), lerp(1.25, 1.5, e), 737 - lerp(4.6, 3.5, e), 58 + lerp(0.2, 1.1, e), lerp(1.3, 1.5, e), 737 - 1.6, lerp(42, 34, e), 0.1); },
+    leave(I, S) { const G = I.G; for (const v of S.cast || []) if (!v.removed) G.vehicles.remove(v); for (const p of S.crew || []) if (!p.removed) G.npcs.remove(p); S.cast = []; S.crew = []; },
   },
   { // 5. the arrivals hall, one bag
     id: 'terminal', dur: 3.8, hour: [19.6, 19.62], say: [[0.5, 'Marisol', '¿Telmo? Casi dos años sin una postal y me entero por la radio de que has vuelto.', 4100]],
@@ -243,7 +281,7 @@ export class Intro {
     const G = this.G;
     if (!this.active) return;
     this._restore(false, loaded);
-    this._card(false);
+    this._card(false); this._title(null);
     this.active = false; this.S = null; this.shot = -1;
     if (!play) { G.fade(0, 0); if (loaded && G.state.phase === 'cutscene') G.setPhase('playing'); return; }     // title, load or new game: whoever asked goes on from here
     G.fade(0, 0.7);
@@ -381,6 +419,11 @@ export class Intro {
     J.head.updateWorldMatrix(true, false); _m.set(s * 0.13, -0.02, 0.07); J.head.localToWorld(_m);
     P._solveArm(s > 0 ? J.lSh : J.rSh, s > 0 ? J.lEl : J.rEl, 0.29, 0.265, _m, s * 0.5, 1, s > 0 ? 'l' : 'r');
     const w = s > 0 ? J.lWr : J.rWr; w.rotation.set(0, 0, -s * 0.15);
+  }
+  // words on black, between two times
+  _title(big, small = '') {
+    let e = this._tEl; if (!e) { if (!big) return; e = this._tEl = document.createElement('div'); e.style.cssText = 'position:fixed;inset:0;z-index:6;pointer-events:none;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;color:#fff0d6;opacity:0;transition:opacity .4s ease'; document.body.appendChild(e); }
+    if (big) e.innerHTML = `<div style="font:400 clamp(30px,5vw,66px)/1 Anton,Impact,sans-serif;letter-spacing:.07em">${big}</div><p style="margin:1.6vh 0 0;font:600 clamp(15px,1.7vw,23px)/1.3 'Barlow Condensed','Arial Narrow',sans-serif;letter-spacing:.05em;color:#ff9a4a">${small}</p>`; void e.offsetWidth; e.style.opacity = big ? 1 : 0;
   }
   _card(on) {
     let e = this._cardEl;

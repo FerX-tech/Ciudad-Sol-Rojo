@@ -1809,6 +1809,7 @@ body.sr-asking #sr-obj,body.sr-asking #sr-fly,body.sr-asking #sr-timer,body.sr-a
     const spot = def.spot || this.places['m_' + def.giver];
     def.trigger = this._mkTrigger('x_' + def.id, 'extra', spot, { label: def.label || def.title, foot: def.foot, confirm: def.confirm, r: 2.2, radius: 1.5, height: 5.5, onEnter: (t) => this._startExtra(def, t) });
   }
+  contactLook(k) { return CONTACT_LOOKS[k]?.(); }
   addGiver(key, spot, o = {}) {
     this.places['m_' + key] = spot;
     CONTACT_NAMES[key] = o.name || key;

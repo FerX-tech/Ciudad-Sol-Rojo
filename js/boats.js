@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { clamp, damp, lerp, smoothstep, wrapAngle, TAU } from './util.js';
 
 const WATER_Y = -0.6;
-const LIMIT = { x1: 800, z0: -640, z1: 1130 }; // open sea ends here: the engine cuts back and the current turns the bow
+const LIMIT = { x1: 1110, z0: -640, z1: 1130 }; // open sea ends here: the engine cuts back and the current turns the bow
 const DEF = {
   lancha: { names: ['Marejada 23'], L: 7, W: 2.4, H: 1.5, mass: 1500, top: 25, acc: 8.5, turn: 1.15, plane: 0.13, lean: 0.022, seat: [0.42, 0.95, -0.2], engine: { y: 0.8, z: -3.3 }, colors: ['#e8443a', '#1aa6a0', '#f2a33a'], wake: 1.5 },
   motoagua: { names: ['Salpicón'], L: 3.1, W: 1.15, H: 1.1, mass: 380, top: 23, acc: 10.5, turn: 1.7, plane: 0.15, lean: 0.032, seat: [0, 0.86, -0.42], engine: { y: 0.6, z: -1.2 }, colors: ['#ff5d8f', '#ffd23f', '#2de2e6'], wake: 0.8 },
@@ -15,7 +15,7 @@ const DEF = {
 // pier slots: port side (+x local) against the planks; the others wait off the beach, a short swim away
 const SLOTS = [
   ['lancha', 500, 103.45, Math.PI / 2], ['pesquero', 489.4, 103.85, Math.PI / 2], ['motoagua', 494, 89.25, -Math.PI / 2],
-  ['motoagua', 474.5, 246, Math.PI / 2], ['motoagua', 474.5, -210, Math.PI / 2], ['lancha', 477, 742, Math.PI / 2],
+  ['motoagua', 474.5, 246, Math.PI / 2], ['motoagua', 474.5, -210, Math.PI / 2], ['lancha', 477, 742, Math.PI / 2], ['motoagua', 668, 440, -Math.PI / 2], ['lancha', 760, 524, Math.PI / 2],
 ];
 
 const _c = new THREE.Color(), _m = new THREE.Matrix4(), _e = new THREE.Euler();

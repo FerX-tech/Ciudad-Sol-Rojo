@@ -33,6 +33,7 @@
 //   club.addDrink(k)           blurred head (0..1), wears off by itself · club.reset()
 import * as THREE from 'three';
 import { CLUB, SPACE_Y } from './layout.js';
+import { ClubFx } from './clubfx.js';
 import { makeRng, canvasTexture, clamp, lerp, smoothstep, damp, wrapAngle, formatMoney, TAU } from './util.js';
 
 export const CLUB_HOURS = [20, 6];   // opens, closes
@@ -737,6 +738,10 @@ const SHOWS = {
     intro: [['Megafonía', 'Señoras, señores y gente del puerto: sube la marea. Aparten los bolsos.'], ['Megafonía', 'Cinco bailarines, diez cintas y ninguna toalla. ¡Marea alta!']],
     steps: [['ola', 1], ['tide', 0], ['tide', 2], ['foam', 0], ['red', 0], ['red', 1], ['tide', 3], ['spin', 0], ['foam', 2], ['ola', 3], ['tide', 1], ['red', 2], ['foam', 0], ['tide', 0], ['spin', 1], ['ola', 1], ['tide', 2], ['sol', 0]],
     forms: ['line', 'vee', 'diag', 'runway', 'ring', 'vee2', 'rows', 'line', 'vee'] },
+  carnaval: { id: 'carnaval', name: 'Carnaval de la Bahía', track: 'club_marea', beats: 160, cast: 'dancer', carnival: true, led: 2, floor: 5, light: 'tide', lasers: true, bubbles: true, pal: ['#ff3d8b', '#2de2e6', '#ffd23f'],
+    intro: [['Megafonía', 'Abróchense el sombrero. Lo que viene tiene plumas, chispas y un seguro carísimo.'], ['Megafonía', 'Cinco artistas, una luna colgada de dos cables y mucha fe en los cables: ¡Carnaval de la Bahía!']],
+    steps: [['sol', 0], ['ola', 1], ['salsa', 0], ['spin', 0], ['salsa', 2], ['up', 0], ['tide', 1], ['disco', 0], ['ola', 3], ['salsa', 1], ['spin', 1], ['up', 2], ['tide', 0], ['disco', 2], ['salsa', 0], ['clap', 0], ['ola', 1], ['spin', 0], ['up', 0], ['sol', 0]],
+    forms: ['vee', 'line', 'sides', 'sides', 'backW', 'sides', 'backW', 'vee', 'runway', 'vee'], talk: [[40, 'Megafonía', 'No miren los cables. Miren a Nerea.'], [100, 'Megafonía', '¡Un aplauso para los cables!']] },
   farolillos: { id: 'farolillos', name: 'Los Farolillos', track: 'club_faro', beats: 160, cast: 'performer', led: 2, floor: 2, light: 'lantern', lanterns: true, lasers: true, pal: ['#ff3d8b', '#27e0ea', '#ffae34'],
     intro: [['Megafonía', 'Se ruega no tocar a los artistas. No es por educación: es por el voltaje.'], ['Megafonía', 'Recién cargados, recién planchados… ¡Los Farolillos!']],
     steps: [['lantern', 0], ['lantern', 1], ['circuit', 0], ['circuit', 2], ['lantern', 2], ['up', 0], ['circuit', 1], ['lantern', 0], ['step', 0], ['circuit', 2], ['lantern', 3], ['twist', 0], ['circuit', 0], ['lantern', 1], ['up', 2], ['circuit', 3], ['lantern', 0], ['circuit', 1], ['clap', 0], ['sol', 0]],
@@ -746,7 +751,7 @@ const SHOWS = {
     steps: [['step', 0], ['salsa', 0], ['salsa', 2], ['step', 1], ['disco', 0], ['tide', 0], ['salsa', 0], ['spin', 0], ['step', 2], ['disco', 2], ['tide', 3], ['salsa', 1], ['clap', 0], ['spin', 1], ['disco', 0], ['sol', 0]],
     forms: ['back', 'backW', 'back', 'sides', 'backW', 'back', 'sides', 'back'], talk: [[26, 'Perla', 'Esta va por los que se fueron en barco… y por los que volvieron con la misma camisa.'], [74, 'Perla', '¡Esa barra! ¡Que no os oigo tragar!'], [118, 'Perla', 'Gracias. Las propinas, en el casco. Los piropos, por escrito.']] },
 };
-const ORDER = ['marea', 'farolillos', 'perla'];
+const ORDER = ['carnaval', 'marea', 'farolillos', 'perla'];
 const FORMS = {
   line: (i, n) => [(i - (n - 1) / 2) * 2.3, 25], vee: (i, n) => { const k = i - (n - 1) / 2; return [k * 2, 24.2 + Math.abs(k) * 0.95]; }, vee2: (i, n) => { const k = i - (n - 1) / 2; return [k * 1.9, 26.6 - Math.abs(k) * 0.95]; }, diag: (i, n) => [(i - (n - 1) / 2) * 1.9, 24.3 + i * 0.62],
   runway: (i) => [[0, 17], [0.75, 19.3], [-0.75, 19.3], [0.75, 21.8], [-0.75, 21.8], [0, 23.8]][i], ring: (i, n) => { const a = i / n * TAU; return [Math.sin(a) * 1.55, 17.6 - Math.cos(a) * 1.55, a + PI]; }, rows: (i) => [[-1.7, 24.4], [1.7, 24.4], [-3.4, 26.4], [0, 26.4], [3.4, 26.4], [0, 24.4]][i],
@@ -907,7 +912,7 @@ export class Club {
   // the company waits in the dressing room, dressed for the next number
   _cast(kind) {
     const Q = this.people, n = this.low ? 4 : 5, pos = [[-20.65, 20.75, -PI / 2, 'sitChair', 0.48], [-20.65, 24.25, -PI / 2, 'sitChair', 0.48], [-17, 21.4, 2.4, 'chat', 0], [-16.6, 20.2, -0.9, 'chat', 0], [-18.7, 24.65, 0, 'sitSofa', 0.46]]; for (const p of Q.cast.splice(0)) this._drop(p);
-    const pal = kind === 'dancer' ? [['#1fb6c9', '#ff3d8b'], ['#ff3d8b', '#1fb6c9'], ['#1fb6c9', '#ff3d8b'], ['#ff3d8b', '#1fb6c9'], ['#e9e2ea', '#1fb6c9']] : null, acc = ['#2de2e6', '#ff3d8b', '#ffb13d', '#ff3d8b', '#2de2e6'], names = ['Nerea', 'Iván', 'Celia', 'Bruno', 'Amparo'];
+    const next = this.show?.D || SHOWS[ORDER[(this.lastShow + 1) % ORDER.length]], pal = kind === 'dancer' && next.carnival ? [['#ff3d8b', '#ffd23f'], ['#1fb6c9', '#ffd23f'], ['#ffb13d', '#ff3d8b'], ['#7a5cff', '#2de2e6'], ['#f4efe4', '#ff3d8b']] : kind === 'dancer' ? [['#1fb6c9', '#ff3d8b'], ['#ff3d8b', '#1fb6c9'], ['#1fb6c9', '#ff3d8b'], ['#ff3d8b', '#1fb6c9'], ['#e9e2ea', '#1fb6c9']] : null, acc = ['#2de2e6', '#ff3d8b', '#ffb13d', '#ff3d8b', '#2de2e6'], names = ['Nerea', 'Iván', 'Celia', 'Bruno', 'Amparo'];
     for (let i = 0; i < n; i++) { const s = pos[i], fem = i % 2 === 0, look = pal ? { female: fem, shirt: pal[i][0], pants: fem ? pal[i][1] : '#1b1630', acc: pal[i][1] } : { female: fem, acc: acc[i], glow: 1.15 }; const p = this._add(s[0], s[1], 0, s[2], kind, s[3], names[i], LINES.cast, { seatH: s[4] || undefined, still: true, look }); if (p) { p.cast = i; Q.cast.push(p); } } this.castKind = kind;
   }
   _spawnGuests() {
@@ -944,7 +949,7 @@ export class Club {
   _bow() { const s = this.show; s.phase = 'bow'; s.bt = 0; for (const p of [...this.people.cast, this.people.perla?.stageAt ? this.people.perla : null]) if (p && p.alive && !p.removed) { p.ai.idle = 'showBow'; p.ai.t = 0; p.extName = null; } this.G.audio?.play?.('cheer', { volume: 0.9 }); }
   _endShow() {
     const s = this.show; if (!s) return; this.show = null; this.lastShow = ORDER.indexOf(s.id); this.nextShow = 300 - s.dur; this.G.audio?.setClubTrack?.(this.resident); this.stage.ribbons.visible = false; if (this.stage.mRib) this.stage.mRib.visible = false; this.stage.rib.used = 0;
-    if (this.room && this._staffOn) this._cast(SHOWS[ORDER[(this.lastShow + 1) % 3]].cast); if (this.room && s.D.id === 'perla') { this._drop(this.people.perla); this.people.perla = null; if (this._perlaOn) this._spawnPerla(); }
+    if (this.room && this._staffOn) this._cast(SHOWS[ORDER[(this.lastShow + 1) % ORDER.length]].cast); if (this.room && s.D.id === 'perla') { this._drop(this.people.perla); this.people.perla = null; if (this._perlaOn) this._spawnPerla(); }
     this.G.events.emit('club:showEnd', { id: s.id });
   }
   _show(dt) {
@@ -987,7 +992,7 @@ export class Club {
   }
 
   // ---------------------------------------------------------------- bar, DJ, programme
-  _programme() { if (!this.open) return 'Cierra de día. "Abrimos cuando el sol se rinde. A las ocho".'; if (this.show) return `Ahora mismo: ${this.show.name}. Quien lea esto se lo está perdiendo.`; const d = SHOWS[ORDER[(this.lastShow + 1) % 3]], s = Math.max(0, Math.round(this.nextShow)); return `Siguiente: ${d.name}, ${s < 75 ? 'en nada' : `en unos ${Math.round(s / 60)} minutos`}.`; }
+  _programme() { if (!this.open) return 'Cierra de día. "Abrimos cuando el sol se rinde. A las ocho".'; if (this.show) return `Ahora mismo: ${this.show.name}. Quien lea esto se lo está perdiendo.`; const d = SHOWS[ORDER[(this.lastShow + 1) % ORDER.length]], s = Math.max(0, Math.round(this.nextShow)); return `Siguiente: ${d.name}, ${s < 75 ? 'en nada' : `en unos ${Math.round(s / 60)} minutos`}.`; }
   bar() {
     const I = this.G.interiors; if (this._lights === 'out') { I.say('Barman del fondo', 'A oscuras solo sirvo agua. Y a tientas.'); return; } const d = (label, price, heal, k, desc, line) => ({ label, price, desc, heal, k, line });
     const L = [d('Calambre rosa', 14, 18, 0.3, 'Pica en la lengua y en el orgullo. Vida +18.', 'Se me ha dormido una ceja. Repetiría.'), d('Agua viva', 9, 12, 0.18, 'Pepino, lima y un gas de origen desconocido. Vida +12.', 'Fresca. Y me ha guiñado un ojo.'), d('Marea negra', 16, 30, 0.5, 'Sube despacio y luego no se ve la orilla. Vida +30.', 'Noto la marea. Está en las rodillas.'), d('Salmuera sour', 12, 16, 0.25, 'Sal de la casa. Literalmente: raspada de la pared. Vida +16.', 'Sabe a mudanza en la playa.'), d('Farolillo', 11, 14, 0.22, 'Viene encendido. Se apaga soplando, no bebiendo. Vida +14.', 'Me he quemado el bigote que no tengo.'), d('Agua (de la otra)', 2, 5, -0.6, 'Aclara la cabeza. El barman la sirve con cara de luto. Vida +5.', 'Ah. Así que esto era ver bien.')];
@@ -1011,8 +1016,10 @@ export class Club {
     const G = this.G, P = G.player, L = this.local(P.position, this._pl || (this._pl = {})), lev = L.y; this.back = L.x < -10.1;
     for (const u of this.uses) u.hidden = Math.abs(lev - u.y) > 1.1 || !!u.off || u.id === 'dance' && (!!this.show || this.panic > 0 || !this.open || !!this._lights && this._lights !== 'club' || !!G.missions?.run); for (const p of this.room.peds) if (p.room.y !== undefined) { const rr = p.room.r0 ?? (p.room.r0 = p.room.talkR); p.room.talkR = Math.abs(p.position.y - P.position.y) > 1.9 ? 0 : rr; }
     if (this.panic > 0) { this.panic -= dt; if (this.show) this._endShow(); this.nextShow = Math.max(this.nextShow, 60); if (!this._ducked) { this._ducked = true; for (const c of this.crowds) for (const p of c.peds) { p.idle0 = p.idle; p.idle = p.ai.seatH ? 'coverEyes' : 'hide'; } } } else if (this._ducked) { this._ducked = false; for (const c of this.crowds) for (const p of c.peds) if (p.idle0) p.idle = p.idle0; }
+    if (this.show?.D?.carnival && !this.fx) { try { this.fx = new ClubFx(this); } catch (e) { console.warn('[club fx]', e); this.fx = { update() {} }; } }
     // timetable
-    if (this.show) this._show(dt); else if (this.open && this.autoShow && this._staffOn && !this._lights && !G.missions?.run && !this.game.on && G.state.phase === 'playing' && (this.nextShow -= dt) <= 0) this.startShow(ORDER[(this.lastShow + 1) % 3]);
+    if (this.show) this._show(dt); else if (this.open && this.autoShow && this._staffOn && !this._lights && !G.missions?.run && !this.game.on && G.state.phase === 'playing' && (this.nextShow -= dt) <= 0) this.startShow(ORDER[(this.lastShow + 1) % ORDER.length]);
+    this.fx?.update(dt);
     this._frameLight(dt, L); this.game.update(dt); if (this._heroOn && !--this._heroOn) this._heroOff();
     // sound: full on the floor, muffled behind the doors of the corridor, only bass in the office
     const A = G.audio; if (A?.clubMix) { const door = this.back ? clamp(Math.hypot(L.x + 10, L.z - 15) / 9, 0, 1) : 0, off = lev > 3 && this.back; const lv = this._mute ? 0 : this.back ? off ? 0.5 : lerp(0.75, 0.3, door) : L.z < 5 && Math.abs(L.x) < 2.3 ? lerp(0.6, 0.95, L.z / 5) : 1, lp = this.back ? off ? 750 : lerp(2600, 420, door) : L.z < 5 && Math.abs(L.x) < 2.3 ? lerp(1600, 12000, L.z / 5) : 20000; A.clubMix.level = damp(A.clubMix.level, lv, 5, dt); A.clubMix.lp = damp(A.clubMix.lp, lp, 6, dt); }
