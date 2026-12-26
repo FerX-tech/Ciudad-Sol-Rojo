@@ -1636,6 +1636,7 @@ export class Combat {
       if (shooter === 'player') G.events.emit('combat:hit', { kill: hit.killed, headshot: hit.headshot, target: ped, type: 'ped' });
     } else if (hit.type === 'vehicle') {
       const v = hit.target;
+      if (p.y - (v.y || 0) < 0.75 && G.vehicles?.puncture?.(v, p)) damage *= 0.4;
       G.vehicles?.damage?.(v, damage * (opts.vehicleMul || 1), shooter);
       this._sparks(p, n, dir, quiet ? 3 : 7, true);
       if (Math.random() < 0.12) G.audio?.play?.('glass', { position: p, volume: 0.35, pitch: 1.2 + Math.random() * 0.3 });

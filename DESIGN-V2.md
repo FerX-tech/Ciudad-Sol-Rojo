@@ -478,3 +478,14 @@ gives 1-3 fps: it can judge errors, draw calls and logic, never smoothness. Ever
 - Suspension: `SUSP` holds the springs per type, `_wheelGround` the height under each wheel, `v.sus` the travel, `v.bent` the camber
   of a wheel after a hard crash.
 - Breakable props also include umbrellas, tables, drums and carts (`PROP_KINDS`).
+
+## 17. Version 3
+
+- `js/shopfronts.js` (`G.fronts`): the nearest shop bays are holes in the facade shader (`U.uHole`) with real frames, glass, a swinging
+  door and the room of that door behind (`interiors.preview`). Doors carry `bay` ('l', 'r', 'm' = empty unit) and `band`.
+- `interiors`: `_walkThrough` (doors open by walking into them), `_snapStreet` (real view through the front windows), `_pickLock`.
+- `js/physics.js` (`G.physics`): rigid bodies, street clutter, carrying and throwing, cargo on the pickup (`body.on`), loose bodywork.
+- Tyres in `vehicles._physics`: `_mu` (surface and rain), load transfer, `puncture`, `_align`; `settings.driving` = 'sim' | 'arcade'.
+- `js/vida.js` (`G.vida`): hunger, sleep, petrol (`v.fuel`, `v.dry`), calendar and rent, phone (N), premises, moving job. Saved as `vida`.
+- `js/story3.js`: the first morning (`Morning`, not a mission) and Act 3: traspaso, lonja, curva, temporal, inventario.
+- Cars: `pickup` (Dromedario 4x4, `spec.bed`) and `spider` (Levante Spider, `spec.open`).

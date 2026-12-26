@@ -32,6 +32,8 @@ const SPECS = {
   police:  { top: 61, accel: 9.0, brake: 15, grip: 10.5, latAcc: 17.5, steer: 0.57, mass: 1750, revTop: 10, oversteer: 0.45, names: ['Patrulla Costera'] },
   truck:   { top: 31, accel: 3.8, brake: 8, grip: 7.0, latAcc: 8.5, steer: 0.5, mass: 6500, revTop: 6, oversteer: 0.05, names: ['Camión Buey'] },
   suv:     { top: 52, accel: 7.6, brake: 13, grip: 8.5, latAcc: 13.5, steer: 0.56, mass: 2200, revTop: 9, oversteer: 0.2, names: ['Terral 4x4'] },
+  pickup:  { top: 48, accel: 7.0, brake: 12, grip: 8.2, latAcc: 13, steer: 0.56, mass: 2350, revTop: 9, oversteer: 0.28, names: ['Dromedario 4x4'] },
+  spider:  { top: 58, accel: 8.8, brake: 15, grip: 10.5, latAcc: 18, steer: 0.58, mass: 1020, revTop: 9, oversteer: 0.5, names: ['Levante Spider'] },
   bike:    { top: 58, accel: 9.5, brake: 13, grip: 9.5, latAcc: 16, steer: 0.7, mass: 260, revTop: 4, oversteer: 0.4, names: ['Moto Colibrí'] },
 };
 const TYPES = Object.keys(SPECS);
@@ -44,13 +46,15 @@ const PAINT_BY_TYPE = {
   muscle: ['#b3122e', '#141518', '#f08a24', '#1f4e8c', '#e9e5da', '#2f6b3a', '#6d1f6b', '#f2c12e'],
   van: ['#f2f2ee', '#e9e5da', '#c3c9cd', '#24364d', '#8c959a', '#6c7a3a', '#c0392b'],
   truck: ['#f4f4f0', '#e9e5da', '#c0392b', '#2e86de', '#f2c12e'],
+  pickup: ['#c8763a', '#5f7a5a', '#e9e5da', '#2f5d73', '#8c3a2b', '#d9b45a', '#3a3f45'],
+  spider: ['#e8443a', '#f4efe2', '#7fc4b8', '#f2b632', '#2f4f7f', '#1f2226'],
   suv: ['#1c1e21', '#e9e5da', '#24364d', '#8c959a', '#5a2a27', '#3a4f3a', '#c3c9cd'],
 };
 const SKIN = ['#f1c9a5', '#e0ac69', '#c68642', '#8d5524', '#5c3a1e', '#f5d5c0'];
 const SHIRT = ['#e74c3c', '#ecf0f1', '#2980b9', '#27ae60', '#f39c12', '#8e44ad', '#2c3e50', '#16a085', '#ff7eb6', '#34495e', '#d35400', '#f1c40f'];
 
-const TRAFFIC_WEIGHTS = [['sedan', 25], ['compact', 21], ['taxi', 10], ['van', 9], ['suv', 10], ['muscle', 7], ['sports', 6], ['truck', 6], ['bike', 4]];
-const PARKED_WEIGHTS = [['sedan', 26], ['compact', 24], ['suv', 12], ['van', 8], ['muscle', 9], ['sports', 7], ['taxi', 4], ['bike', 6]];
+const TRAFFIC_WEIGHTS = [['sedan', 25], ['compact', 21], ['taxi', 10], ['van', 9], ['suv', 8], ['pickup', 7], ['spider', 5], ['muscle', 7], ['sports', 6], ['truck', 6], ['bike', 4]];
+const PARKED_WEIGHTS = [['sedan', 26], ['compact', 24], ['suv', 9], ['pickup', 9], ['spider', 7], ['van', 8], ['muscle', 9], ['sports', 7], ['taxi', 4], ['bike', 6]];
 
 // ----------------------------------------------------------------------------- scratch objects
 const _c = new THREE.Color(), _c2m = new THREE.Color();
@@ -254,6 +258,7 @@ class Skids {
 // springs per type: k stiffness, c damping, soft = how much the body leans (weight transfer)
 const SUSP = {
   sedan: { k: 120, c: 9, soft: 1.3 }, compact: { k: 135, c: 9, soft: 1.35 }, sports: { k: 210, c: 17, soft: 0.8 }, muscle: { k: 105, c: 7.5, soft: 1.6 }, taxi: { k: 100, c: 7.5, soft: 1.5 },
+  pickup: { k: 88, c: 6.5, soft: 1.7 }, spider: { k: 170, c: 13, soft: 1.0 },
   police: { k: 150, c: 12, soft: 1.1 }, suv: { k: 92, c: 7, soft: 1.8 }, van: { k: 95, c: 7, soft: 1.7 }, truck: { k: 80, c: 7.5, soft: 1.2 }, bike: { k: 130, c: 10, soft: 1.4 },
 };
 export class Vehicles {
@@ -660,7 +665,7 @@ export class Vehicles {
   repair(v) {
     if (!v || v.exploded) return;
     v.health = 1000; v.fuse = -1; v.wrecked = false; v.bailed = false;
-    v.dmgZ = null; v.dents = null; v.dentList = null; v.bent = null; v.headBroken = false; v.tailBroken = false; v.glassBroken = false;
+    v.dmgZ = null; v.dents = null; v.dentList = null; v.bent = null; v.flat = null; v.pull = 0; v.off = null; v.headBroken = false; v.tailBroken = false; v.glassBroken = false;
     if (v.flipped && !v.airborne) { v.flipped = false; v.tiltZ = 0; v.tiltX = 0; }
   }
   respray(v, color) { if (v && !v.exploded) v.color.set(color || PAINT[Math.floor(Math.random() * PAINT.length)]); }
@@ -1423,10 +1428,15 @@ export class Vehicles {
       if (Math.hypot(vF, vL) > 3 && Math.random() < 0.4 && v.distP < 60) this._sparks(v.position.x, 0.2, v.position.z, 1);
     } else if (!v.airborne) {
       let a = 0;
-      const healthK = v.health < 150 ? 0.45 : v.health < 350 ? 0.8 : 1;
+      const healthK = (v.health < 150 ? 0.45 : v.health < 350 ? 0.8 : 1) * (v.dry ? 0 : 1);
+      // grip of the ground under the car (mu 1 = dry asphalt), of its tyres, and the load that braking and accelerating move
+      const sim = v.driver === 'player' && G.settings.driving !== 'arcade', mu = this._mu(v), flat = v.flat ? v.flat.reduce((q, w) => q + w, 0) / v.flat.length : 0, tyre = mu * (1 - flat * 0.55), load = sim ? clamp((v._la || 0) * 0.011, -0.16, 0.14) : 0;
+      v.mu = tyre;
       if (c.accel > 0 && vF > -0.6) {
         const x = Math.max(0, vF) / S.top;
         a += S.accel * c.accel * Math.max(0, 1 - Math.pow(x, 1.6)) * healthK * (1 + 0.25 * (1 - Math.min(1, absF / 8)));
+        // the driven wheels can only push as hard as they hold: on sand, grass or in the wet they spin first
+        const hold = 10.5 * tyre; v.wheelspin = a > hold ? Math.min(1, (a - hold) / 4) : 0; if (a > hold) a = hold * 0.9;
       }
       if (c.reverse > 0 && vF > -S.revTop) a -= S.accel * 0.55 * c.reverse;
       // in a slide much of the drive turns into wheelspin (handbrake locks the rear: almost none)
@@ -1450,20 +1460,20 @@ export class Vehicles {
       let dec = 0.32 + 0.018 * absF + Math.abs(vL) * 0.04 * dk;
       if (c.accel < 0.05 && c.brake === 0 && c.reverse === 0 && !c.handbrake) dec += (1.1 + 0.03 * absF) * (S.mass > 4000 ? 1.3 : v.meta.bike ? 0.8 : 1);
       let bd = 0;
-      if (c.brake > 0) bd += S.brake * c.brake;
+      if (c.brake > 0) { const hold = 15.5 * tyre * (sim && !v.air ? 1 : 1.05); bd += Math.min(S.brake * c.brake, hold); if (S.brake * c.brake > hold && absF > 6) v.lockT = this.t; }
       if (c.handbrake) bd += 2.0 + 3.0 * (1 - smoothstep(0.1, 0.35, slip0)); // locked rear: stops well in a straight line, slides freely when sideways
       // being shoved by another car (the player pushing a stopped car): locked tyres skid, it gets pushed along
       const shoved = this.t - (v.shoveT ?? -9) < 0.3;
       if (shoved) bd = Math.min(bd, 6);
-      dec += bd;
+      dec += bd + flat * (1.2 + absF * 0.05);
       if (W?.isRoad && v.distP < 200 && !this._paved(v.position.x, v.position.z)) dec += 0.9 + absF * 0.02; // grass / sand
       const dv = dec * dt;
       if (Math.abs(vF) <= dv) vF = 0; else vF -= Math.sign(vF) * dv;
       // lateral grip: blends from full grip to a looser slide; part of the scrubbed lateral speed is
       // redirected along the heading (tyres push the car along its path) so slides keep their momentum
       const ovK = Math.min(1, S.oversteer * 1.6);
-      const driftLat = S.grip * (c.handbrake ? 0.22 : lerp(0.5, 0.3, c.accel * ovK));
-      let latK = lerp(S.grip, driftLat, dk);
+      const gripK = tyre * (1 - Math.max(0, load) * 0.5), driftLat = S.grip * gripK * (c.handbrake ? 0.22 : lerp(0.5, 0.3, c.accel * ovK));
+      let latK = lerp(S.grip * gripK, driftLat, dk);
       if (spd0 < 4) latK = Math.max(latK, 10);
       if (shoved) latK = Math.min(latK, 2.5);
       const sBefore = Math.hypot(vF, vL);
@@ -1484,10 +1494,11 @@ export class Vehicles {
         if (intent) vYaw = Math.sign(intent) * Math.max(Math.abs(vF), 3 * Math.abs(intent));
       }
       let rT = vYaw * Math.tan(v.steer) / v.meta.wb;
-      const latMax = S.latAcc * (1 + 0.7 * dk);
+      const latMax = S.latAcc * tyre * (1 + 0.7 * dk) * (1 - load); // weight on the nose helps it turn in, full throttle makes it run wide
       const rMax = latMax / Math.max(spd, 1.5);
       rT = clamp(rT, -rMax, rMax);
       if (v.assistYaw && v.driver === 'player') rT += v.assistYaw * (1 - dk);
+      if (v.pull) rT += v.pull * clamp(vF / 12, -1, 1); // a bent or flat wheel drags to its side
       if (dk > 0.01) {
         const sg = Math.sign(slip);
         rT *= 1 + dk * (c.handbrake ? 0.5 : 0.25);
@@ -1498,7 +1509,7 @@ export class Vehicles {
       }
       const yawK = drifting ? 4.0 : spd < 3 ? 14 : 7.5;
       v.yawRate = damp(v.yawRate, rT, yawK, dt);
-      longAcc = (vF - prevF) / dt;
+      longAcc = (vF - prevF) / dt; v._la = damp(v._la || 0, clamp(longAcc, -16, 12), 6, dt);
       v.braking = c.brake > 0.05 || (c.handbrake && absF > 1) || (v.driver !== null && absF < 0.3 && c.brake > 0);
       v.reversing = vF < -0.3 && c.reverse > 0;
     } else {
@@ -1679,7 +1690,8 @@ export class Vehicles {
     }
     v.spin += v.speed / Math.max(0.2, v.meta.wheels[0].r) * dt * (v.airborne ? 1 : 1);
     // skid marks + tyre smoke
-    const skidding = !v.airborne && !v.sinking && (v.drifting || (v.braking && c.brake > 0.7 && Math.abs(v.speed) > 12) || (c.accel > 0.9 && Math.abs(v.speed) < 6 && S.accel > 8.5 && v.driver === 'player'));
+    if (v.flat && v.distP < 70 && Math.abs(v.speed) > 5 && Math.random() < 0.35) { const i = v.flat.indexOf(1), w = v.meta.wheels[i]; if (w) { const s = Math.sin(v.heading), k = Math.cos(v.heading); this._sparks(nx + w.x * k + w.z * s, 0.06, nz - w.x * s + w.z * k, 1); } }
+    const skidding = !v.airborne && !v.sinking && (v.drifting || v.driver === 'player' && v.wheelspin > 0.35 && c.accel > 0.7 || this.t - (v.lockT ?? -9) < 0.1 && G.settings.driving !== 'arcade' || (v.braking && c.brake > 0.7 && Math.abs(v.speed) > 12) || (c.accel > 0.9 && Math.abs(v.speed) < 6 && S.accel > 8.5 && v.driver === 'player'));
     this._skid(v, skidding, dt);
     // sleep when idle
     if (v.driver === null && !v.airborne && Math.abs(v.speed) < 0.04 && Math.abs(vL) < 0.04 && Math.abs(v.yawRate) < 0.01 && !v.sinking && v.fuse < 0) {
@@ -1702,7 +1714,7 @@ export class Vehicles {
     let f = 0, r = 0, L = 0, R = 0, nf = 0, nr = 0, nl = 0, ng = 0, zf = 0, zr = 0, m = 0;
     for (let i = 0; i < n; i++) {
       const w = W[i], g = flat ?? this._wheelGround(x + w.x * c + w.z * s, z - w.x * s + w.z * c, sp);
-      S[i] += (g - S[i]) * k; const h = S[i]; m += h;
+      S[i] += (g - S[i]) * k; const h = S[i] - (v.flat?.[i] ? 0.07 : 0); m += h;
       if (w.z >= 0) { f += h; zf += w.z; nf++; } else { r += h; zr += w.z; nr++; }
       if (w.x > 0.05) { L += h; nl++; } else if (w.x < -0.05) { R += h; ng++; }
     }
@@ -1711,6 +1723,20 @@ export class Vehicles {
     o.pitch = nf && nr ? -(f / nf - r / nr) / Math.max(1, zf / nf - zr / nr) : 0;
     o.roll = nl && ng ? (L / nl - R / ng) / Math.max(1, v.width * 0.8) : 0;
     return o;
+  }
+
+  // surface under the car: asphalt 1, wet asphalt less, pavement, grass, sand
+  _mu(v) {
+    const W = this.G.world, x = v.position.x, z = v.position.z; if (v.distP > 150) return 1; const k = W._rast ? W._rast(x, z) : 1, wet = W.U?.uWet?.value || 0, soft = v.type === 'suv' || v.type === 'pickup' ? 0.13 : 0;
+    if (v.onRoof) return 0.95; if (k === 1 || k === 8) return 1 - 0.3 * wet; if (k === 2 || k === 7) return 0.96 - 0.3 * wet; if (k === 3) return 0.6 + soft; return 0.74 + soft - 0.16 * wet;
+  }
+  _align(v) { const W = v.meta.wheels; let p = 0; for (let i = 0; i < W.length; i++) { const k = (v.bent?.[i] || 0) * 0.5 + (v.flat?.[i] || 0) * 0.09; if (k && (W[i].steer || v.flat?.[i])) p += Math.sign(W[i].x || 0) * k; } v.pull = clamp(p, -0.16, 0.16); }
+  /** Lets the air out of a wheel (index, or the nearest to a point). */
+  puncture(v, i) {
+    if (!v || v.ext || v.exploded || !v.meta.wheels.length) return false; const W = v.meta.wheels;
+    if (typeof i !== 'number') { const s = Math.sin(v.heading), c = Math.cos(v.heading), dx = i.x - v.position.x, dz = i.z - v.position.z, lx = dx * c - dz * s, lz = dx * s + dz * c; let b = 1e9, k = -1; W.forEach((w, q) => { const d = Math.hypot(w.x - lx, w.z - lz, w.r - (i.y - v.y)); if (d < b) { b = d; k = q; } }); if (b > W[k].r + 0.22) return false; i = k; }
+    const F = v.flat || (v.flat = new Float32Array(W.length)); if (F[i]) return false; F[i] = 1; this._align(v); this.G.audio?.play?.('punch', { position: v.position, volume: 0.9, pitch: 2 }); if (v.driver === 'player') this.G.hud?.notify?.('¡Pinchazo! El coche se va a un lado', 2400);
+    return true;
   }
 
   // a dent and its scratches where the car was touched. depth 0..1, y = height of the blow. A blow on an old dent deepens it.
@@ -1800,9 +1826,13 @@ export class Vehicles {
     const zone = side ? (lx > 0 ? 2 : 3) : (lz > 0 ? 0 : 1);
     if (this.t - (v._dentT ?? -9) > 0.12) { // even a light knock leaves a mark; a hard one leaves a crater and bends the nearest wheel
       v._dentT = this.t; this._dent(v, px, pz, clamp((imp - 1.5) / 17, 0.08, 1), thin ? 0.7 : 0.55);
+      if (imp > 11 && !v.ext && !v.meta.bike && v.distP < 90 && G.physics?.panel) { // bumpers, doors: what has been hit twice comes off
+        const off = v.off || (v.off = [0, 0, 0, 0]); if (++off[zone] === 1 && imp > 17 || off[zone] === 2) { off[zone] = 5; G.physics.panel(px, v.y + 0.55, pz, v.color, v, zone); }
+      }
       if (imp > 15 && !v.ext && !v.meta.bike) {
         let k = 0, bd = 1e9; v.meta.wheels.forEach((w, i) => { const q = Math.hypot(w.x / v.width - lx / 2, w.z / v.length - lz / 2); if (q < bd) { bd = q; k = i; } });
-        const B = v.bent || (v.bent = new Float32Array(v.meta.wheels.length)); B[k] = Math.min(0.24, B[k] + 0.06 + (imp - 15) * 0.006);
+        const B = v.bent || (v.bent = new Float32Array(v.meta.wheels.length)); B[k] = Math.min(0.24, B[k] + 0.06 + (imp - 15) * 0.006); this._align(v);
+        if (imp > 24 && Math.random() < 0.4) this.puncture(v, k);
       }
     }
     if (imp > 5) {
@@ -2520,8 +2550,8 @@ export class Vehicles {
           const bent = v.bent ? v.bent[w] : 0;
           _e.set(left ? v.spin : -v.spin, steer + (left ? 0 : Math.PI), bent, 'YZX');
           _q.setFromEuler(_e);
-          _v.set(wd.x, wd.r + (v.exploded ? -0.12 : v.sus ? v.sus[w] : 0), wd.z);
-          _s.set(wd.w, wd.r, wd.r);
+          _v.set(wd.x, wd.r * (v.flat?.[w] ? 0.84 : 1) + (v.exploded ? -0.12 : v.sus ? v.sus[w] : 0), wd.z);
+          _s.set(wd.w * (v.flat?.[w] ? 1.12 : 1), wd.r, wd.r);
           _m2.compose(_v, _q, _s);
           _m3.multiplyMatrices(o.matrixWorld, _m2);
           _c.set(wreck ? 0x111111 : 0xffffff);
@@ -2689,7 +2719,7 @@ export class Vehicles {
         // the virtual source sits ~2.5 m behind the lamps (inside the car; the spot casts no shadow) so the
         // inverse-square hot spot never lands on a wall right in front of the bumper
         // (from the driver's seat it starts at the lamps instead: it must not light the dashboard)
-        const inside = !!G.cameraRig?.inCabin || !!M.bike, back = inside ? -0.15 : 2.5, hz = M.headPos.z - back;
+        const inside = !!G.cameraRig?.inCabin || !!M.bike || !!M.open, back = inside ? -0.15 : 2.5, hz = M.headPos.z - back;
         this.headSpot.position.set(v.position.x + s * hz, v.position.y + (inside ? 1.6 : M.headPos.y + 0.25), v.position.z + c * hz);
         // aimed low (≈18 m ahead, at the road) so it lights the street, not the tree canopy
         const reach = inside ? 34 : 18; this.headSpot.target.position.set(v.position.x + s * reach, v.position.y - 0.9, v.position.z + c * reach);

@@ -1644,6 +1644,7 @@ ${brand}
       { label: 'Volumen de la música', type: 'slider', min: 0, max: 1, step: 0.05, get: () => S.musicVolume ?? 1, set: (v) => { S.musicVolume = v; save(); }, format: pct },
       { label: 'Sensibilidad de la cámara', type: 'slider', min: 0.2, max: 3, step: 0.1, get: () => S.mouseSens ?? 1, set: (v) => { S.mouseSens = v; save(); }, format: (v) => v.toFixed(1).replace('.', ',') },
       toggle('Invertir cámara vertical', 'invertY'),
+      { label: 'Conducción', type: 'choice', options: [{ value: 'sim', label: 'Realista' }, { value: 'arcade', label: 'Sencilla' }], get: () => S.driving || 'sim', set: (v) => { S.driving = v; save(); } },
       toggle('Ayuda de vuelo', 'flyAssist', true),
       toggle('Invertir cabeceo al volar', 'invertFly'),
       toggle('Vibración del mando', 'rumble', true),

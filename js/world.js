@@ -1998,7 +1998,7 @@ function patchAtlasMaterial(mat, U, { rm = false, emi = false, reflect = false, 
     const ground = key === 'ground';
     if (ground) Object.assign(sh.uniforms, { uTime: U.uTime, uSunset: U.uSunset, uWet: U.uWet, uRain: U.uRain });
     if (rm) sh.uniforms.uRM = { value: rm };
-    if (emi) Object.assign(sh.uniforms, { uShopMap: U.uShopMap, uShopEmi: U.uShopEmi, uHour: U.uHour });
+    if (emi) Object.assign(sh.uniforms, { uShopMap: U.uShopMap, uShopEmi: U.uShopEmi, uHour: U.uHour, uHole: U.uHole, uHoleN: U.uHoleN });
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute float aTile;\nvarying vec2 vAtUv;\nvarying float vAtTile;')
       .replace('#include <uv_vertex>', '#include <uv_vertex>\nvAtUv = uv; vAtTile = aTile;');
@@ -2010,13 +2010,15 @@ function patchAtlasMaterial(mat, U, { rm = false, emi = false, reflect = false, 
 uniform float uNight; uniform vec3 uSkyZenith; uniform vec3 uSkyHorizon; uniform vec3 uSunDirW; uniform vec3 uSunCol;
 uniform float uLitFrac; uniform float uLitEpoch;
 ${rm ? 'uniform sampler2D uRM;' : ''}
-${emi ? 'uniform sampler2D uShopMap; uniform sampler2D uShopEmi; uniform float uHour;' : ''}
+${emi ? 'uniform sampler2D uShopMap; uniform sampler2D uShopEmi; uniform float uHour; uniform vec4 uHole[12]; uniform int uHoleN;' : ''}
 varying vec2 vAtUv; varying float vAtTile;
 float atHash(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
 const vec2 atCellS = vec2(0.25, ${(1 / rows).toFixed(8)});
 ${ground ? BRINE_FN + WET_FN : ''}
 ${emi ? SHOP_GLSL_FN + FACADE_FN : ''}`)
       .replace('#include <map_fragment>', `
+${emi ? `// real premises (shopfronts.js) stand behind these openings: centre x, z and normal of each one
+if (uHoleN > 0 && vWPos.y < 3.42 && vWPos.y > 0.1) for (int i = 0; i < 12; i++) { if (i >= uHoleN) break; vec2 hd = vWPos.xz - uHole[i].xy; if (abs(dot(hd, uHole[i].zw)) < 0.06 && abs(hd.x * uHole[i].w - hd.y * uHole[i].z) < 1.87) discard; }` : ''}
 // aTile = atlas tile (0-15) + 16 * shop-face seed (shop fronts only)
 float atRaw = floor(vAtTile + 0.5);
 float atI = ${ground ? 'atRaw' : 'mod(atRaw, 16.0)'};
@@ -2468,7 +2470,7 @@ export class World {
       uSunset: { value: 0 }, uWet: { value: 0 }, uRain: { value: 0 }, // from G.gfx.weather; ground, water and facade shaders may read them
       uLitFrac: { value: 0 }, uLitEpoch: { value: 0 },
       // shop fronts: atlas textures, game hour (opening hours) and 1 while day-only street props are out (8:00-21:00)
-      uShopMap: { value: null }, uShopEmi: { value: null }, uHour: { value: 12 }, uDayOpen: { value: 1 },
+      uShopMap: { value: null }, uShopEmi: { value: null }, uHour: { value: 12 }, uHole: { value: Array.from({ length: 12 }, () => new THREE.Vector4()) }, uHoleN: { value: 0 }, uDayOpen: { value: 1 },
       uFarShMat: { value: new THREE.Matrix4() }, uFarShMap: { value: null }, uFarShOn: { value: 0 }, uDynShMat: { value: new THREE.Matrix4() },
       uFarShTexel: { value: new THREE.Vector2(1 / 2048, 1 / 2048) },
       uLampGrid: { value: null }, uLampRect: { value: new THREE.Vector4(BX0, BZ0, 1 / RW, 1 / RH) }, uLampOn: { value: 0 }, uLampCol: { value: new THREE.Color('#ffb066') },
@@ -4146,7 +4148,7 @@ export class World {
       this.pbox(cr[0] - 0.05, 5.6, cr[1] - 0.05, cr[2] + 0.05, 6.0, cr[3] + 0.05, '#e63946');
       this.sbox(cr[0] + 1, 5.1, cr[1] + 1, cr[2] - 1, 5.2, cr[3] - 1, 'white', '#fff8e8');
       for (const [px, pz] of [[cr[0] + 3, cr[1] + 3], [cr[2] - 3, cr[1] + 3], [cr[0] + 3, cr[3] - 3], [cr[2] - 3, cr[3] - 3]]) { this.pbox(px - 0.3, 0, pz - 0.3, px + 0.3, 5.2, pz + 0.3, '#dddddd'); this.collider(px - 0.3, pz - 0.3, px + 0.3, pz + 0.3, 5.2); }
-      for (const s of [-6, 0, 6]) { const px = cx + rx * s, pz = cz + rz * s; this.tpl(this.T.pump, px, 0, pz, rot); this.collider(px - 0.5, pz - 0.5, px + 0.5, pz + 0.5, 1.8); }
+      for (const s of [-6, 0, 6]) { const px = cx + rx * s, pz = cz + rz * s; this.tpl(this.T.pump, px, 0, pz, rot); (this.pumps || (this.pumps = [])).push({ x: px, z: pz }); this.collider(px - 0.5, pz - 0.5, px + 0.5, pz + 0.5, 1.8); }
       const [sx, sz] = this._frontPoint(cr, f, 0.08);
       this.sign('s_gas', sx, 5.7, sz, rot, 6, 1.5);
       const shop = this._placeInLot(lotFront, 18, 10, fr.d - 12);
@@ -5194,14 +5196,15 @@ export class World {
       const u0 = f.uo + [0, 0.5, 0.25, 0.75][fi], rot = FACING[front], nx = Math.sin(rot), nz = Math.cos(rot), [fx, fz] = this._frontPoint(f.r, front, 0), b = byRect.get([f.r[0], f.r[2], f.r[1], f.r[3]].map((v) => v.toFixed(2)).join());
       for (let k = Math.floor(u0 * 4 + 1e-4); k < 4096; k++) {
         const a = (k / 4 - u0) * f.tw; if (a >= L - 0.05) break;
-        const s = shopInfo(f.seeds[fi], k), def = SHOP_CELLS[s.cell]; if (s.cat === 'empty' || !def?.door) continue;
-        const t = a + (def.door === 'l' ? 0.645 : 3.355); if (t - 0.6 < 0 || t + 0.62 > L || f.skip[fi]?.some(([p, q]) => t > p - 0.6 && t < q + 0.6)) continue;
+        const s = shopInfo(f.seeds[fi], k), def = SHOP_CELLS[s.cell], mt = s.cat === 'empty'; if (!mt && !def?.door) continue;
+        const t = a + (mt ? 2 : def.door === 'l' ? 0.645 : 3.355); if (mt && a + 4 > L + 0.05) continue; if (t - 0.6 < 0 || t + 0.62 > L || f.skip[fi]?.some(([p, q]) => t > p - 0.6 && t < q + 0.6)) continue;
         const x = fx + Math.cos(rot) * (t - L / 2), z = fz - Math.sin(rot) * (t - L / 2); seen++; if (!free(x, z, rot) || this.collideCircle(x + nx * 3.6, z + nz * 3.6, 0.3).hit && this.collideCircle(x + nx * 2.6, z + nz * 2.6, 0.3).hit) continue;
         found.push([s, def, x, z]);
       }
       if (b?.front !== front && found.length < seen * 0.5) { const t = FS.shop.tile + 16 * (SHOP_FORCE + 16 + ((f.seeds[fi] * 7) % 8)); for (let v = f.v0 + fi * 4; v < f.v0 + fi * 4 + 4; v++) f.B.tile[v] = t; return; }
       for (const [s, def, x, z] of found) {
-        const q = reg(b, { st: 'shop', cell: s.cell, hours: s.open[1] - s.open[0] === 24 ? null : s.open, w: 0.93 }, x, z, rot); if ([3, 7, 11].some((o) => this.isSidewalk(x + nx * o, z + nz * o))) this._shopFrame(def, x, z, rot, q.y0);
+        if (s.cat === 'empty') { const q = reg(b, { st: 'shop', kind: 'local', name: 'Local vacío', w: 2.6 }, x, z, rot); q.d.bay = 'm'; q.d.band = def.band; continue; }
+        const q = reg(b, { st: 'shop', cell: s.cell, hours: s.open[1] - s.open[0] === 24 ? null : s.open, w: 0.93 }, x, z, rot); q.d.bay = def.door; q.d.band = def.band; if ([3, 7, 11].some((o) => this.isSidewalk(x + nx * o, z + nz * o))) this._shopFrame(def, x, z, rot, q.y0);
       }
     });
     // roof huts: `space` is the street door, `floor` the stop they open on
@@ -5278,7 +5281,7 @@ export class World {
   _shopFrame(def, x, z, rot, y) {
     const F = this._doorFrame(x, z, rot, y), c = _c.set(def.band), l = c.getHSL({}).l, hex = '#' + (l < 0.12 ? c.lerp(new THREE.Color('#8a7a90'), 0.45) : l > 0.4 ? c.multiplyScalar(0.72) : c).getHexString();
     F.box(-0.58, -0.46, 0, 2.2, 0, 0.15, hex); F.box(0.46, 0.58, 0, 2.2, 0, 0.15, hex); F.box(-0.62, 0.62, 2.2, 2.33, 0, 0.24, hex); F.box(-0.42, 0.42, 0, 0.02, 0.18, 0.78, def.band);
-    const s = def.door === 'r' ? -0.36 : 0.36; F.box(s - 0.022, s + 0.022, 0.75, 1.4, 0.02, 0.09, '#f0c660');
+    
   }
 
   // w: the want record; width: metres of shop front the portal replaces (0 = plain wall)
@@ -6331,6 +6334,7 @@ export class World {
       P.restH = K.rest ?? 0.25;
     }
     rec.piece = P;
+    if (!tall && this.G.physics?.ready) { pg.g.computeBoundingBox?.(); const bb = pg.g.boundingBox, h = [(bb.max.x - bb.min.x) / 2, (bb.max.y - bb.min.y) / 2, (bb.max.z - bb.min.z) / 2].map((q) => Math.max(0.06, q * rec.sc)); mesh.userData.hw = h; P.body = this.G.physics.add({ mesh: new THREE.Object3D(), half: h, mass: K.kind === 'bench' ? 34 : K.kind === 'hydrant' || K.kind === 'bollard' ? 45 : 14, e: 0.22, mu: 0.5, x: P.x, y: P.y + 0.12, z: P.z, quat: P.q, vel: [P.vx, P.vy, P.vz], spin: [P.ax.x * P.w, P.ax.y * P.w, P.ax.z * P.w] }); }
     this._pieces.push(P);
     this.group.add(mesh);
     this._placePiece(P);
@@ -6343,7 +6347,7 @@ export class World {
   }
   _dropPiece(P) {
     const i = this._pieces.indexOf(P); if (i >= 0) this._pieces.splice(i, 1);
-    this.group.remove(P.mesh); P.mesh.material.dispose();
+    this.group.remove(P.mesh); P.mesh.material.dispose(); if (P.body) this.G.physics?.remove(P.body);
     if (P.rec.piece === P) P.rec.piece = null;
   }
   _updateProps(dt) {
@@ -6352,7 +6356,8 @@ export class World {
     for (let i = this._pieces.length - 1; i >= 0; i--) {
       const P = this._pieces[i];
       P.t += dt;
-      if (!P.rest) {
+      if (P.body) { const b = P.body; P.x = b.p.x; P.y = b.p.y; P.z = b.p.z; P.q.copy(b.q); this._placePiece(P); if (!b.sleep && P.t > 8) P.t = 8; }
+      else if (!P.rest) {
         const gy = this.groundHeight(P.x, P.z);
         if (P.tall) {
           P.w += (14.7 / Math.max(1, P.L)) * Math.sin(Math.max(P.th, 0.04)) * dt;

@@ -2978,7 +2978,13 @@ export class NPCs {
       Tg[I(KNEEL, 0)] = 0.1 + r[0] * 0.35; Tg[I(KNEER, 0)] = 0.1 + r[3] * 0.35;
       Tg[I(ANKL, 0)] = 0.35; Tg[I(ANKR, 0)] = 0.35;
       Tg[I(HEAD, 1)] = (r[5] - 0.5) * 1.3; Tg[I(HEAD, 0)] = (p.rx > 0 ? 0.2 : -0.1);
-      if (fl > 0) {
+      const L = p.limp || (p.limp = new Float32Array(16)), B = p.body || {}, h = Math.min(dt, 0.04), aP = clamp(((B.pv || 0) - (L[14] || 0)) / Math.max(h, 0.005), -60, 60), aV = clamp(((B.vy || 0) - (L[15] || 0)) / Math.max(h, 0.005), -40, 40); L[14] = B.pv || 0; L[15] = B.vy || 0;
+      if (B.rest < 0.5 || B.air) { // gravity, the tumble and the knocks swing each joint; its anatomy stops it
+        const LIMB = [[SHL, 1, -2.6, 1.2], [SHR, 1, -2.6, 1.2], [ELL, 0.7, -2.2, -0.05], [ELR, 0.7, -2.2, -0.05], [HIPL, 0.9, -1.7, 0.6], [HIPR, 0.9, -1.7, 0.6], [KNEEL, 0.6, 0.05, 2.2]];
+        for (let i = 0; i < 7; i++) { const [j, len, lo, hi] = LIMB[i], q = Tg[I(j, 0)]; let a = L[i] || q, w = L[i + 7] || 0; w += ((-11 * Math.sin(a + (p.rx || 0) * (i < 2 || i === 4 || i === 5 ? 1 : 0.4)) - aP * 0.22 * (1 + r[i % 6] * 0.5) - aV * 0.05 * (i & 1 ? 1 : 0.7)) / len + (q - a) * 5 * (1 - (B.air ? 1 : 0)) - w * (B.air ? 1.1 : 4.5)) * h; a += w * h; if (a < lo) { a = lo; w *= -0.25; } else if (a > hi) { a = hi; w *= -0.25; } L[i] = a; L[i + 7] = clamp(w, -16, 16); Tg[I(j, 0)] = a; }
+        Tg[I(KNEER, 0)] = clamp(L[6] * 0.8 + 0.2, 0.05, 2.2); lam = 30;
+      }
+      if (fl > 9) {
         const tt = t * 1.0;
         Tg[I(SHL, 0)] = lerp(Tg[I(SHL, 0)], Math.sin(tt * 11) * 1.4, fl); Tg[I(SHR, 0)] = lerp(Tg[I(SHR, 0)], Math.sin(tt * 11 + 2) * 1.4, fl);
         Tg[I(SHL, 2)] = lerp(Tg[I(SHL, 2)], 1.5 + Math.sin(tt * 9) * 0.6, fl); Tg[I(SHR, 2)] = lerp(Tg[I(SHR, 2)], -1.5 - Math.sin(tt * 9 + 1) * 0.6, fl);
@@ -2987,7 +2993,7 @@ export class NPCs {
         Tg[I(KNEEL, 0)] = lerp(Tg[I(KNEEL, 0)], 0.7 + Math.sin(tt * 10) * 0.5, fl); Tg[I(KNEER, 0)] = lerp(Tg[I(KNEER, 0)], 0.7 + Math.sin(tt * 10 + 1) * 0.5, fl);
         Tg[I(SPINE, 0)] = Math.sin(tt * 6) * 0.3 * fl;
         lam = 20;
-      } else lam = 5;
+      } else if (lam !== 30) lam = 5;
     } else if (st === 'dying') {
       const k = p.dying || 0;
       Tg[I(KNEEL, 0)] = 1.3 * k; Tg[I(KNEER, 0)] = 1.2 * k; Tg[I(HIPL, 0)] = -0.7 * k; Tg[I(HIPR, 0)] = -0.6 * k;

@@ -15,8 +15,12 @@ import { Audio } from './audio.js';
 import { Gfx } from './gfx.js';
 import { Aircraft } from './aircraft.js';
 import { Boats } from './boats.js';
+import { Physics } from './physics.js';
 import { Interiors } from './interiors.js';
 import { Club } from './club.js';
+import { Shopfronts } from './shopfronts.js';
+import { Vida } from './vida.js';
+import { Story3 } from './story3.js';
 import { Story2 } from './story2.js';
 import { Intro } from './intro.js';
 
@@ -143,19 +147,23 @@ async function boot(hotData) {
     ['vehicles', Vehicles, 'Llenando las calles de coches'],
     ['aircraft', Aircraft, 'Revisando los motores'],
     ['boats', Boats, 'Soltando amarras'],
+    ['physics', Physics, 'Afinando la gravedad'],
     ['npcs', NPCs, 'Sacando a la gente a pasear'],
     ['police', Police, 'Avisando a la policía'],
     ['combat', Combat, 'Cargando armas'],
     ['interiors', Interiors, 'Abriendo las puertas'],
     ['club', Club, 'Encendiendo los neones'],
+    ['fronts', Shopfronts, 'Levantando las persianas'],
     ['missions', Missions, 'Escribiendo la historia'],
     ['story2', Story2, 'Atando cabos'],
+    ['story3', Story3, 'Deshaciendo la maleta'],
     ['intro', Intro, 'Ensayando la entrada'],
     ['hud', HUD, 'Pintando la interfaz'],
     ['audio', Audio, 'Afinando la radio'],
+    ['vida', Vida, 'Poniendo el calendario'],
   ];
   // systems added in v2: absent from old saves, so loading or resetting always calls their deserialize({})
-  const V2 = ['gfx', 'aircraft', 'interiors', 'club', 'story2', 'intro'];
+  const V2 = ['gfx', 'aircraft', 'interiors', 'club', 'story2', 'vida', 'story3', 'intro'];
   const systems = [];
   for (const [key, Cls] of order) {
     try { G[key] = new Cls(G); systems.push(key); }
@@ -425,7 +433,7 @@ async function boot(hotData) {
 
   // ---- loop ----
   const clock = new THREE.Clock();
-  const simOrder = ['world', 'player', 'vehicles', 'aircraft', 'boats', 'npcs', 'police', 'combat', 'interiors', 'club', 'missions', 'story2', 'intro'];
+  const simOrder = ['world', 'player', 'vehicles', 'aircraft', 'boats', 'physics', 'npcs', 'police', 'combat', 'interiors', 'club', 'fronts', 'missions', 'story2', 'vida', 'story3', 'intro'];
   const alwaysOrder = ['cameraRig', 'gfx', 'hud', 'audio'];
   let fpsAcc = 0, fpsN = 0;
   G.fps = 60;

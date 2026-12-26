@@ -10,15 +10,15 @@ Juegas como **Telmo Varela**, un conductor de fugas que vuelve a Puerto Palmera 
 
 **[▶ Ver el tráiler (91 s, 1080p)](https://ferx-tech.github.io/Ciudad-Sol-Rojo/media/trailer.mp4)**: todo lo que se ve son imágenes reales del juego, con música original. Cómo se hizo: [`trailer/`](trailer/STORYBOARD.md). Es de la versión 1: el protagonista ha cambiado de nombre y de ropa desde entonces.
 
-## Qué incluye (versión 2.0)
-- **Ciudad ampliada** hacia el sur: Las Salinas y el Aeropuerto Punta Garza, además de playa, puerto, centro y barrio art déco, con ciclo de día y noche y lluvia.
-- **Interiores:** casas, pisos, tiendas, oficinas, hotel, hospital, comisaría y torres con ascensor hasta la azotea.
-- **Vehículos por tierra, mar y aire:** coches con cabina completa, suspensión por rueda, abolladuras y arañazos donde te golpean; aviones, helicópteros y paracaídas; lancha, moto de agua y barco de pesca.
-- **La Medusa Eléctrica**, un club nocturno con espectáculos, barra, DJ y juego de baile.
-- **17 misiones de historia** en dos actos y 8 encargos especiales, más conchas doradas, saltos, carrera y repartos.
+## Qué incluye (versión 3.0)
+- **Locales de verdad:** los escaparates cercanos ya no son dibujos. Detrás del cristal está la tienda en 3D, y se entra andando, sin pulsar nada. Se abren unas 8.000 puertas, incluidos los locales vacíos.
+- **Físicas:** agarre distinto en seco, mojado, hierba y arena, reparto de peso al frenar y acelerar, suspensión por rueda, pinchazos, abolladuras y piezas que se sueltan. Los objetos de la calle se empujan, se cogen, se lanzan y se cargan en la camioneta.
+- **Simulación:** hambre, sueño, gasolina, calendario con alquiler, móvil, taxis, mudanzas y negocios propios en los locales que compres.
+- **Historia:** un comienzo jugable, 22 misiones en tres actos con decisiones que se recuerdan, 8 encargos y un diario.
+- **Vehículos por tierra, mar y aire:** 12 tipos de coche y moto con cabina completa, entre ellos la camioneta Dromedario 4x4 y el descapotable Levante Spider; aviones, helicópteros, paracaídas, lancha, moto de agua y pesquero.
+- **La ciudad:** centro, barrio art déco, playa, puerto, Las Salinas y el Aeropuerto Punta Garza, con día, noche y lluvia, y el club La Medusa Eléctrica.
 - Peatones que reaccionan, una banda rival (Los Tiburones) y policía con nivel de búsqueda de 0 a 5.
-- Radar, mapa, pausa, ajustes de calidad, mando y controles táctiles.
-- Todo el sonido se sintetiza con WebAudio, incluidas las emisoras de radio originales.
+- Mando, controles táctiles y ajustes de calidad. Todo el sonido se sintetiza con WebAudio.
 
 ## Cómo jugar
 No necesita compilación. Sirve la carpeta con cualquier servidor estático y abre `index.html`:
@@ -44,7 +44,9 @@ Tras la primera carga, el juego también funciona sin conexión, porque el servi
 | Correr | Shift |
 | Saltar / freno de mano | Espacio |
 | Entrar o salir de un vehículo, subir a un barco | F |
-| Abrir puertas, usar ascensores y objetos, hablar | G |
+| Usar ascensores y objetos, hablar, coger cosas (clic para lanzarlas), repostar | G |
+| Abrir puertas | Andar hacia ellas (o G) |
+| Móvil: diario, coche, trabajos, negocios, llamadas | N |
 | Cambiar de cámara (incluye la vista interior) | C |
 | Apuntar / disparar | Botón derecho / botón izquierdo |
 | Cambiar de arma | Rueda, Q/E o 1–6 |
@@ -63,5 +65,6 @@ También funciona con mando y con controles táctiles.
 - `js/main.js` — arranque, bucle de juego y guardado
 - `js/world.js`, `camera.js`, `player.js`, `vehicles.js`, `npcs.js`, `police.js`, `combat.js`, `missions.js`, `hud.js`, `audio.js` — sistemas del juego
 - `js/aircraft.js`, `boats.js`, `carmodels.js`, `interiors.js`, `club.js`, `story2.js`, `intro.js`, `gfx.js`, `layout.js` — novedades de la versión 2
+- `js/physics.js`, `shopfronts.js`, `vida.js`, `story3.js` — novedades de la versión 3
 - `DESIGN.md`, `DESIGN-V2.md` — contrato de diseño entre módulos
 - `test/smoke.mjs` — prueba automática con Playwright (`npm i three@0.160.0` y luego `node test/smoke.mjs --scenario all --steps 6`)

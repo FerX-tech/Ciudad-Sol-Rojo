@@ -985,6 +985,8 @@ const ENGINE_PROFILES = {
   compact: { mult: 1.05, idle: 850, max: 6800, vmax: 42, lope: 0.05, sub: 0.3, cut: 380, gain: 0.8 },
   taxi: { mult: 0.92, idle: 800, max: 6200, vmax: 45, lope: 0.08, sub: 0.45, cut: 350, gain: 0.85 },
   police: { mult: 0.7, idle: 780, max: 6600, vmax: 55, lope: 0.25, sub: 0.6, cut: 400, gain: 1.05 },
+  pickup: { mult: 0.55, idle: 680, max: 4800, vmax: 45, lope: 0.22, sub: 0.75, cut: 320, gain: 1.05, diesel: true },
+  spider: { mult: 1.12, idle: 900, max: 7600, vmax: 54, lope: 0.1, sub: 0.32, cut: 480, gain: 0.95 },
   van: { mult: 0.6, idle: 700, max: 4600, vmax: 37, lope: 0.12, sub: 0.6, cut: 300, gain: 0.95 },
   truck: { mult: 0.42, idle: 600, max: 3200, vmax: 30, lope: 0.2, sub: 0.8, cut: 260, gain: 1.1, diesel: true },
   bike: { mult: 1.5, idle: 1200, max: 11000, vmax: 52, lope: 0.15, sub: 0.2, cut: 700, gain: 0.85 },

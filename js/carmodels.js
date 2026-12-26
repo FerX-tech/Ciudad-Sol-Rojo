@@ -593,7 +593,7 @@ function buildCar(s, hi) {
     for (const h of holesF) if (!h.flush && (hi || h.kind !== 'grille')) { for (const e of [h.u0, h.u1]) { for (const x of [...f]) if (x > 0 && Math.abs(x - e) < (hi ? 0.055 : 0.16) && !holesF.some((q) => q.u0 === x || q.u1 === x)) f.delete(x); f.add(e); } }
     addU([...f].sort((a, b) => a - b));
     const zs = [];
-    const brk = [sh.cF, sh.cR, zA, zD]; if (s.zExtra) brk.push(...s.zExtra);
+    const brk = [sh.cF, sh.cR, zA, zD, ...(s.bed || [])]; if (s.zExtra) brk.push(...s.zExtra);
     for (const z of brk) if (z <= sh.cF && z >= sh.cR && !sh.inArch(z)) zs.push({ z });
     for (const a of sh.arches) {
       const n = hi ? 12 : 6; zs.push({ z: a.z + a.r, k: 1 }); zs.push({ z: a.z - a.r, k: -1 });
@@ -629,7 +629,7 @@ function buildCar(s, hi) {
     const f = uA < 1, a = f ? uA : 3 - uB, b = f ? uB : 3 - uA; if (uA >= 1 && uB <= 2) return false;
     return (f ? holesF : holesR).some((h) => !h.flush && a >= h.u0 - 1e-6 && b <= h.u1 + 1e-6 && y0j >= h.j0 && y0j < h.j1);
   };
-  const paint = rgb('#ffffff'), openCab = (i) => { const a = pts[i][topStart][2], b = pts[i + 1][topStart][2]; return a <= zA + 1e-4 && b >= zD - 1e-4; };
+  const paint = rgb('#ffffff'), openCab = (i) => { const a = pts[i][topStart][2], b = pts[i + 1][topStart][2]; return a <= zA + 1e-4 && b >= zD - 1e-4 || !!s.bed && a <= s.bed[0] + 1e-4 && b >= s.bed[1] - 1e-4; };
   P.body.grid(pts, { sym: true, ao: hi ? ao : (p) => (0.62 + 0.38 * smoothstep(yLow - 0.05, yLow + 0.25, p[1])), col: (i, j) => {
     if (j < nw) return hi && inHole(cols[i].u, cols[i + 1].u, rows[j]) ? null : s.two && rows[j] < s.two.j ? rgb(s.two.hex) : paint;
     if (j >= topStart && openCab(i)) return null;
@@ -701,7 +701,7 @@ function buildCar(s, hi) {
     const kind = (i, j) => {
       const a = con[i], b = con[i + 1], q = Q[j];
       if (c.roof) { const r = c.roof(a, b, q, Q[j + 1]); if (r) return r; }
-      const seg = a.s === b.s ? a.s : 1, open = q <= qE + 1e-6;
+      const seg = a.s === b.s ? a.s : 1, open = q <= qE + 1e-6; if (s.open && seg !== 0) return 'none';
       if (seg === 0) return !open ? (q > 0.98 ? 'body' : hi ? 'ink' : 'body') : 'glass';
       if (seg === 2) { if (c.noRear) return 'body'; const f0 = c.rg0 ?? 0, f1 = c.rg1 ?? 1; if (a.f >= f0 - 1e-6 && b.f <= f1 + 1e-6) return !open ? (q > 0.98 ? 'body' : hi ? 'ink' : 'body') : 'glass'; }
       return 'body';
@@ -716,12 +716,12 @@ function buildCar(s, hi) {
     const { topAt, sill } = wins; ctx.wins = wins; ctx.con = con;
     const frame = con.map((k) => [k.z, k.y]); const nb = hi ? 6 : 2; for (let i = 1; i < nb; i++) { const z = zD + (zA - zD) * i / nb; frame.push([z, cab.yb(z) - 0.004]); }
     const mb = P.body.mark, mg = P.glass.mark, mt = P.trim.mark;
-    sidePanel(P.body, cab, frame, wins, 0, c.sideHex || c.hex || '#ffffff');
-    for (const w of wins) {
+    if (!s.open) sidePanel(P.body, cab, frame, wins, 0, c.sideHex || c.hex || '#ffffff');
+    if (!s.open) for (const w of wins) {
       sidePanel(P.glass, cab, w, [], hi ? -0.012 : -0.004, '#ffffff');
       if (hi) { ring(P.trim, cab, w, offsetPoly(w, c.frameW ?? 0.013), 0.0025, c.frameHex || TRIM); reveal(P.trim, cab, w, 0.0025, -0.03, '#0a0a0b'); }
     }
-    if (hi) for (const [a, b] of c.pillars || []) { // gloss black B pillar between two windows
+    if (hi && !s.open) for (const [a, b] of c.pillars || []) { // gloss black B pillar between two windows
       const poly = [[a, sill(a)], [a, topAt(a)], [b, topAt(b)], [b, sill(b)]]; sidePanel(P.trim, cab, poly, [], 0.0035, INK);
     }
     P.body.mirror(mb); P.glass.mirror(mg); P.trim.mirror(mt);
@@ -730,7 +730,7 @@ function buildCar(s, hi) {
 
   // headliner: the roof is a single skin, so its inside needs a surface of its own
   {
-    const S = hi ? P.inner : P.trim, m = S.mark, q = hi ? [0.93, 0.5, 0] : [0.93, 0], seg = con.filter((k, i) => k.s === 1 && (hi || i % 2 === 0)), glassRoof = !!s.cab.roof && !s.cab.hex;
+    const S = hi ? P.inner : P.trim, m = S.mark, q = hi ? [0.93, 0.5, 0] : [0.93, 0], seg = con.filter((k, i) => k.s === 1 && (hi || i % 2 === 0)), glassRoof = !!s.cab.roof && !s.cab.hex || s.open;
     if (!glassRoof) S.grid(seg.map((k) => q.map((x) => cab.T(k, x, 0.035))), { hex: s.headHex || '#4a4744', flip: true });
     S.mirror(m);
   }
@@ -768,7 +768,7 @@ function buildCar(s, hi) {
     seat: { x: st[0], y: st[1], z: st[2] }, pass: { x: -st[0], y: st[1], z: st[2] },
     rearPass: s.rearSeat ? { x: -st[0], y: s.rearSeat[1] - 0.2, z: s.rearSeat[0] + 0.25 } : null,
     headPos: F.head, tailPos: F.tail, engine: F.engine, indF: F.indF, indR: F.indR,
-    wb: s.wbMeta || s.wb, rimColor: s.rimColor || '#c8cdd2', occScale: s.occScale || 1, wheelStyle: s.wheelStyle || 'multi',
+    wb: s.wbMeta || s.wb, rimColor: s.rimColor || '#c8cdd2', occScale: s.occScale || 1, open: !!s.open, wheelStyle: s.wheelStyle || 'multi',
   } };
 }
 
@@ -1184,6 +1184,52 @@ CAR_SPECS.suv = {
     else { for (const x of [0.71, -0.71]) sBeam(T, x, y, 0.5, x, y, -1.9, 0.04, 0.04, '#141518'); sBox(T, 0, y + 0.03, 0.56, 1.2, 0.09, 0.07, '#111214'); }
   },
 };
+// Dromedario: working pickup. Square shoulders, three slots under a flat bonnet, an open bed you can load
+CAR_SPECS.pickup = {
+  L: 5.34, W: 1.98, H: 1.84, clr: 0.36, wr: 0.41, ww: 0.28, wb: 3.24, ax: 0.12, gap: 0.08, cF: 2.2, cR: -2.24, nF: 5, nR: 9, r: 0.04, flare: 0.04, flareW: 0.14, archTrim: 0.06,
+  nose: [[0.36, 2.46], [0.46, 2.55], [0.7, 2.58], [0.98, 2.56], [1.08, 2.51]], tail: [[0.38, -2.6], [0.55, -2.63], [1.0, -2.63], [1.1, -2.61]],
+  plan: [[-2.66, 0.985], [-1.5, 1], [1.5, 1], [2.6, 0.955]], sec: [[0, 0.93], [0.25, 0.965], [0.55, 0.99], [0.74, 1], [0.8, 0.985], [1, 0.965]],
+  edge: [[-2.66, 1.13], [-0.7, 1.13], [-0.6, 1.12], [1.4, 1.12], [2.2, 1.1], [2.58, 1.04]], crown: [[-2.6, 0], [0, 0.01], [1.5, 0.045], [2.2, 0.03], [2.5, 0]], sv: [0.1, 0.22, 0.38, 0.56, 0.73, 0.79, 0.9],
+  fy: [0.44, 0.55, 0.66, 0.74, 0.79, 0.95, 0.985], ry: [0.44, 0.54, 0.66, 0.78, 0.86, 1.04, 1.08], lo: [2, 4, 6],
+  front: [{ kind: 'led', x0: 0.66, x1: 0.93, j0: 4, j1: 6, d: 0.05, lens: [0.25, 0.7], r: 0.05, wall: '#0e0f11', back: '#16181b' }, { kind: 'grille', x0: 0, x1: 0.6, j0: 4, j1: 6, d: 0.08, bars: 2, barHex: '#2b2e32', barT: 0.3 }, { kind: 'grille', u0: 0, u1: 0.55, j0: 2, j1: 3, d: 0.06, bars: 3 }],
+  rear: [{ kind: 'tail', x0: 0.84, x1: 0.95, j0: 3, j1: 7, d: 0.03, sig: 'stack', rev: [0.1, 0.9, 0.05, 0.24], ind: [0.1, 0.9, 0.28, 0.48] }],
+  cab: { A: [1.5], B: [0.94, 1.78], C: [-0.5, 1.78], D: [-0.66], w1: 0.85, pA: 0.06, pC: 0.1, windows: [[0.06, 1.42], [-0.44, -0.04]], pillars: [[-0.04, 0.06]], arch: 0.02, bowF: 0.1, bowR: 0.02, rB: 0.1, rC: 0.08, cBlend: 0.1, tum: 1.3, rg0: 0.12, rg1: 0.7, crown: 0.03 },
+  bed: [-0.8, -2.52],
+  det: { doors: [[1.24, 0.0, { y: 0.14 }], [-0.03, -0.56, { lean: 0, y: 0.14 }]], handles: [[0.14, 0.98, 0.2]], handleHex: '#17181a', hood: [2.42, 0.86], fuel: [-1.0, 0.98, 0.08], mirror: { black: true, w: 0.2, h: 0.22 }, sillH: 0.12, badgeF: null },
+  seat: [0.42, 0.74, 0.12], zBack: -0.6, plates: { f: 0.5, r: 0.55, fo: 0.09, ro: 0.09 }, marks: { engine: { z: 2.0, y: 1.14 } }, rimColor: '#8d8478', wheelStyle: 'offroad', innerHex: '#2b2824', seatHex: '#5a4630',
+  extra(c) {
+    const { P, hi } = c, T = P.trim, B = P.body; barBumper(c, true, 0.52, 0.22, PLASTIC, 0.085); barBumper(c, false, 0.52, 0.18, '#a7adb2', 0.085);
+    // load bed: ribbed floor, inner walls, cab wall, tailgate, black rail round the edge
+    const z0 = -0.8, z1 = -2.52, zc = (z0 + z1) / 2, d = z0 - z1, w = 0.85, y = 0.74, t = 1.13; sBox(T, 0, y - 0.03, zc, w * 2, 0.06, d, '#33363a'); if (hi) for (let i = -4; i <= 4; i++) sBox(T, i * 0.18, y + 0.012, zc, 0.06, 0.025, d - 0.06, '#26282b');
+    for (const s of [1, -1]) { sBox(B, s * (w + 0.02), (y + t) / 2, zc, 0.05, t - y, d, '#d8d8d8'); sBox(T, s * (w + 0.045), t + 0.012, zc, 0.13, 0.035, d + 0.06, '#141518'); if (hi) sPill(B, s * (w - 0.1), y + 0.13, -1.5, 0.24, 0.26, 0.96, 0.06, '#c9c9c9'); }
+    sBox(B, 0, (y + t) / 2, z0 + 0.02, w * 2, t - y, 0.05, '#d8d8d8'); sBox(B, 0, (y + t) / 2, z1 - 0.02, w * 2, t - y, 0.05, '#d8d8d8'); sBox(T, 0, t + 0.012, z1 - 0.03, w * 2 + 0.2, 0.035, 0.1, '#141518');
+    // roll hoop with two work lamps
+    if (hi) { sTube(T, [[0.82, t, -0.9], [0.78, 1.7, -0.92], [0.66, 1.86, -0.92], [-0.66, 1.86, -0.92], [-0.78, 1.7, -0.92], [-0.82, t, -0.9]], 0.035, 8, '#16171a'); for (const s of [1, -1]) { sTube(T, [[s * 0.8, 1.6, -0.92], [s * 0.84, t, -1.7]], 0.026, 6, '#16171a'); sPill(T, s * 0.34, 1.94, -0.9, 0.22, 0.12, 0.08, 0.02, '#111214'); sPill(P.head, s * 0.34, 1.94, -0.855, 0.18, 0.08, 0.012, 0.012, '#8d8878'); } }
+    else { sBeam(T, 0.8, t, -0.9, 0.7, 1.86, -0.92, 0.06, 0.06, '#16171a'); sBeam(T, -0.8, t, -0.9, -0.7, 1.86, -0.92, 0.06, 0.06, '#16171a'); sBox(T, 0, 1.86, -0.92, 1.45, 0.07, 0.07, '#16171a'); }
+    const m = T.mark; if (hi) sTube(T, [[0.92, 0.4, 1.0], [1.0, 0.36, 0.88], [1.0, 0.36, -0.5], [0.92, 0.4, -0.62]], 0.034, 6, '#1a1b1e'); T.mirror(m);
+  },
+};
+// Levante: small open two-seater. One wave runs from the round lamps over the doors and rises behind the seats
+CAR_SPECS.spider = {
+  L: 4.12, W: 1.8, H: 1.2, clr: 0.16, wr: 0.33, ww: 0.24, wb: 2.46, ax: 0.08, gap: 0.05, cF: 1.6, cR: -1.6, nF: 2.4, nR: 3, r: 0.06, flare: 0.05, flareW: 0.3, blend: 0.7, open: true,
+  nose: [[0.17, 1.95], [0.26, 2.03], [0.4, 2.06], [0.52, 2.02], [0.62, 1.92]], tail: [[0.2, -1.95], [0.36, -2.04], [0.58, -2.06], [0.74, -2.02], [0.82, -1.95]],
+  plan: [[-2.07, 0.93], [-1.3, 1], [-0.4, 0.955], [0.4, 0.94], [1.2, 0.985], [2.07, 0.92]], sec: [[0, 0.92], [0.25, 0.95], [0.5, 0.97], [0.72, 1], [0.82, 0.99], [1, 0.93]],
+  edge: [[-2.07, 0.76], [-1.6, 0.85], [-1.15, 0.885], [-0.7, 0.83], [0.1, 0.765], [0.8, 0.79], [1.25, 0.815], [1.65, 0.72], [2.07, 0.55]], crown: [[-2, 0], [-1.5, 0.02], [0.9, 0.05], [1.3, 0.03], [1.7, 0.03], [2.0, 0]], sv: [0.12, 0.28, 0.46, 0.62, 0.76, 0.83, 0.92],
+  fy: [0.2, 0.265, 0.33, [0.37, 0.41], [0.39, 0.46], [0.43, 0.53], [0.45, 0.56]], ry: [0.27, 0.36, 0.45, 0.54, 0.6, 0.675, 0.71], lo: [2, 5],
+  front: [{ kind: 'round', make: ringLamp, x0: 0.52, x1: 0.8, j0: 4, j1: 6, d: 0.05, back: '#0e0f11' }, { kind: 'grille', u0: 0, u1: 0.42, j0: 1, j1: 3, d: 0.09, bars: 1, barHex: '#c4cad0', frame: CHROME, frameW: 0.012 }],
+  rear: [{ kind: 'tail', u0: 0.5, u1: 0.84, j0: 4, j1: 6, d: 0.03, sig: 'loop' }],
+  cab: { A: [0.82], B: [0.3, 1.18], C: [-0.62, 1.18], D: [-0.98], w1: 0.62, pA: 0.045, pC: 0.12, windows: [[-0.55, 0.72]], arch: 0.02, bowF: 0.22, bowR: 0.05, rB: 0.16, rC: 0.2, tum: 1.1, crown: 0.03, ins: 0.04 },
+  det: { doors: [[0.66, -0.52, { lean: 0, y: 0.14 }]], handles: [[-0.36, 0.7]], hood: [1.8, 0.78, 0.5], badgeR: 0.66, badgeF: null, mirror: { dx: 0.16, dy: 0.04, w: 0.17, h: 0.1 }, sillH: 0.08, fuel: [-1.25, 0.76, 0.06], trunk: [-1.9, 0.76] },
+  seat: [0.36, 0.3, -0.3], lowSeat: true, plates: { f: 0.24, r: 0.42, fo: 0.02 }, marks: { engine: { z: 1.4, y: 0.8 } }, rimColor: '#d5dade', wheelStyle: 'multi', occScale: 0.92, innerHex: '#7a3f28', seatHex: '#a85a36',
+  extra(c) {
+    const { P, hi } = c, T = P.trim, B = P.body; valance(c, 1, 0.045, 0.1);
+    // twin humps behind the seats, each with its hoop, and the rolled hood between them
+    for (const s of [1, -1]) { sPill(B, s * 0.36, 0.89, -1.06, 0.42, 0.2, 0.62, 0.09, '#ffffff', 0.1); if (hi) sTube(T, [[s * 0.36 + 0.16, 0.9, -0.84], [s * 0.36 + 0.13, 1.09, -0.86], [s * 0.36, 1.14, -0.865], [s * 0.36 - 0.13, 1.09, -0.86], [s * 0.36 - 0.16, 0.9, -0.84]], 0.022, 8, '#c4cad0'); else sBox(T, s * 0.36, 1.1, -0.86, 0.3, 0.05, 0.05, '#c4cad0'); }
+    sPill(T, 0, 0.86, -1.02, 0.26, 0.12, 0.36, 0.05, '#3a2a24');
+    // windscreen pillars: without a roof they stand alone
+    if (hi) { const q = c.con.filter((k) => k.s === 0), m = T.mark, a = c.cab.T(q[0], 1), b = c.cab.T(q[q.length - 1], 1); sTube(T, [[a[0], a[1], a[2]], [b[0], b[1], b[2]]], 0.02, 6, '#c4cad0'); T.mirror(m); sTube(T, [[b[0], b[1], b[2]], [0, c.cab.T(q[q.length - 1], 0)[1] + 0.012, c.cab.T(q[q.length - 1], 0)[2]], [-b[0], b[1], b[2]]], 0.018, 6, '#c4cad0'); exhaust(T, 0.42, 0.26, -2.0, 0.045); exhaust(T, -0.42, 0.26, -2.0, 0.045); }
+  },
+};
 CAR_SPECS.suv_police = Object.assign({}, CAR_SPECS.suv, { H: 2.02, police: true, rimColor: '#3a3d42', wheelStyle: 'offroad' });
 function ringLamp({ P, hi }, o) {
   const p0 = o.at(o.u0, 0.5), p1 = o.at(o.u1, 0.5), p = [(p0[0] + p1[0]) / 2 - 0.012, p0[1], o.at(o.u0, 0.5, 0.012)[2]], n = [0, 0, 1], q = [p[0] + 0.0, p[1], p[2]];
@@ -1585,10 +1631,10 @@ function carCabin(K) {
   // ---- roof lining, pillars, visors, mirror
   {
     const hc = rgb(C.head), Q = [1, 0.9, 0.6, 0], glass = (i, j) => { const a = con2[i], b = con2[i + 1], q = Q[j], r = s.cab.roof?.(a, b, q, Q[j + 1]); if (r === 'glass') return true; if (a.s === 0 && b.s === 0) return q <= 0.9; if (a.s === 2 && b.s === 2 && !s.cab.noRear && r !== 'body') return q <= 0.9 && a.f >= (s.cab.rg0 ?? 0) - 1e-6 && b.f <= (s.cab.rg1 ?? 1) + 1e-6; return false; };
-    const m = S.mark; S.grid(con2.map((k) => Q.map((q) => cab.T(k, q, 0.03))), { sym: true, flip: true, col: (i, j) => (glass(i, j) ? null : con2[i].s === 0 ? rgb(C.dash) : hc) });
-    const hi = windowPolys(cab, con, s.cab, 2), frame = con.map((k) => [k.z, k.y]); for (let i = 1; i < 6; i++) { const z = lerp(cab.D[0], zA, i / 6); frame.push([z, cab.yb(z) - 0.004]); } sidePanel(S, cab, frame, hi, -0.03, C.head, -1); S.mirror(m);
+    const m = S.mark; S.grid(con2.map((k) => Q.map((q) => cab.T(k, q, 0.03))), { sym: true, flip: true, col: (i, j) => (glass(i, j) || s.open && con2[i + 1].s !== 0 ? null : con2[i].s === 0 ? rgb(C.dash) : hc) });
+    const hi = windowPolys(cab, con, s.cab, 2), frame = con.map((k) => [k.z, k.y]); for (let i = 1; i < 6; i++) { const z = lerp(cab.D[0], zA, i / 6); frame.push([z, cab.yb(z) - 0.004]); } if (!s.open) sidePanel(S, cab, frame, hi, -0.03, C.head, -1); S.mirror(m);
     const w0 = con.filter((k) => k.s === 0), r0 = con.filter((k) => k.s === 1);
-    for (const k of [1, -1]) { const p = cab.T(r0[2], 0.5 * k, 0.055); sPill(S, p[0], p[1] - 0.012, p[2] - 0.05, 0.34, 0.02, 0.15, 0.008, C.head, 0.12); sBox(S, p[0] - k * 0.1, p[1] - 0.024, p[2] - 0.05, 0.05, 0.003, 0.1, '#17181a', 0.12); }
+    if (!s.open) for (const k of [1, -1]) { const p = cab.T(r0[2], 0.5 * k, 0.055); sPill(S, p[0], p[1] - 0.012, p[2] - 0.05, 0.34, 0.02, 0.15, 0.008, C.head, 0.12); sBox(S, p[0] - k * 0.1, p[1] - 0.024, p[2] - 0.05, 0.05, 0.003, 0.1, '#17181a', 0.12); }
     if (!key.startsWith('van')) { const p = cab.T(w0[w0.length - 1], 0, 0.02), my = Math.min(p[1] - 0.035, E[1] + 0.2), mz = p[2] - 0.06; const M = [0, my, mz], ma = Math.atan2(E[0], mz - E[2]) * 0.55; sBeam(S, 0, my, mz + 0.01, p[0], p[1] + 0.01, p[2] + 0.01, 0.018, 0.018, '#17181a'); sPill(S, ...M, 0.25, 0.066, 0.026, 0.018, '#17181a', 0.05, -ma); const n = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(0.05, -ma, 0, 'YXZ')); sPill(H, M[0] + n.x * 0.0135, M[1] + n.y * 0.0135, M[2] + n.z * 0.0135, 0.236, 0.054, 0.002, 0.014, '#30353a', 0.05, -ma);
       { const e = new THREE.Euler(0.05, -ma, 0, 'YXZ'), ux = new THREE.Vector3(-1, 0, 0).applyEuler(e).toArray(), uy = new THREE.Vector3(0, 1, 0).applyEuler(e).toArray(); quad([M[0] + n.x * 0.0162, M[1] + n.y * 0.0162, M[2] + n.z * 0.0162], ux, uy, 0.226, 0.0475, SCR.mirror); } // painted by vehicles.js _mirror
       if (C.toy && TOYS[C.toy] && (C.toy === 'dados' || C.toy === 'palmera')) TOYS[C.toy](K, -0.015, my - 0.03, mz - 0.01); }
@@ -1634,6 +1680,8 @@ const CABINS = {
   suv: { style: 'block', eye: [0.42, 1.42, 0.05], wheel: [0.42, 1.14, 0.56, 0.19, 0.45], dash: '#2a2b2a', lower: '#4a4238', seat: '#6a5a45', seam: '#c98a3a', head: '#a9a294', accent: '#8a8f94', dial: 'white', max: 220, rmax: 6, spokes: 4, vents: 'round', shift: 'two', radio: 'screen', grab: true, toy: 'brujula' },
   van: { style: 'block', eye: [0.45, 1.56, 1.13], wheel: [0.45, 1.24, 1.55, 0.2, 0.72], dash: '#33363a', lower: '#24272a', seat: '#33383f', seam: '#6f7a86', head: '#a5a6a4', accent: '#3f444a', dial: 'white', max: 180, rmax: 5, spokes: 2, vents: 'slot', shift: 'dash', radio: 'slim', clip: true, floor: 0.52 },
   truck: { style: 'block', eye: [0.55, 2.2, 2.93], wheel: [0.55, 1.86, 3.28, 0.235, 0.95], dash: '#3a332c', lower: '#262320', seat: '#5a3b2c', seam: '#c9a27a', head: '#8c7d6a', accent: '#6b3d20', dial: 'amber', max: 140, rmax: 3, spokes: 2, vents: 'round', shift: 'long', radio: 'knobs', cb: true, pennants: true, floor: 1.12, toy: 'dados' },
+  pickup: { style: 'block', eye: [0.42, 1.44, 0.17], wheel: [0.42, 1.16, 0.68, 0.19, 0.45], dash: '#3a2f26', lower: '#4a4238', seat: '#8a5f3c', seam: '#c98a3a', head: '#a9a294', accent: '#8a8f94', dial: 'white', max: 220, rmax: 6, spokes: 4, vents: 'round', shift: 'two', radio: 'screen', grab: true, toy: 'brujula' },
+  spider: { style: 'plank', eye: [0.36, 0.98, -0.24], wheel: [0.36, 0.77, 0.27, 0.178, 0.38], dash: '#1a1614', lower: '#7a3f28', seat: '#a85a36', seam: '#b3122e', head: '#1f1b19', accent: '#6b3d20', dial: 'cream', max: 240, rmax: 7, spokes: 3, holes: true, wood: true, vents: 'round', shift: 'ball', radio: 'knobs', toy: 'dados', bucket: true },
   bike: { style: 'bike', eye: [0, 1.46, -0.2], wheel: [0, 1.045, 0.36, 0.33, 0.35], dial: 'race', max: 240, rmax: 11 },
 };
 const cabinOf = (key) => CABINS[key] || CABINS[{ suv_police: 'suv', van_pollo: 'van', truck_mango: 'truck', truck_faro: 'truck' }[key]] || CABINS.sedan;
@@ -1773,7 +1821,7 @@ export function buildModel(key) {
   const pose = cockpitPose(key, N); M.eye = pose.eye; M.wheelPos = pose.wheel;
   return M;
 }
-export const MODEL_KEYS = ['compact', 'sedan', 'taxi', 'sports', 'muscle', 'police', 'suv', 'suv_police', 'van', 'van_pollo', 'truck_mango', 'truck_faro', 'bike'];
+export const MODEL_KEYS = ['compact', 'sedan', 'taxi', 'sports', 'muscle', 'police', 'suv', 'suv_police', 'van', 'van_pollo', 'truck_mango', 'truck_faro', 'bike', 'pickup', 'spider'];
 
 // One draw for every lamp of a model: `mat` (MeshBasicMaterial, vertexColors) multiplies each lamp by its own per-instance level.
 // Levels used by v1: head 2.6 on / 0.75 off; tail 3.4 braking / 1.25 lit / 0.42 off; rev 2.6 / 0.25; indicators 3.2 / 0.45; sirens 4.5 / 0.35.

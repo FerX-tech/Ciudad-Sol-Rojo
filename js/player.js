@@ -1049,6 +1049,10 @@ export class Player {
       this.object.rotation.y = this.heading;
     }
     this._animate(dt);
+    if (this.holding && this.model.parent === this.object) { // both hands under what he carries
+      const h = G.physics?.held, J = this.J, w = h ? Math.min(0.26, h.h[0] + 0.02) : 0.2; this.object.updateMatrixWorld(true);
+      for (const q of [1, -1]) { _v1.set(q * w, 1.02, 0.34); this.object.localToWorld(_v1); this._solveArm(q > 0 ? J.lSh : J.rSh, q > 0 ? J.lEl : J.rEl, 0.29, 0.265, _v1, q * 0.35, 1, q > 0 ? 'l' : 'r'); }
+    }
     // pavements are drawn 15 cm above the physics floor: the figure goes up with them, not the body
     if (this.model.parent === this.object) {
       const W = G.world, r = !W?.space && !this.swimming && this.position.y < 0.1 && W?._rast ? W._rast(this.position.x, this.position.z) : 0, up = this.grounded && (r === 2 || r === 7 && this.position.x < 402) ? 0.15 : 0;
@@ -1242,7 +1246,7 @@ export class Player {
     if (ml > 1e-4) { mx /= ml; mz /= ml; }
 
     if (canControl && (input.pressed?.('CapsLock') || input.pressed?.('AltLeft'))) this.walkMode = !this.walkMode;
-    const sprintHeld = canControl && input.held?.('sprint');
+    const sprintHeld = canControl && !this.tired && !this.holding && input.held?.('sprint');
     let maxSpeed = RUN;
     if (this.walkMode || (mag > 0 && mag < 0.45)) maxSpeed = WALK;
     if (sprintHeld && !this.isAiming) maxSpeed = SPRINT;
