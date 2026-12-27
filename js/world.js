@@ -2585,7 +2585,7 @@ function southTemplates(cyl, boxG) {
 // ---------------------------------------------------------------------------------------------
 const ms0 = (G) => G.q?.shadows || 2048;
 // what isla.js may use of this file (it never imports it: that would be a cycle)
-const ISLA_KIT = { THREE, Template, M4, FS, PAL, FACING, M_GROUND, M_BUILD, M_PROP, M_FOL, M_SIGN, M_PROPBIG, M_RELIEF, G_ASPH, G_ROAD, G_MAIN, G_ZEBRA, G_PAVER, G_CURB, G_GRASS, G_SAND, T_ROOF_GRAVEL, T_ROOF_CONC, T_ROOF_TERRA, WATER_Y };
+const ISLA_KIT = { THREE, Template, M4, FS, PAL, FACING, M_GROUND, M_BUILD, M_PROP, M_FOL, M_SIGN, M_PROPBIG, M_RELIEF, G_ASPH, G_ROAD, G_MAIN, G_ZEBRA, G_PAVER, G_CURB, G_GRASS, G_SAND, T_ROOF_GRAVEL, T_ROOF_CONC, T_ROOF_TERRA, WATER_Y, CURB: CURB_H };
 export class World {
   constructor(G) {
     this.G = G;
@@ -2702,7 +2702,7 @@ export class World {
     }
     this.nodes = nodes;
     this.edges = edges;
-    this.roads = edges.map((e) => ({ ax: e.a.x, az: e.a.z, bx: e.b.x, bz: e.b.z, width: e.width, name: e.name, axis: e.axis, a: e.a.id, b: e.b.id }));
+    this.roads = edges.map((e) => ({ ax: e.a.x, az: e.a.z, bx: e.b.x, bz: e.b.z, width: e.width, name: e.name, lim: e.lim, axis: e.axis, a: e.a.id, b: e.b.id }));
 
     // blocks (grid cells not in zones) + zones
     const blocks = [];
@@ -3252,7 +3252,7 @@ export class World {
         }
       }
     }
-    for (const [a, b, c, d] of [[-600, -335, -570, -325], [-600, -315, -570, -305], [-600, 305, -570, 315], [-600, 325, -570, 335], [-600, 704, -570, 710], [-600, 730, -570, 733], [-14, -600, -5, -570], [5, -600, 14, -570], [304, -600, 310, -570], [330, -600, 336, -570], [-600, -600, -570, -570], [376, -600, 392, -570]]) this.gq(G_GRASS, a, b, c, d, 0, 8);
+    for (const [a, b, c, d] of [[-600, -335, -570, -325], [-600, -315, -570, -305], [-600, 305, -570, 315], [-600, 325, -570, 335], [-600, 704, -570, 706], [-14, -600, -5, -570], [5, -600, 14, -570], [304, -600, 306, -570], [334, -600, 336, -570], [-600, -600, -570, -570], [376, -600, 392, -570]]) this.gq(G_GRASS, a, b, c, d, 0, 8);
     for (const n of this.nodes) if (!n.campo) this.gq(G_ASPH, n.x - n.wx / 2, n.z - n.wz / 2, n.x + n.wx / 2, n.z + n.wz / 2, Y, 8);
   }
   _roadQuad(axis, line, hw, s0, s1, tile, y, tileLen, zebra = false) {
@@ -6932,7 +6932,7 @@ transformed.xz += vec2(0.8, 0.45) * gV * 0.045 * gK * gY * gY; transformed += ve
   streetName(x, z) { const i = this.roadAt(x, z); return i >= 0 ? this.roads[i].name : null; }
   districtName(x, z) {
     if (this.inAirport(x, z)) return AIRPORT.name;
-    if ((x < CX0 || z < CZ0) && x < 380) return z > 830 ? 'Las Salinas' : campo.NAME;
+    if ((x < CX0 || z < CZ0) && x < 380) return z > 830 ? 'Las Salinas' : campo.district(x, z);
     if (x > 600 && z > CAYO.rect[2] - 60 && z < CAYO.rect[3] + 60) return CAYO.name;
     if (x > PROM_X1 && z > QUAY_Z) return 'Playa Coral';
     if (x > PROM_X0 && z <= QUAY_Z) return 'Puerto de Carga';

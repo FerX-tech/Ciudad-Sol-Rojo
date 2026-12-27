@@ -1,17 +1,26 @@
 // SOL ROJO v4: life on the road. Toll of the motorway, tow of the air behind a lorry, wind on the viaduct, hot tyres of a long bend, laps on the Aldana track.
 //   v.draft 0..1 (air drag it is spared: vehicles.js reads it)   ·   v.gust m/s2 to the side (the same)   ·   ruta.best: best lap in seconds
 import { clamp, smoothstep } from './util.js';
-import { PEAJE, LAKE } from './campo.js';
+import { PEAJE, LAKE, limitAt } from './campo.js';
 import { trackLine } from './story5.js';
 
+const limitY = (G, v) => G.world.terrainHeight(v.position.x, v.position.z) + 6;
 export class Ruta {
   constructor(G) { this.G = G; this.best = 0; this.lap = null; this.side = 0; this.wind = 0; this.paid = 0; this.seen = {}; this.t = 0; }
   init() {
     const G = this.G; try { const b = JSON.parse(localStorage.getItem('solrojo.pista.v1') || 'null'); if (b > 5) this.best = b; } catch (e) { /* no record */ }
     this.T = trackLine(G.world); G.events.on('game:new', () => { this.lap = null; this.paid = 0; });
   }
+  // the limit of the country road one is on, as a round sign next to the speedometer; no limit = the grey sign with the bars
+  _limit(v) {
+    const G = this.G, L = v && !v.ext && !v.air && !v.boat && !G.world.space && G.state.phase === 'playing' && !G.cinematic && v.position.y < limitY(G, v) ? limitAt(v.position.x, v.position.z) : null, k = L ? L.kmh : null; let e = this.el;
+    if (!e) { if (k === null) return; e = this.el = document.createElement('div'); e.id = 'sr-limit'; e.className = 'sr-hide-dead sr-hide-cut'; e.style.cssText = 'position:absolute;width:52px;height:52px;border-radius:50%;box-sizing:border-box;display:none;align-items:center;justify-content:center;font:800 21px "Barlow Condensed","Arial Narrow",sans-serif;color:#17191c;background:#f7f6f2;box-shadow:0 2px 10px rgba(0,0,0,.45);pointer-events:none'; (document.getElementById('sr-game') || document.body).appendChild(e); }
+    if (k !== this.limK) { const was = this.limK; this.limK = k; e.style.display = k === null ? 'none' : 'flex'; if (k === 0) { e.style.border = '3px solid #6d7378'; e.style.background = 'linear-gradient(135deg,#f7f6f2 0 40%,#17191c 40% 43%,#f7f6f2 43% 47%,#17191c 47% 50%,#f7f6f2 50% 54%,#17191c 54% 57%,#f7f6f2 57%)'; e.textContent = ''; } else if (k) { e.style.border = '6px solid #c9202b'; e.style.background = '#f7f6f2'; e.textContent = k; }
+      if (k === 0 && !this.seen.free) { this.seen.free = 1; G.hud?.help?.('{Tramo sin límite}: aquí corres lo que quieras. Deja libre el carril izquierdo', 5200); } void was; }
+    if (k) { const over = Math.abs(v.speed) * 3.6 > k * 1.1; e.style.transform = over && this.t % 0.6 < 0.3 ? 'scale(1.12)' : ''; }
+  }
   update(dt) {
-    const G = this.G, P = G.player, v = P?.vehicle; this.t += dt; if (!v || v.ext || G.world.space) { this.lap = null; this.side = 0; return; } const x = v.position.x, z = v.position.z, sp = Math.abs(v.speed);
+    const G = this.G, P = G.player, v = P?.vehicle; this.t += dt; this._limit(v); if (!v || v.ext || G.world.space) { this.lap = null; this.side = 0; return; } const x = v.position.x, z = v.position.z, sp = Math.abs(v.speed);
     // ---- the hole in the air behind something tall: less drag, and a pull that is felt when leaving it
     let k = 0; if (sp > 17) { const s = Math.sin(v.heading), c = Math.cos(v.heading); for (const o of G.vehicles.list) { if (o === v || o === v.trailer || o.distP > 60) continue; const dx = o.position.x - x, dz = o.position.z - z, f = dx * s + dz * c - (o.length + v.length) / 2; if (f < 0.4 || f > 34 || Math.abs(dx * c - dz * s) > 1.7 || Math.cos(o.heading - v.heading) < 0.9 || Math.abs(o.speed) < 12) continue; k = Math.max(k, clamp((o.width * o.height) / 5.4, 0.35, 1) * (1 - f / 36)); } }
     v.draft = (v.draft || 0) + (k * smoothstep(17, 28, sp) - (v.draft || 0)) * Math.min(1, dt * 2.5); if (v.draft > 0.45 && !this.seen.draft) { this.seen.draft = 1; G.hud?.help?.('{Rebufo}: detrás de otro coche el aire frena menos. Coge velocidad y sal a adelantar', 4600); }
@@ -21,7 +30,7 @@ export class Ruta {
     if (v.gust && !v.airborne) { const q = v.gust * dt; v.position.x += Math.cos(v.heading) * q * 0.22; v.position.z -= Math.sin(v.heading) * q * 0.22; v.heading += q * 0.004; }
     if (on && sp > 15 && !this.seen.wind) { this.seen.wind = 1; G.hud?.help?.('Viento lateral en el viaducto: {las dos manos}. A menos velocidad empuja menos', 4600); }
     // ---- toll: read as the car goes under the frame
-    const s = Math.sign(z - PEAJE.z); if (Math.abs(x - PEAJE.x) < 13 && Math.abs(z - PEAJE.z) < 30) { if (this.side && s && s !== this.side && this.t - (this.tollT ?? -99) > 6) this._toll(v, sp); this.side = s || this.side; } else this.side = 0;
+    const s = Math.sign(z - PEAJE.z); if (Math.abs(x - PEAJE.x) < 17 && Math.abs(z - PEAJE.z) < 30) { if (this.side && s && s !== this.side && this.t - (this.tollT ?? -99) > 6) this._toll(v, sp); this.side = s || this.side; } else this.side = 0;
     this._laps(dt, v, x, z);
   }
   _toll(v, sp) {

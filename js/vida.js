@@ -212,7 +212,7 @@ export class Vida {
   // ------------------------------------------------------------------ speed cameras: grey boxes that anybody can see, on nine straight avenues
   _radar(v, sp, dt) {
     if (sp < 12) return; const p = v.position, P = this.papers; for (const r of this.radars || []) {
-      const a = r.axis === 'z' ? p.z - r.z : p.x - r.x, o = r.axis === 'z' ? p.x - r.x : p.z - r.z; if (Math.abs(a) > Math.max(2.2, sp * dt) || Math.abs(o) > r.w + 1 || this.G.time.t - r.t < 25 || p.y > 3) continue; r.t = this.G.time.t;
+      const a = r.axis === 'z' ? p.z - r.z : p.x - r.x, o = r.axis === 'z' ? p.x - r.x : p.z - r.z; if (Math.abs(a) > Math.max(2.2, sp * dt) || Math.abs(o) > r.w + 1 || this.G.time.t - r.t < 25 || p.y > (r.y || 0) + 3) continue; r.t = this.G.time.t;
       const kmh = Math.round(sp * 3.6), k = kmh / r.kmh, mine = v.homeCar || v.vkey, G = this.G, wild = G.police?.wanted > 0; if (k > 1.1) { G.hud?.flash?.('rgba(255,255,255,.55)'); G.audio?.play?.('ui', { pitch: 2.2, volume: 0.7 }); }
       if (!mine) { if (k > 1.1 && !wild) G.hud?.notify?.(`Radar: ${kmh} km/h. La multa le llegará al dueño del coche`, 3200); return; }
       if (wild || this.day === P.last && P.today >= 2) return; if (this.day !== P.last) { P.last = this.day; P.today = 0; }
@@ -336,7 +336,7 @@ export class Vida {
       const xa = axis === 'z' ? line : along, za = axis === 'z' ? along : line, road = W.roads?.find((r) => r.axis === axis && Math.abs((axis === 'z' ? r.ax : r.az) - line) < 1 && along >= Math.min(axis === 'z' ? r.az : r.ax, axis === 'z' ? r.bz : r.bx) && along <= Math.max(axis === 'z' ? r.az : r.ax, axis === 'z' ? r.bz : r.bx)); if (!road) continue; let px = 0, pz = 0, k = 0;
       for (const d of [0, 3, -3, 6, -6, 9, -9, 13, -13]) { px = axis === 'z' ? line + w + 0.95 : along + d; pz = axis === 'z' ? along + d : line + w + 0.95; k = d; if (!W.collideAt?.(px, pz, 0.6, 0).hit) break; }
       const y = W.groundHeightAt?.(px, pz) || 0; R.m = turn(px, y, pz, axis === 'z' ? 0 : HP); R.col('#5d6a70').box(-0.06, 0, -0.06, 0.06, 2.35, 0.06).box(-0.16, 0, -0.16, 0.16, 0.12, 0.16).col('#c3cacb').box(-0.24, 1.05, -0.2, 0.24, 1.8, 0.2).col(RED).box(-0.245, 1.05, -0.205, 0.245, 1.14, 0.205).col('#10181b').box(-0.12, 1.38, -0.215, 0.12, 1.62, 0.215); R.col('#ffffff'); const q = kmh > 100 ? L120 : L80; for (const s of [1, -1]) { R.quad([-0.36 * s, 2.2, 0.075 * s], [0.36 * s, 2.2, 0.075 * s], [0.36 * s, 2.92, 0.075 * s], [-0.36 * s, 2.92, 0.075 * s], q); R.quad([-0.22 * s, 1.84, 0.075 * s], [0.22 * s, 1.84, 0.075 * s], [0.22 * s, 1.98, 0.075 * s], [-0.22 * s, 1.98, 0.075 * s], RA); } R.col('#8b979b').box(-0.37, 2.19, -0.06, 0.37, 2.93, 0.06); R.m = null;
-      col(px - 0.18, pz - 0.18, px + 0.18, pz + 0.18, y + 2.9); this.radars.push({ axis, x: axis === 'z' ? line : along + k, z: axis === 'z' ? along + k : line, w, kmh, name: road.name, t: -99 });
+      col(px - 0.18, pz - 0.18, px + 0.18, pz + 0.18, y + 2.9); this.radars.push({ axis, x: axis === 'z' ? line : along + k, z: axis === 'z' ? along + k : line, w, kmh, y, name: road.name, t: -99 });
     }
     const m = this.radMesh = R.mesh(this.mat); m.castShadow = true; m.name = 'radares'; (W.group || G.scene).add(m); W.addColliders?.(cols); this.stockCars = []; this.sold = { e: 0, L: [] };
   }

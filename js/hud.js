@@ -1188,6 +1188,9 @@ body[data-phase=title] #sr-page.on,body[data-phase=paused] #sr-page.on{transform
 /* touch: the small dashboard goes under the radar */
 #hud.touch #sr-dash,#hud.touch #sr-dash.on{right:auto;bottom:auto;left:var(--pad);top:calc(var(--pad) + var(--rs) + 24px);width:max(var(--rs),156px)}
 body.sr-shopon #sr-dash{opacity:0!important}
+#sr-limit{right:calc(var(--pad) + 430px*var(--dk,1) - 66px);bottom:calc(var(--pad) + 172px*var(--dk,1) + 4px)}
+#hud.touch #sr-limit{right:auto;bottom:auto;left:calc(var(--pad) + max(var(--rs),156px) + 10px);top:calc(var(--pad) + var(--rs) + 24px)}
+body.sr-shopon #sr-limit{opacity:0}
 @media (min-width:761px){#hud.touch #sr-prompt{bottom:calc(var(--pad) + var(--objH,0px) + 60px)}}
 @media (max-width:760px){#hud.touch #sr-prompt,#hud.touch.subon #sr-prompt{bottom:calc(var(--pad) + 224px + var(--objH,0px))}
  #hud.touch #sr-help,#hud.touch #sr-notes{top:calc(var(--pad) + var(--rs) + 104px)}#hud.touch #sr-notes.below{top:calc(var(--pad) + var(--rs) + 112px + var(--helpH,0px))}}

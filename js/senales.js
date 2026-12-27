@@ -2,7 +2,7 @@
 // Everything is drawn here: one picture (atlas) for the faces, a few posts for the shapes. Faces share one material and are merged by squares of the map;
 // posts go with the other small props, so a car knocks a sign down and it comes back later like any lamp or bin.
 import * as THREE from 'three';
-import { ways as campoWays, TUNNEL } from './campo.js';
+import { ways as campoWays, TUNNEL, PEAJE } from './campo.js';
 const inTunnel = (x, z) => Math.abs(z - TUNNEL.z) < 40 && x > TUNNEL.x0 - 25 && x < TUNNEL.x1 + 25;
 import { CAYO, AIRPORT } from './layout.js';
 import { ways } from './isla.js';
@@ -51,7 +51,7 @@ const SHAPE = { // outline in -1..1, as many corners as its post
 };
 const SIGNS = {
   stop: ['octo', 'STOP'], ceda: ['ceda'], prioridad: ['rombo'], prohibido: ['circ', 'no'], noaparcar: ['circ', 'na'], noparar: ['circ', 'np'],
-  l30: ['circ', 30], l40: ['circ', 40], l50: ['circ', 50], l80: ['circ', 80], l120: ['circ', 120], fin: ['circ', 'fin'], noadelantar: ['circ', 'x', 'coches'], nogiro: ['circ', 'x', 'giro'], nocamion: ['circ', 'x', 'camion'], nonadar: ['circ', 'x', 'nada'], noperro: ['circ', 'x', 'perro'], recto: ['circ', 'b', 'recto'], derecha: ['circ', 'b', 'derecha'],
+  l30: ['circ', 30], l40: ['circ', 40], l50: ['circ', 50], l70: ['circ', 70], l60: ['circ', 60], l80: ['circ', 80], l100: ['circ', 100], l130: ['circ', 130], l120: ['circ', 120], fin: ['circ', 'fin'], noadelantar: ['circ', 'x', 'coches'], nogiro: ['circ', 'x', 'giro'], nocamion: ['circ', 'x', 'camion'], nonadar: ['circ', 'x', 'nada'], noperro: ['circ', 'x', 'perro'], recto: ['circ', 'b', 'recto'], derecha: ['circ', 'b', 'derecha'],
   ...Object.fromEntries(['exclama', 'curvaD', 'curvaI', 'curvas', 'baja', 'ninos', 'obras', 'viento', 'piedras', 'cabra', 'muelle', 'avion', 'badén', 'resbala', 'luces', 'cruce', 'estrecha'].map((k) => ['t_' + k, ['tri', k === 'obras' ? 'y' : 'w', k]])),
   peatones: ['cuad', 'paso'], hospital: ['cuad', 'b', 'h'], parking: ['cuad', 'b', 'p'], info: ['cuad', 'b', 'i'], taxis: ['cuad', 'b', 'taxi'], gasolina: ['cuad', 'b', 'surtidor'], taller: ['cuad', 'b', 'llave'], camping: ['cuad', 'b', 'tienda'], mirador: ['cuad', 'b', 'foto'], playa: ['cuad', 'b', 'sombrilla'], barco: ['cuad', 'b', 'barco'], radar: ['cuad', 'radar'], chevron: ['cuad', 'chev'], sirena: ['cuad', 'm', 'sirena'],
 };
@@ -61,7 +61,7 @@ const DEST = {
   centro: ['Centro', BLUE, 'torres', 'downtown'], playa: ['Playa Coral', BROWN, 'sombrilla', 'beach'], puerto: ['Puerto de Carga', BLUE, 'grua', 'port'], aeropuerto: ['Aeropuerto', BLUE, 'avion', 'terminal'], salinas: ['Las Salinas', BLUE, 'sal', 'salinas'], isla: ['Isla Candela', BROWN, 'sirena', { x: 470, z: CAYO.bridgeZ }], hospital: ['Hospital', RED, 'h', 'hospital'], policia: ['Comisaría', BLUE, 'policia', 'policeStation'],
   altamira: ['Altamira', BLUE, 'casas', 'villas'], parque: ['Parque Laguna', BROWN, 'arbol', 'park'], muelle: ['Muelle del Sol', BROWN, 'barco', 'pier'], taller: ['Taller Quintana', BLUE, 'llave', 'garage'], oeste: ['Autopista Oeste', GREEN, 'autopista', { x: -560, z: 0 }], norte: ['Autopista Norte', GREEN, 'autopista', { x: 0, z: -560 }],
   pueblo: ['Pueblo Blanco', BLUE, 'casas', 'pueblo'], puertoIsla: ['Puerto', BLUE, 'barco', 'puertoIsla'], faro: ['Faro', BROWN, 'faro', 'faro'], camping: ['Camping', BROWN, 'tienda', 'camping'], cala: ['La Cala', BROWN, 'sombrilla', 'bar'], vinas: ['Las Viñas', BROWN, 'uva', { x: 856, z: 450 }], ciudad: ['Puerto Palmera', BLUE, 'torres', { x: 560, z: CAYO.bridgeZ }],
-  almendros: ['Los Almendros', BLUE, 'surtidor', 'areaServicio'], aldana: ['Pista Aldana', BROWN, 'autopista', 'pista'], masia: ['Masía Quintana', BROWN, 'uva', 'masia'],
+  almendros: ['Los Almendros', BLUE, 'surtidor', 'areaServicio'], aldana: ['Pista Aldana', BROWN, 'autopista', 'pista'], masia: ['Masía Quintana', BROWN, 'uva', 'masia'], penaluz: ['Peñaluz', BLUE, 'casas', 'penaluz'], trigalejo: ['Trigalejo', BLUE, 'casas', 'trigalejo'],
 };
 const BIGS = { puente: ['PUENTE DE LAS SIRENAS', BROWN, 'sirena'], bienvenida: ['PUERTO PALMERA', BLUE, 'torres'] };
 
@@ -191,16 +191,18 @@ export function signs(W, K) {
     const ex = { 'Camino de las Viñas': ['t_cabra', 't_curvas'], 'Paseo de la Cala': ['playa', 'camping', 't_cabra', 't_curvas', 'mirador', 't_piedras'], 'Bajada del Puerto': ['t_muelle', 'peatones', 'barco'] }[w.name] || ['t_piedras', 't_curvas', 't_cabra', 't_viento', 'mirador']; ex.forEach((id, k) => { const d = w.len * (k + 0.7) / (ex.length + 0.4); side(id, d, k % 2 === 1); if (w.len > 150) side(ex[(k + 1) % ex.length], d + 22, k % 2 === 0); });
   }
   // ---- La Comarca: gantries and limits on the motorway, warnings on the country roads
-  T.portico = new Template(); for (const u of [-1, 1]) T.portico.add(new THREE.BoxGeometry(0.34, 7.6, 0.34), M4(u * 12.3, 3.8, 0), POST); for (const y of [6.1, 7.4]) T.portico.add(new THREE.BoxGeometry(24.6, 0.16, 0.16), M4(0, y, 0), POST); for (let u = -11; u <= 11; u += 2) T.portico.add(new THREE.BoxGeometry(0.1, 1.3, 0.1), M4(u, 6.75, 0), POST);
-  const cids = [...ids, 'almendros', 'aldana', 'masia'];
+  T.portico = new Template(); for (const u of [-1, 1]) T.portico.add(new THREE.BoxGeometry(0.34, 7.6, 0.34), M4(u * 16.4, 3.8, 0), POST); for (const y of [6.1, 7.4]) T.portico.add(new THREE.BoxGeometry(32.8, 0.16, 0.16), M4(0, y, 0), POST); for (let u = -15; u <= 15; u += 2) T.portico.add(new THREE.BoxGeometry(0.1, 1.3, 0.1), M4(u, 6.75, 0), POST);
+  const cids = [...ids, 'almendros', 'aldana', 'masia', 'penaluz', 'trigalejo'];
   for (const w of campoWays()) {
-    if (w.k !== 'auto' && w.k !== 'road') continue; const auto = w.k === 'auto', Q = w.pts, S = w.s, n = Q.length, off = auto ? 12.2 : w.hw + w.sh + 0.6, idx = (d) => { let i = 0; while (i < n - 2 && S[i + 1] < d) i++; return i; }, dirAt = (i) => Math.atan2(Q[Math.min(n - 1, i + 1)][0] - Q[Math.max(0, i - 1)][0], Q[Math.min(n - 1, i + 1)][1] - Q[Math.max(0, i - 1)][1]);
+    if (w.k !== 'auto' && w.k !== 'road') continue; const auto = w.k === 'auto', Q = w.pts, S = w.s, n = Q.length, off = auto ? 16.5 : w.hw + w.sh + 0.6, idx = (d) => { let i = 0; while (i < n - 2 && S[i + 1] < d) i++; return i; }, dirAt = (i) => Math.atan2(Q[Math.min(n - 1, i + 1)][0] - Q[Math.max(0, i - 1)][0], Q[Math.min(n - 1, i + 1)][1] - Q[Math.max(0, i - 1)][1]);
     const side = (id, d, back) => { for (const k of [0, 4, -4, 9, -9]) { if (d + k < 12 || d + k > w.len - 12) continue; const i = idx(d + k), h = dirAt(i) + (back ? PI : 0), x = Q[i][0] - Math.cos(h) * off, z = Q[i][1] + Math.sin(h) * off; if (sign(id, x, z, h + PI)) return true; } return false; };
-    const L = auto ? ['l120', 'radar', 't_viento', 'noparar', 't_cruce', 'l120', 't_curvas', 'gasolina'] : ['l80', 't_curvas', 't_cabra', 'noadelantar', 't_piedras', 'l50'], gap = auto ? 105 : 62; for (let d = 26, k = 0; d < w.len - 20; d += gap, k++) { if (L[k % L.length] !== 'radar') side(L[k % L.length], d, false); const e = L[(k + 3) % L.length]; if (e !== 'radar') side(e, d + gap * 0.5, true); }
+    // the limit of each stretch, where it begins and again on the way, in both directions
+    (w.lim || []).forEach(([s0, k], i) => { const s1 = w.lim[i + 1]?.[0] ?? w.len, id = k ? 'l' + k : 'fin'; for (let d = s0 + (i ? 3 : 32); d < s1 - 12; d += 240) side(id, d, false); for (let d = s1 - (w.lim[i + 1] ? 3 : 32); d > s0 + 12; d -= 240) side(id, d, true); });
+    const L = auto ? ['t_cruce', 'noparar', 't_viento', 'gasolina', 't_curvas', 'chevron'] : w.len < 150 ? ['peatones', 't_ninos'] : ['t_curvas', 't_cabra', 'noadelantar', 't_piedras'], gap = auto ? 90 : 62; for (let d = 26, k = 0; d < w.len - 20; d += gap, k++) { if (L[k % L.length] !== 'radar') side(L[k % L.length], d, false); const e = L[(k + 3) % L.length]; if (e !== 'radar') side(e, d + gap * 0.5, true); }
     side(auto ? 't_cruce' : 'ceda', w.len - (auto ? 70 : 24), false); side(auto ? 't_cruce' : 'ceda', auto ? 70 : 24, true);
-    if (!auto) continue; for (const d of w.len > 900 ? [150, w.len / 2, w.len - 150] : [w.len * 0.3]) { const i = idx(d), [x, z] = Q[i], y = W.terrainHeight(x, z); if (W._rast(x, z) !== 1 || inTunnel(x, z)) continue; const h0 = dirAt(i); W.tpl(T.portico, x, y, z, h0);
-      for (const u of [-1, 1]) { const px = x + Math.cos(h0) * 12.3 * u, pz = z - Math.sin(h0) * 12.3 * u; W.collider(px - 0.25, pz - 0.25, px + 0.25, pz + 0.25, y + 7.6, { y0: y - 1 }); }
-      for (const b of [0, PI]) { const h = h0 + b, cx = x - Math.cos(h) * 5.6, cz = z + Math.sin(h) * 5.6, X = x + Math.sin(h) * 200, Z = z + Math.cos(h) * 200; exits(X, Z, h, cids, 3, (e) => e === 'rec').concat(exits(X, Z, h, cids, 1, (e) => e !== 'rec')).slice(0, 3).forEach(([id, e], j) => { const Y = y + 7.5 - j * 0.78; face(null, 'f_' + e + tone[DEST[id][1]], cx, Y, cz, h + PI, e === 'izq' ? -2.2 : 2.2, 0.74, 0.74, 0.2); face(null, 'd_' + id, cx, Y, cz, h + PI, e === 'izq' ? 0.44 : -0.44, 4.4, 0.74, 0.2); }); } }
+    if (!auto) continue; for (let d = w.len < 200 ? w.len * 0.5 : 130; d < w.len - 50; d += 230) { const i = idx(d), [x, z] = Q[i], y = W.terrainHeight(x, z); if (W._rast(x, z) !== 1 || inTunnel(x, z) || Math.hypot(x - PEAJE.x, z - PEAJE.z) < 45) continue; const h0 = dirAt(i); W.tpl(T.portico, x, y, z, h0);
+      for (const u of [-1, 1]) { const px = x + Math.cos(h0) * 16.4 * u, pz = z - Math.sin(h0) * 16.4 * u; W.collider(px - 0.25, pz - 0.25, px + 0.25, pz + 0.25, y + 7.6, { y0: y - 1 }); }
+      for (const b of [0, PI]) { const h = h0 + b, cx = x - Math.cos(h) * 7.6, cz = z + Math.sin(h) * 7.6, X = x + Math.sin(h) * 200, Z = z + Math.cos(h) * 200; exits(X, Z, h, cids, 3, (e) => e === 'rec').concat(exits(X, Z, h, cids, 1, (e) => e !== 'rec')).slice(0, 3).forEach(([id, e], j) => { const Y = y + 7.5 - j * 0.78; face(null, 'f_' + e + tone[DEST[id][1]], cx, Y, cz, h + PI, e === 'izq' ? -2.2 : 2.2, 0.74, 0.74, 0.2); face(null, 'd_' + id, cx, Y, cz, h + PI, e === 'izq' ? 0.44 : -0.44, 4.4, 0.74, 0.2); }); } }
   }
   const isl = ['pueblo', 'puertoIsla', 'faro', 'camping', 'cala', 'vinas', 'ciudad']; for (const [x, z, h] of [[724.4, BR + 6.5, HP], [711.5, BR + 12, PI], [708.5, BR - 13, 0], [809, 514.6, HP], [823.4, 501, -HP], [807.4, 497, 0], [815.4, 381, PI], [829.5, 365.4, -HP]]) for (const k of [0, 2, -2, 4]) { const X = x + (Math.abs(Math.sin(h)) > 0.5 ? k : 0), Z = z + (Math.abs(Math.cos(h)) > 0.5 ? k : 0); if (panel(exits(X, Z, h, isl, 4, () => true), X, Z, h + PI)) break; }
   if (low) void 0; W.signCount = count; return count;

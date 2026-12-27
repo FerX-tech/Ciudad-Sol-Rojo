@@ -278,7 +278,7 @@ class Skids {
 // ----------------------------------------------------------------------------- Vehicles
 // what stands in for a type whose model is missing, and the cars that take a tow bar when the models do not say
 const LEFT_AS = ['name', 'model', 'health', 'fuel', 'trip', 'hot', 'dmgZ', 'dents', 'dentList', 'bent', 'flat', 'pull', 'off', 'headBroken', 'tailBroken', 'glassBroken'];
-const HEAVY = new Set(['truck', 'tortuga']), TOWERS = new Set(['sedan', 'nomada', 'suv', 'pickup', 'van', 'caracola', 'albatros', 'taxi']);
+const HEAVY = new Set(['truck', 'tortuga']), TOWERS_SLOW = new Set(['van', 'albatros', 'caracola']), TOWERS = new Set(['sedan', 'nomada', 'suv', 'pickup', 'van', 'caracola', 'albatros', 'taxi']);
 // springs per type: k stiffness, c damping, soft = how much the body leans (weight transfer)
 const SUSP = {
   sedan: { k: 120, c: 9, soft: 1.3 }, compact: { k: 135, c: 9, soft: 1.35 }, sports: { k: 210, c: 17, soft: 0.8 }, muscle: { k: 105, c: 7.5, soft: 1.6 }, taxi: { k: 100, c: 7.5, soft: 1.5 },
@@ -601,7 +601,7 @@ export class Vehicles {
       bornT: this.t,
     };
     v.ai.cruise = 12;
-    v.ai.lane = Math.random() < 0.5 ? 0 : 1;
+    v.ai.lane = v.ai.home = Math.random() < 0.72 ? 2 : 1; // counted from the median: people keep to the right
     v.ai.aggr = 0.85 + Math.random() * 0.3;
     if (opts.speed) { v.velocity.set(Math.sin(heading) * opts.speed, 0, Math.cos(heading) * opts.speed); v.speed = opts.speed; }
     if (v.driver === 'player') v.playerUsed = true;
@@ -976,13 +976,39 @@ export class Vehicles {
 
   // lane polyline for the current road + the turn into the next one
   // narrow 12 m streets: hug the centre line a little so wide cars clear the kerb-parked ones
-  _laneOff(v, road) { const lo = this.G.world?.laneOffset ?? 3; return road && road.width >= 20 ? lo + (v.ai.lane ? 3.4 : 0) : road && road.width < 14 ? lo - 0.35 : lo; }
+  _laneOff(v, road) { const lo = this.G.world?.laneOffset ?? 3; return road && road.width >= 20 ? lo + 3.4 * Math.min(v.ai.lane, this._lanes(road) - 1) : road && road.width < 14 ? lo - 0.35 : lo; }
+  _lanes(road) { const w = road?.width || 12; return w >= 28 ? 3 : w >= 20 ? 2 : 1; } // each way
+  /** Is there room for v one lane to the left (-1) or to the right (1)? Looks ahead, beside and behind, further back when somebody comes faster. */
+  _laneFree(v, dir) {
+    const s = Math.sin(v.heading), c = Math.cos(v.heading), sp = Math.max(0, v.speed); const all = this.G.player?.vehicle && !this.list.includes(this.G.player.vehicle) ? [...this.list, this.G.player.vehicle] : this.list;
+    for (const o of all) {
+      if (o === v || o.towedBy === v) continue; const ox = o.position.x - v.position.x, oz = o.position.z - v.position.z, al = ox * s + oz * c; if (Math.abs(al) > 90) continue;
+      const lat = (-ox * c + oz * s) * dir; if (lat < 1.5 || lat > 3.4 + o.width / 2 + 0.9) continue; const vo = (o.velocity.x * s + o.velocity.z * c), gap = Math.abs(al) - (o.length + v.length) / 2;
+      if (gap < 3 || al > 0 && gap < 5 + sp * 0.35 + Math.max(0, sp - vo) * 2 || al < 0 && gap < 4 + Math.max(0, vo - sp) * 3) return false;
+    }
+    return true;
+  }
+  _setLane(v, lane) { // the path jumps to the new lane, the car slides over: ai.shift = metres to the left of the path still to go
+    const ai = v.ai, n = this._lanes(ai.road), a = Math.min(ai.lane, n - 1); ai.lane = lane; const seg = ai.seg; this._buildPath(v); ai.seg = Math.min(seg, 1); ai.shift = (ai.shift || 0) + (lane - a) * 3.4; ai.laneT = this.t;
+  }
+  /** What is coming on the road beyond the next node: bends, and at the first junction the way the driver means to take. ai.look = [{ d: metres after ai.to, v: speed there }] */
+  _scan(v, p, b, d0) {
+    const ai = v.ai, nodes = this.G.world.nodes, look = ai.look = []; let d = d0; ai.plan = null;
+    for (let k = 0; k < 9 && d < 280; k++) {
+      const P = nodes[p], B = nodes[b]; let c; if (B.links.length === 2) c = B.links[0] === p ? B.links[1] : B.links[0]; else if (B.links.length < 2) { look.push({ d, v: 5 }); return; } else { c = this._chooseNext(p, b, HEAVY.has(v.type)); ai.plan = { from: p, at: b, next: c }; }
+      const C = nodes[c], x1 = B.x - P.x, z1 = B.z - P.z, x2 = C.x - B.x, z2 = C.z - B.z, l1 = Math.hypot(x1, z1) || 1, l2 = Math.hypot(x2, z2) || 1, dot = (x1 * x2 + z1 * z2) / (l1 * l2), crs = (x1 * z2 - z1 * x2) / (l1 * l2);
+      const bv = this._bendV(dot, crs, l1, l2); if (bv < 60) look.push({ d: Math.max(0, d - (dot <= 0.5 ? 12 : 4)), v: bv }); if (ai.plan) { ai.planTurn = dot > 0.5 ? 0 : crs > 0 ? -1 : 1; return; } d += l2; p = b; b = c;
+    }
+  }
+  _bendV(dot, crs, l1, l2) { const a = Math.abs(crs); return dot <= 0.5 ? 7 : a > 0.03 ? Math.max(5, Math.sqrt(4.4 * (Math.min(l1, 46) + Math.min(l2, 46)) / 2 / Math.asin(Math.min(1, a)))) : 99; }
   _nodeHalf(n, axis) { return axis === 'z' ? (n.wz || 12) / 2 : (n.wx || 12) / 2; }
   _chooseNext(from, to, big = false) {
     const nodes = this.G.world.nodes, T = nodes[to];
     let opts = T.links.filter((l) => l !== from); if (big && T.x < 400) { const city = opts.filter((l) => nodes[l].x < 400); if (city.length) opts = city; } // no lorries over the bridge: the bends of the island are too tight
     if (!opts.length) return from;
     const F = nodes[from];
+    // on and off the motorway only to the right: nobody waits in the fast lane to cross it
+    if (T.auto) { const right = opts.filter((l) => { const N = nodes[l], x1 = T.x - F.x, z1 = T.z - F.z, x2 = N.x - T.x, z2 = N.z - T.z, k = (x1 * x2 + z1 * z2) / ((Math.hypot(x1, z1) || 1) * (Math.hypot(x2, z2) || 1)); return k > 0.5 || x1 * z2 - z1 * x2 > 0; }); if (right.length) opts = right; }
     const dx = T.x - F.x, dz = T.z - F.z, dl = Math.hypot(dx, dz) || 1;
     let straight = null, bs = 0.75;
     for (const l of opts) { const N = nodes[l], x = N.x - T.x, z = N.z - T.z, k = (x * dx + z * dz) / (dl * (Math.hypot(x, z) || 1)); if (k > bs) { bs = k; straight = l; } }
@@ -992,7 +1018,7 @@ export class Vehicles {
   _buildPath(v) {
     const ai = v.ai, W = this.G.world, nodes = W.nodes;
     const A = nodes[ai.from], B = nodes[ai.to];
-    if (ai.next === undefined || ai.next === null) ai.next = this._chooseNext(ai.from, ai.to, HEAVY.has(v.type));
+    if (ai.next === undefined || ai.next === null) ai.next = ai.plan && ai.plan.at === ai.to && ai.plan.from === ai.from && nodes[ai.to].links.includes(ai.plan.next) ? ai.plan.next : this._chooseNext(ai.from, ai.to, HEAVY.has(v.type));
     const C = nodes[ai.next];
     const r1 = this._edge(ai.from, ai.to), r2 = this._edge(ai.to, ai.next);
     const ax1 = r1?.axis || (Math.abs(B.x - A.x) > Math.abs(B.z - A.z) ? 'x' : 'z');
@@ -1015,7 +1041,7 @@ export class Vehicles {
     const E = pts[1];
     const S2x = B.x + d2x * bS + R2x * o2, S2z = B.z + d2z * bS + R2z * o2;
     ai.turn = dot > 0.5 ? 0 : dot < -0.5 ? 2 : (crs > 0 ? -1 : 1); // 1 = left, -1 = right (heading convention)
-    ai.vBend = ai.turn === 0 && Math.abs(crs) > 0.06 ? Math.max(5, Math.sqrt(4.2 * (Math.min(l1, 24) + Math.min(l2, 24)) / 2 / Math.asin(Math.min(1, Math.abs(crs))))) : 99; // what a bend between two stretches lets through
+    ai.vBend = ai.turn === 0 && Math.abs(crs) > 0.06 ? Math.max(5, Math.sqrt(4.4 * (Math.min(l1, r1?.width >= 28 ? 46 : 24) + Math.min(l2, r2?.width >= 28 ? 46 : 24)) / 2 / Math.asin(Math.min(1, Math.abs(crs))))) : 99; // what a bend between two stretches lets through
     if (dot < -0.5) { // U-turn
       P(B.x + R1x * o1 * 0.4, B.z + R1z * o1 * 0.4);
       P(B.x - R1x * o1 * 0.4, B.z - R1z * o1 * 0.4);
@@ -1045,7 +1071,9 @@ export class Vehicles {
     ai.road = r1; ai.winding = Math.max(A.x, B.x) > 690 || r1.width < 14 && Math.min(A.x, B.x, A.z + 40, B.z + 40) < -600; // the lanes of the island and of the country
     ai.yellowGo = false;
     const w = Math.max(r1?.width || 12, 12);
-    ai.cruise = (w >= 20 ? (A.campo && B.campo ? 27 : 21) : w >= 18 ? 15 : 12.5) * ai.aggr;
+    ai.cruise = (w >= 20 ? 21 : w >= 18 ? 15 : 12.5) * ai.aggr; ai.follow = ai.winding || w >= 28;
+    if (r1?.lim !== undefined && r1.lim !== null) { const slow = HEAVY.has(v.type) || TOWERS_SLOW.has(v.type) || v.trailer; ai.cruise = Math.min((r1.lim ? r1.lim / 3.6 : 41) * (0.8 + (ai.aggr - 0.85) * 0.75), slow ? 23.5 : 99, v.spec.top * 0.86); }
+    this._scan(v, ai.to, ai.next, l2); if (B.links.length >= 3) { ai.plan = null; ai.planTurn = ai.turn; }
   }
   _advancePath(v) {
     const ai = v.ai;
@@ -1094,7 +1122,7 @@ export class Vehicles {
     if (projD > 22) { this._attach(v); }
     // lookahead target
     const sp = Math.max(0, v.speed);
-    let la = clamp(4.5 + sp * 0.5, 5, 17);
+    let la = clamp(4.5 + sp * 0.5, 5, 17) + Math.max(0, sp - 20) * 0.5;
     let tx = projX, tz = projZ;
     {
       let i = ai.seg, cx = projX, cz = projZ;
@@ -1104,6 +1132,9 @@ export class Vehicles {
         if (d >= la) { tx = cx + (b.x - cx) / d * la; tz = cz + (b.z - cz) / d * la; la = 0; break; }
         la -= d; cx = b.x; cz = b.z; tx = cx; tz = cz; i++;
       }
+    }
+    if (ai.shift) { // changing lanes: slide over at the pace of the road
+      const q = (1.1 + Math.min(1.1, sp * 0.05)) * dt; ai.shift = Math.abs(ai.shift) <= q ? 0 : ai.shift - Math.sign(ai.shift) * q; const a0 = pts[ai.seg], b0 = pts[ai.seg + 1] || a0, sl = Math.hypot(b0.x - a0.x, b0.z - a0.z) || 1; tx += (b0.z - a0.z) / sl * ai.shift; tz -= (b0.x - a0.x) / sl * ai.shift;
     }
     // panic swerve
     const panic = (ai.panic || 0) > 0;
@@ -1143,7 +1174,7 @@ export class Vehicles {
     c.steer = clamp(steer, -S.steer, S.steer);
 
     // target speed
-    let vt = Math.min(ai.cruise, ai.vBend) * (panic ? 1.65 : 1);
+    let vt = (ai.seg > 0 ? Math.min(ai.cruise, ai.vBend) : ai.cruise) * (panic ? 1.65 : 1);
     const inStop = ai.seg === 0;
     const E = pts[1];
     const distStop = inStop ? Math.hypot(E.x - projX, E.z - projZ) : Infinity;
@@ -1152,6 +1183,7 @@ export class Vehicles {
       if (inStop && distStop < 30) vt = Math.min(vt, (long ? 5 : 6.5) + distStop * 0.35);
       if (!inStop && ai.seg < ai.adv) vt = Math.min(vt, ai.turn === 2 ? 4 : long ? 5.5 : 7.5);
     }
+    { const rest = inStop ? distStop : 0; for (const q of ai.look || []) vt = Math.min(vt, Math.sqrt(q.v * q.v + 2 * 2.6 * (rest + q.d))); if (inStop && ai.vBend < 60) vt = Math.min(vt, Math.sqrt(ai.vBend * ai.vBend + 5.2 * distStop)); } // lifts off in time for the bends and for the exit it means to take
     if (ai.overtake > 0) vt = Math.min(vt, 10);
     // traffic light: stop on red; on yellow only go if we can no longer stop comfortably (and stick to it)
     let redStop = false;
@@ -1190,7 +1222,7 @@ export class Vehicles {
     // otherwise the wide corridor would pin us behind it and we could never turn out)
     const dirL = Math.hypot(dx, dz) || 1;
     const ign = ai.overtake > 0 && ai.overBlk && !ai.overBlk.removed ? ai.overBlk : null;
-    const ob = this._ahead(v, dx / dirL, dz / dirL, panic ? 18 : 34, 0, false, ign);
+    const ob = this._ahead(v, dx / dirL, dz / dirL, panic ? 18 : clamp(16 + sp * 1.4 + sp * sp / 14, 34, 120), 0, false, ign);
     let blockedBy = null;
     const obj = ob.obj, obGap = ob.gap, obSpeed = ob.speed, obWhat = ob.what;
     if (obGap < Infinity) {
@@ -1198,8 +1230,9 @@ export class Vehicles {
       const parkedUp = obSpeed < 0.5 && (obWhat === 'static' || (obWhat === 'player' && !(obj && this._playerQueued(obj))));
       const minGap = panic ? 1.2 : parkedUp ? 4.6 : 2.6;
       const vo = Math.max(0, obSpeed);
-      const lim = Math.max(0, (obGap - minGap) * 0.9 + vo * 0.85);
-      if (lim < vt) { vt = lim; blockedBy = obWhat; }
+      const lim = Math.max(0, vo + (obGap - minGap - vo * 0.75) * 0.6); // more than a second behind the one ahead
+      const stopV = Math.sqrt(vo * vo + 2 * 4.5 * Math.max(0, obGap - minGap)), li = Math.min(Math.max(lim, vo * 0.6), stopV);
+      if (li < vt) { vt = li; blockedBy = obWhat; }
       ai.heldBy = blockedBy === 'car' ? obj : null;
       if (obGap < minGap) vt = 0;
       if (ai.heldBy && ai.stuckT > 2.2 && obj.ai?.heldBy === v && v.id < obj.id) { vt = 3; blockedBy = null; } // each waiting for the other: one of them goes
@@ -1215,6 +1248,12 @@ export class Vehicles {
         ai.squeezeT = (ai.squeezeT || 0) + dt;
         if (ai.squeezeT > 1.2 && !(ai.revT > 0)) { ai.revT = 1.3; ai.revSteer = -0.25 * Math.sign(ai.overOff || 1); ai.squeezeT = 0; ai.overtake = Math.max(ai.overtake, 3); }
       } else ai.squeezeT = 0;
+    }
+    // several lanes each way: pass the slow ones on the left, come back to the right, get into lane before the junction
+    const nl = this._lanes(ai.road); if (nl > 1 && inStop && !panic && !(ai.overtake > 0) && !ai.shift && sp > 5 && this.t - (ai.laneT || 0) > 1.6) {
+      const cur = Math.min(ai.lane, nl - 1), near = distStop < 30, turn = ai.planTurn || 0, far = ai.look?.length ? distStop + ai.look[ai.look.length - 1].d : 999, prep = turn && (ai.turn || far < 220); let to = cur;
+      if (prep) to = turn === 1 ? cur - 1 : cur + 1; else if (obGap < 14 + sp * 1.5 && obWhat !== 'ped' && obSpeed > 1 && obSpeed < ai.cruise * 0.9 && cur > 0) to = cur - 1; else if (this.t - (ai.laneT || 0) > 4 && obGap > 30 + sp) { const home = Math.min(ai.home ?? 2, nl - 1); if (cur < home) to = cur + 1; }
+      if (!near && to !== cur && to >= 0 && to < nl) { if (this._laneFree(v, to - cur)) this._setLane(v, to); else ai.laneT = this.t - 1; }
     }
     // queued = waiting for a light / junction, or behind someone who is (so nobody overtakes a red-light queue).
     // When the obstacle sits before the stop line it is the obstacle, not the light, that holds us.
@@ -1236,9 +1275,9 @@ export class Vehicles {
     else if (vF < -0.4) { c.accel = 0; c.brake = 1; } // rolling backwards after a reverse: stop first
     else if (vt < 0.3 && vF < 1.2) { c.accel = 0; c.brake = 1; }
     else if (err > 0) { c.accel = clamp(err * 0.35 + 0.12, 0, panic ? 1 : 0.85); c.brake = 0; }
-    else { c.accel = 0; c.brake = clamp(-err * 0.22, 0, 1); }
+    else { c.accel = 0; const hard = obGap < 6 + vF * 0.4 || redStop || ai.turn !== 0; c.brake = -err < 0.8 && !hard ? 0 : clamp(-err * 0.2, 0, 1); } // a little too fast: it is enough to lift off
     // indicators: signal the turn while approaching / crossing the junction, the overtake, hazards after a knock
-    v.indicator = ai.overtake > 0 ? 1 : (ai.turn === 1 || ai.turn === -1) && ((inStop && distStop < 38) || (!inStop && ai.seg < ai.adv)) ? ai.turn : 0;
+    v.indicator = ai.overtake > 0 ? 1 : ai.shift ? (ai.shift > 0 ? -1 : 1) : (ai.turn === 1 || ai.turn === -1) && ((inStop && distStop < 38) || (!inStop && ai.seg < ai.adv)) ? ai.turn : 0;
     v.hazard = (ai.stunT || 0) > 0 || v.health < 350;
     // stuck handling / honking
     const wantsGo = vt > 2.5 || (blockedBy && !waitLight);
@@ -1263,7 +1302,7 @@ export class Vehicles {
     if (deadBlock && mayPass && !waitLight && roomBeforeLight && ai.stuckT > wait && !(ai.overtake > 0) && !(ai.revT > 0)) {
       // wide avenue: hop into the other lane of our own direction; narrow street: borrow the oncoming lane
       const wide = (ai.road?.width || 12) >= 20;
-      const off = wide ? (ai.lane ? 3.4 : -3.4) : this._laneOff(v, ai.road) * 2;
+      const off = wide ? (Math.min(ai.lane, this._lanes(ai.road) - 1) ? 3.4 : -3.4) : this._laneOff(v, ai.road) * 2;
       const probe = this._ahead(v, sh, ch, 34, off, true); // the other lane must be clear of (oncoming) traffic
       const clear = probe.gap === Infinity || (probe.what === 'ped' && probe.gap > 6) || (wide && probe.speed > 3 && probe.gap > 8);
       if (clear) {
@@ -1283,11 +1322,12 @@ export class Vehicles {
     const hx = (B.wx || 12) / 2 + 0.8, hz = (B.wz || 12) / 2 + 0.8;
     const halfOwn = alongX ? hx : hz, halfCross = alongX ? hz : hx;
     const left = ai.turn === 1;
+    const mainRoad = B.auto && (ai.road?.width || 12) >= 28; // on the motorway: everybody else waits
     const myTTA = distStop / Math.max(1, v.speed);
     for (const o of this.list) {
       if (o === v || o.sleep || o.wrecked) continue;
       const ox = o.position.x - B.x, oz = o.position.z - B.z;
-      if (Math.abs(ox) > 50 || Math.abs(oz) > 50) continue;
+      const far = B.auto && !mainRoad ? 170 : 50; if (Math.abs(ox) > far || Math.abs(oz) > far) continue;
       const sp = Math.hypot(o.velocity.x, o.velocity.z);
       if (sp < 1) continue;
       const ux = o.velocity.x / sp, uz = o.velocity.z / sp;
@@ -1302,7 +1342,8 @@ export class Vehicles {
       const f = ox * d1x + oz * d1z, l = ox * -d1z + oz * d1x;
       if (left && along < -0.7 && f > 0 && f < halfOwn + 26 && Math.abs(l) < 9) return true; // oncoming
       if (Math.abs(along) < 0.5) {
-        const toBox = -(ox * ux + oz * uz) - halfCross, lat = Math.abs(ox * -uz + oz * ux);
+        const toBox = -(ox * ux + oz * uz) - halfCross, lat = Math.abs(ox * -uz + oz * ux); if (mainRoad) continue;
+        if (B.auto) { const mySide = ox * d1x + oz * d1z < 0; if (toBox > 0 && lat < 14 && !(ai.turn === -1 && (!mySide || lat < 8)) && toBox / sp < (ai.turn === -1 ? 3.6 : 5.5)) return true; continue; } // joining or crossing the motorway: a gap of more than five seconds
         if (toBox > 0 && toBox < 16 && lat < 9) {
           // a crossing car that can no longer stop (running the light): let it through
           if (sp > 3.5 && toBox < Math.max(5, sp * sp / 9)) return true;
@@ -1345,7 +1386,7 @@ export class Vehicles {
     out.gap = Infinity; out.speed = 0; out.what = null; out.obj = null;
     const rx = -dz, rz = dx; // corridor "right" (unit, perpendicular)
     const px = v.position.x + dz * lat, pz = v.position.z - dx * lat; // left of (dx,dz) is (dz,-dx)
-    const hw = v.width / 2, hl = v.length / 2, bends = !lat && !!v.ai?.winding && v.ai.path?.length > 1;
+    const hw = v.width / 2, hl = v.length / 2, bends = !lat && !!v.ai?.follow && v.ai.path?.length > 1;
     for (const o of this.list) {
       if (o === v || o === ignore || o.towedBy === v || (movingOnly && (o.sleep || Math.abs(o.speed) < 0.5))) continue;
       const ox = o.position.x - px, oz = o.position.z - pz;
@@ -2404,7 +2445,7 @@ export class Vehicles {
       const road = this._edge(p.from, p.to);
       if (road && road.width >= 20 && v.ai.lane) { // second lane: shift outwards
         const rx = -Math.cos(p.heading), rz = Math.sin(p.heading);
-        v.position.x += rx * 3.4; v.position.z += rz * 3.4;
+        const q = 3.4 * Math.min(v.ai.lane, this._lanes(road) - 1); v.position.x += rx * q; v.position.z += rz * q;
       }
       this._buildPath(v);
       const sp = v.ai.cruise * 0.8;
