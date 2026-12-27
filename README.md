@@ -7,7 +7,7 @@ Juegas como **Gael Montero**, un mecánico de barcos que vuelve a Puerto Palmera
 ## Qué incluye
 - Ciudad generada por procedimientos: carreteras, semáforos, distritos, playa, océano animado y cielo con atardeceres.
 - Personaje animado: andar, correr, saltar, puñetazos, apuntar y disparar.
-- Más de 20 modelos de vehículo con capó y motor, física arcade o simulada, remolques, daños y tráfico con IA.
+- Más de 20 modelos de vehículo con capó y motor, física arcade o simulada, remolques, daños, derrapes, vueltas de campana y tráfico con IA.
 - Peatones que reaccionan, banda rival (Los Cromados) y policía con nivel de búsqueda de 0 a 5 estrellas.
 - **La Comarca**: campo alrededor de la ciudad con la Autovía del Sol (más de 3 km, tres carriles por sentido, siete salidas, límites por tramos y dos sin límite, túnel, viaducto, peaje y área de servicio), los pueblos de **Peñaluz** y **Trigalejo**, masía, molinos y pista de pruebas con cronómetro.
 - 31 encargos de historia, una isla con colinas y faro, conchas doradas coleccionables, saltos, carrera, repartos, armería, taller de pintura y punto de guardado.

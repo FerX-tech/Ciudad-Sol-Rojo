@@ -32,7 +32,7 @@ const CURB_H = 0.15;
 // buildings / signs / big props merge into 400 m chunks (few, cheap draw calls: the whole city is ~35k building
 // triangles); ground is one mesh; small props + foliage share one material in 100 m cells with distance tiers
 const CHUNK = 400, NCH = Math.ceil(RW / CHUNK), NCHZ = Math.ceil(RH / CHUNK);
-const M_GROUND = 0, M_BUILD = 1, M_PROP = 2, M_FOL = 3, M_SIGN = 4, M_PROPBIG = 5, M_RELIEF = 6, NMAT = 7, M_SENAL = 7; // M_RELIEF: ledges and fins of the towers
+const M_GROUND = 0, M_BUILD = 1, M_PROP = 2, M_FOL = 3, M_SIGN = 4, M_PROPBIG = 5, M_RELIEF = 6, NMAT = 7, M_SENAL = 7, M_HILL = 8; // M_RELIEF: ledges and fins of the towers
 // small props and foliage (most of the triangles) live in a finer grid so frustum / shadow culling and
 // distance LOD work per 100 m cell instead of per 200 m chunk
 const FCH = 100, NF = Math.ceil(RW / FCH), NFZ = Math.ceil(RH / FCH);
@@ -2233,6 +2233,27 @@ function patchProp(mat, U, relief = false) {
   return mat;
 }
 
+// the mountains round the bay: woods, dry grass and bare rock painted per pixel, with the relief of the tree tops in the light
+function patchHill(mat, U) {
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uNoiseT = U.uNoiseT;
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uNoiseT; float hlW = 0.0, hlR = 0.0;\nfloat hlN(vec2 p) { return texture2D(uNoiseT, p).b; }')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+{ vec3 P = vWPos; vec3 N = normalize((vec4(vNormal, 0.0) * viewMatrix).xyz); vec2 q = P.xz;
+  float a = hlN(q / 9000.0), b = hlN(q / 2600.0 + 0.37), c = hlN(q / 700.0 + P.y / 2400.0), d = hlN(q / 170.0 + P.y / 520.0), st = 1.0 - N.y;
+  hlR = smoothstep(0.30, 0.52, st + (c - 0.5) * 0.30 + (d - 0.5) * 0.18 + smoothstep(120.0, 260.0, P.y) * 0.10);
+  hlW = smoothstep(0.47, 0.56, a * 0.55 + b * 0.45 + (c - 0.5) * 0.16 - st * 0.12 - smoothstep(150.0, 250.0, P.y) * 0.12) * (1.0 - hlR);
+  vec3 dry = mix(vec3(0.42, 0.37, 0.17), vec3(0.27, 0.31, 0.12), smoothstep(0.35, 0.65, b + (c - 0.5) * 0.4)) * (0.82 + 0.36 * d), wood = mix(vec3(0.075, 0.125, 0.045), vec3(0.145, 0.195, 0.07), d) * (0.75 + 0.5 * c);
+  float band = hlN(vec2(q.x * 0.0011 + q.y * 0.0007, P.y / 34.0)); vec3 rock = mix(vec3(0.36, 0.31, 0.25), vec3(0.56, 0.50, 0.41), band * 0.6 + d * 0.4);
+  diffuseColor.rgb = mix(mix(dry, wood, hlW), rock, hlR); }`)
+      .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
+{ vec2 q = vWPos.xz / 170.0 + vWPos.y / 520.0; float e = 0.012, k0 = hlN(q); vec3 g = vec3(k0 - hlN(q + vec2(e, 0.0)), 0.0, k0 - hlN(q + vec2(0.0, e)));
+  normal = normalize(normal + (viewMatrix * vec4(g, 0.0)).xyz * (1.4 + 2.6 * hlW + 2.0 * hlR) * (1.0 - smoothstep(1200.0, 3200.0, length(cameraPosition - vWPos)))); }`);
+    injectWorldLight(sh, U);
+  };
+  mat.customProgramCacheKey = () => 'hill'; return mat;
+}
+
 function patchFoliage(mat, U) {
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uTime = U.uTime; sh.uniforms.uDayOpen = U.uDayOpen; sh.uniforms.uNoiseT = U.uNoiseT;
@@ -2641,6 +2662,7 @@ export class World {
     this._buildColliderGrid();
     try { this._genDoors(); } catch (e) { console.error('[world gen doors]', e); }
     this._buildMeshes();
+    try { this._clearLanes(); } catch (e) { console.error('[world lanes]', e); }
     this._makeSky();
     this._makeWater();
     this._makeLights();
@@ -2824,6 +2846,7 @@ export class World {
     this.mats[M_RELIEF] = patchProp(new THREE.MeshLambertMaterial({ vertexColors: true }), U, true);
     this.mats[M_FOL] = patchFoliage(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), U);
     this.mats[M_PROP] = this.mats[M_FOL]; // small props live in the foliage cells (sway 0)
+    if (!LOWQ) this.mats[M_HILL] = patchHill(new THREE.MeshLambertMaterial(), U);
     this.mats[M_SENAL] = signMaterial(this.roads.filter((q) => Math.max(q.ax, q.bx) < 465).map((q) => q.name), LOWQ);
     this.mats[M_SIGN] = patchSign(new THREE.MeshLambertMaterial({ map: t.sign.map, emissiveMap: t.sign.emi, emissive: 0xffffff, emissiveIntensity: 1, vertexColors: true, alphaTest: 0.24 }), this.U); // alphaTest: free-standing letters
     this.signRects = t.sign.rects;
@@ -3411,8 +3434,8 @@ export class World {
         if (!from) continue;
         const h = Math.atan2(dx, dz);
         const rx = -Math.cos(h), rz = Math.sin(h);
-        const halfAlong = dz !== 0 ? n.wz / 2 : n.wx / 2;
-        const halfAcross = dz !== 0 ? n.wx / 2 : n.wz / 2;
+        const wide = (z) => (linked.some((m) => m.campo && (z ? m.x === n.x : m.z === n.z) && this.edges.some((q) => q.width >= 28 && (q.a === n && q.b === m || q.a === m && q.b === n))) ? 14.2 : 0); // a motorway joins here
+        const halfAcross = Math.max(dz !== 0 ? n.wx / 2 : n.wz / 2, wide(dz !== 0)), halfAlong = Math.max(dz !== 0 ? n.wz / 2 : n.wx / 2, wide(dz === 0));
         const px = n.x - dx * (halfAlong + 0.9) + rx * (halfAcross + 0.8);
         const pz = n.z - dz * (halfAlong + 0.9) + rz * (halfAcross + 0.8);
         const rot = h + Math.PI;
@@ -5092,7 +5115,7 @@ export class World {
       for (const p of [...D1, ...D2]) { if (rng() < 0.6) this._waders(p, rng, 1 + ((rng() * 5) | 0)); if (rng() < 0.4) for (let k = 0; k < 4; k++) this._saltHeap(p[0] + 2 + k * 2.8, p[1] + 1.4, 1.15, 0.95, rng); }
       for (const p of D3) if (rng() < 0.4) this._waders(p, rng, 1 + ((rng() * 3) | 0));
       this._saltHeap(-540, 770, 11, 8, rng); this._saltHeap(-556, 786, 7, 5, rng); this._windmill(-524, 812, 2.2); this._windmill(-583, 905, 1.4); }
-    this._ropeFence([[-576, ZS1 + 10], [-552, ZS1 + 10]]);
+    this._ropeFence([[-576, ZS1 + 14.6], [-552, ZS1 + 14.6]]); // clear of the slip lane of the motorway
 
     // ---- runway paint
     const Y = '#f2c230', edge = hw - 1.4;
@@ -5616,18 +5639,18 @@ export class World {
     {
       // single-sided (the open ends of the ring must stay culled from the back)
       const b = new Bucket({}); const rng = makeRng(4242);
-      const A0 = 0.42 * Math.PI, A1 = 1.58 * Math.PI, NA = 132, DZ = BZ1 - 600, RZ = AIRPORT.runway.z;
-      const half = (L) => L.flatMap((v, i) => (i ? [(v + L[i - 1]) / 2, v] : [v])), R = half([1235, 1300, 1390, 1500, 1640, 1810, 2010, 2260, 2600]), HB = half([0, 22, 58, 104, 152, 206, 246, 214, 120]);
+      const A0 = 0.42 * Math.PI, A1 = 1.58 * Math.PI, NA = LOWQ ? 132 : 210, NS = LOWQ ? 28 : 44, DZ = BZ1 - 600, RZ = AIRPORT.runway.z;
+      const half = (L) => L.flatMap((v, i) => (i ? [(v + L[i - 1]) / 2, v] : [v])), fine = (L) => { const q = half(L); if (LOWQ) return q; const o = []; for (let i = 0; i < q.length; i++) { o.push(q[i]); if (i < q.length - 1) { const a = q[Math.max(0, i - 1)], b = q[i], c = q[i + 1], d = q[Math.min(q.length - 1, i + 2)]; o.push((9 * (b + c) - a - d) / 16); } } return o; }, R = fine([1235, 1300, 1390, 1500, 1640, 1810, 2010, 2260, 2600]), HB = fine([0, 22, 58, 104, 152, 206, 246, 214, 120]);
       const ray = []; // [cos, sin, centre z, angle for the noise]
       for (let i = 0; i <= NA; i++) { const a = A0 + (Math.PI - A0) * i / NA; ray.push([Math.cos(a), Math.sin(a), DZ, a]); }
-      for (let i = 1; i <= 28; i++) ray.push([-1, 0, DZ * (1 - i / 28), Math.PI + i * 0.0155]);
+      for (let i = 1; i <= NS; i++) ray.push([-1, 0, DZ * (1 - i / NS), Math.PI + i * 0.434 / NS]);
       for (let i = 1; i <= NA; i++) { const a = Math.PI + (A1 - Math.PI) * i / NA; ray.push([Math.cos(a), Math.sin(a), 0, a + 0.434]); }
       const wob = (x, z) => Math.sin(x * 0.011 + z * 0.007) * 0.5 + Math.sin(x * 0.023 - z * 0.019 + 1.7) * 0.3 + Math.sin(z * 0.041 + x * 0.013 + 0.6) * 0.2;
       // valley: flat within 185 m of the runway axis, closing slowly to the west
       const valley = (x, z) => { const d = Math.abs(z - RZ), k = smoothstep(185, 430, d); return x > -1480 ? k : Math.max(k, smoothstep(-1480, -2080, x) * 0.62); };
-      const Hk = (k, x, z, a) => { const n = Math.sin(a * 7.3) * 0.5 + Math.sin(a * 13.1 + 1.3) * 0.3 + Math.sin(a * 29.7 + 0.4) * 0.2; const g = 1 - Math.abs(Math.sin(x * 0.0173 + Math.sin(z * 0.009) * 2.1 + z * 0.0061)), g2 = Math.sin(x * 0.047 + z * 0.033) * Math.sin(z * 0.051 - x * 0.029); /* spurs and gullies */ return k === 0 ? -0.5 : -0.5 + HB[k] * Math.max(0.12, 0.66 + 0.34 * n + 0.38 * wob(x, z) + 0.3 * g * g + 0.07 * g2) * (x < 0 ? valley(x, z) : 1); };
+      const Hk = (k, x, z, a) => { const n = Math.sin(a * 7.3) * 0.5 + Math.sin(a * 13.1 + 1.3) * 0.3 + Math.sin(a * 29.7 + 0.4) * 0.2; const g = 1 - Math.abs(Math.sin(x * 0.0173 + Math.sin(z * 0.009) * 2.1 + z * 0.0061)), g2 = Math.sin(x * 0.047 + z * 0.033) * Math.sin(z * 0.051 - x * 0.029); /* spurs and gullies */ return k === 0 ? -0.5 : -0.5 + HB[k] * Math.max(0.12, 0.7 + 0.30 * n + 0.40 * wob(x * 0.58, z * 0.58) + 0.20 * g * g + 0.05 * g2) * (x < 0 ? valley(x, z) : 1); };
       // both ends sink into the plain before the coast
-      const grid = ray.map(([c, s, cz, a], i) => { const e = smoothstep(0, 26, Math.min(i, ray.length - 1 - i)); return R.map((r, k) => { const x = c * r, z = cz + s * r, y = Hk(k, x, z, a); return [x, y > 0 ? y * e - (1 - e) * 0.5 : y, z]; }); });
+      const grid = ray.map(([c, s, cz, a], i) => { const e = smoothstep(0, LOWQ ? 26 : 41, Math.min(i, ray.length - 1 - i)); return R.map((r, k) => { const x = c * r, z = cz + s * r, y = Hk(k, x, z, a); return [x, y > 0 ? y * e - (1 - e) * 0.5 : y, z]; }); });
       const c0 = new THREE.Color('#6f7f48'), c1 = new THREE.Color('#8a8354'), c2 = new THREE.Color('#a3917a'), cw = new THREE.Color('#4c6238'), cc = new THREE.Color();
       const NI = ray.length, at = (i, k) => grid[clamp(i, 0, NI - 1)][clamp(k, 0, R.length - 1)], vid = [];
       for (let i = 0; i < NI; i++) for (let k = 0; k < R.length; k++) {
@@ -5639,16 +5662,18 @@ export class World {
         b.rgb(cc.r, cc.g, cc.b); vid.push(b.v(P[0], P[1], P[2], nx, ny, nz));
       }
       for (let i = 0; i < NI - 1; i++) for (let k = 0; k < R.length - 1; k++) { const q = i * R.length + k, p = [vid[q], vid[q + R.length], vid[q + R.length + 1], vid[q + 1]]; b.tri(p[0], p[1], p[2]); b.tri(p[0], p[2], p[3]); }
-      extra.push([b, M_PROPBIG, false]);
+      extra.push([b, LOWQ ? M_PROPBIG : M_HILL, false]);
       this._rasterTerrain(b);
       // scattered distant trees on the hills (always outside the dynamic shadow box: no casting)
       const fbs = [0, 1, 2, 3].map(() => new Bucket({ sway: true })), nr = ray.length - 1; // one per quarter of the horizon
-      for (let k = 0; k < (this.G.settings.quality === 'low' ? 600 : 1500); k++) {
-        const u = rng() * nr, i = Math.min(nr - 1, u | 0), f = u - i, rr = 1245 + rng() * 640, A = ray[i], B = ray[i + 1];
+      const NT = LOWQ ? 600 : 2000; let cu = 0, cr = 0; // in copses of a dozen, with a few on their own
+      for (let k = 0; k < NT; k++) {
+        const lone = rng() < 0.12; if (lone || k % 13 === 0) { cu = rng() * nr; cr = 1250 + rng() * 620; }
+        const u = clamp(cu + (lone ? 0 : (rng() + rng() - 1) * nr * 0.007), 0, nr - 0.01), i = Math.min(nr - 1, u | 0), f = u - i, rr = cr + (lone ? 0 : (rng() + rng() - 1) * 46), A = ray[i], B = ray[i + 1];
         const x = lerp(A[0], B[0], f) * rr, z = lerp(A[2] + A[1] * rr, B[2] + B[1] * rr, f);
         if (Math.abs(z - RZ) < 190 && x < 0) continue;
         const y = this.terrainHeight(x, z) - 0.6;
-        appendTemplate(fbs[(x > 0 ? 1 : 0) + (z > DZ / 2 ? 2 : 0)], rng() < 0.3 ? this.T.farPalm : this.T.farTree, x, Math.max(-0.5, y), z, rng() * TAU, 0.95 + rng() * 0.75);
+        appendTemplate(fbs[(x > 0 ? 1 : 0) + (z > DZ / 2 ? 2 : 0)], this.T.farTree, x, Math.max(-0.5, y), z, rng() * TAU, 0.75 + rng() * 0.8);
       }
       for (const fb of fbs) extra.push([fb, M_FOL, false]);
     }
@@ -6027,6 +6052,9 @@ export class World {
     const max = this.G.level === 'max', N = max ? 15000 : 8000, RAD = max ? 36 : 27, M = new Uint8Array(RW * RH * 4), Q = this._lawns, D = this.raster;
     const put = (x0, z0, x1, z1, v) => { const a = clamp(Math.round(x0 - BX0), 0, RW), b = clamp(Math.round(x1 - BX0), 0, RW), c = clamp(Math.round(z0 - BZ0), 0, RH), d = clamp(Math.round(z1 - BZ0), 0, RH); for (let z = c; z < d; z++) for (let x = a; x < b; x++) { const k = (z * RW + x) * 4; M[k] = v === 1 ? 255 : 0; M[k + 2] = v === 2 ? 255 : 0; } };
     for (let i = 0; i < Q.length; i += 5) put(Q[i + 1], Q[i + 2], Q[i + 3], Q[i + 4], Q[i]);
+    // the country round the city: meadows with flowers in the damp hollows, dry grass elsewhere
+    { const S = 2, wv = (x, z) => Math.sin(x * 0.021 + Math.sin(z * 0.017) * 2) + Math.sin(z * 0.027 - x * 0.009);
+      for (let z = BZ0; z < BZ1 - S; z += S) { const xe = z >= CZ0 ? CX0 : 376; let a = null; for (let x = BX0; x < xe; x += S) { const b = campo.height(x + S, z + S / 2), h0 = a; a = b; if (D[(z - BZ0) * RW + x - BX0] !== 5 || h0 === null || b === null || b > HILL_K - 1 || Math.abs(b - h0) > 1.3) continue; const wet = wv(x, z) > 0.55; for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) { const k = ((z + j - BZ0) * RW + x + i - BX0) * 4; M[k + 1] = Math.round(Math.max(0, h0 + (b - h0) * (i + 0.5) / S) / HILL_K * 255); M[k] = wet ? 255 : 0; M[k + 2] = wet ? 0 : 255; } } } }
     for (const c of this.colliders) if (!(c.y0 > 0.4) && !c.veh) put(c.minX - 0.4, c.minZ - 0.4, c.maxX + 0.4, c.maxZ + 0.4, 0);
     for (let i = 0; i < D.length; i++) if (D[i] === 1 || D[i] === 2 || D[i] === 4 || D[i] === 8) M[i * 4] = M[i * 4 + 2] = 0;
     { const P = this.pond; if (P) for (let z = Math.floor(P.z - P.rz - 1); z < P.z + P.rz + 1; z++) for (let x = Math.floor(P.x - P.rx - 1); x < P.x + P.rx + 1; x++) if (((x + 0.5 - P.x) / (P.rx + 0.8)) ** 2 + ((z + 0.5 - P.z) / (P.rz + 0.8)) ** 2 < 1) M[((z - BZ0) * RW + x - BX0) * 4] = 0; }
@@ -6725,6 +6753,22 @@ transformed.xz += vec2(0.8, 0.45) * gV * 0.045 * gK * gY * gY; transformed += ve
     G.audio?.play?.('crash', { position: pos, volume: K.tall ? 0.5 : 0.3, pitch });
     G.events?.emit?.('prop:broken', { kind: K.kind, x: rec.x, z: rec.z, position: pos, speed: sp, byPlayer: !!by?.byPlayer, vehicle: by?.vehicle || null });
     return true;
+  }
+  // lamps, posts, trees and bins that ended up inside a traffic lane (mouths of the motorway, roads laid after the street furniture) go for good
+  _clearLanes() {
+    const cells = new Map(), key = (x, z) => ((x + 4000) >> 6) * 4096 + ((z + 4000) >> 6);
+    for (const r of this.roads) { const L = Math.hypot(r.bx - r.ax, r.bz - r.az) || 1; for (let s = 0; s <= L + 30; s += 30) { const t = Math.min(1, s / L), x = r.ax + (r.bx - r.ax) * t, z = r.az + (r.bz - r.az) * t; for (const [i, j] of [[-32, -32], [32, -32], [-32, 32], [32, 32]]) { const k = key(x + i, z + j), l = cells.get(k); if (!l) cells.set(k, [r]); else if (!l.includes(r)) l.push(r); } } }
+    let n = 0;
+    for (const rec of this.props) {
+      if (!rec.c || rec.k.kind === 'gateArm') continue;
+      for (const r of cells.get(key(rec.x, rec.z)) || []) {
+        const dx = r.bx - r.ax, dz = r.bz - r.az, l2 = dx * dx + dz * dz || 1, t = ((rec.x - r.ax) * dx + (rec.z - r.az) * dz) / l2; if (t < 0 || t > 1) continue;
+        const d = Math.abs((rec.x - r.ax) * dz - (rec.z - r.az) * dx) / Math.sqrt(l2), half = r.width >= 28 ? 11.7 : r.width / 2 - 0.4; if (d > half || r.width >= 20 && d < 1.2) continue;
+        if (Math.abs((rec.c.y0 ?? rec.c.h) - this.terrainHeight(rec.x, rec.z)) > 12) continue;
+        rec.c.off = true; rec.broken = true; this._propShow(rec, false); n++; break;
+      }
+    }
+    this.lanesCleared = n;
   }
   _propShow(rec, on) {
     for (const sg of rec.segs) {

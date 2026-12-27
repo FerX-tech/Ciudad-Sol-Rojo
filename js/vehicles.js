@@ -716,7 +716,7 @@ export class Vehicles {
     v.health = 1000; v.fuse = -1; v.wrecked = false; v.bailed = false; this.G.averia?.heal?.(v);
     if (v.build) { v.build.temp = Math.min(v.build.temp, 0.5); } v.brakeT = 0; v.stallT = 0;
     v.dmgZ = null; v.dents = null; v.dentList = null; v.bent = null; v.flat = null; v.pull = 0; v.off = null; v.headBroken = false; v.tailBroken = false; v.glassBroken = false;
-    if (v.flipped && !v.airborne) { v.flipped = false; v.tiltZ = 0; v.tiltX = 0; }
+    if (v.flipped && !v.airborne) { v.flipped = false; v.tiltZ = 0; v.tiltX = 0; v.tiltT = undefined; }
   }
   respray(v, color) { if (v && !v.exploded) { v.color.set(color || PAINT[Math.floor(Math.random() * PAINT.length)]); v.hot = 0; v._hotT = 0; } } // a new colour: nobody is looking for this car any more
   setSiren(v, on) { if (v) v.sirenOn = !!on; }
@@ -1590,6 +1590,31 @@ export class Vehicles {
   // streets, pavements and the airfield (raster class 8): anywhere else the tyres sink a little
   _paved(x, z) { const W = this.G.world, k = W._rast ? W._rast(x, z) : -1; return k < 0 ? W.isRoad(x, z) || !!W.isSidewalk?.(x, z) : k === 1 || k === 2 || k === 7 || k === 8; }
 
+  /**
+   * Turning over without being hit. Two ways: a car sliding sideways whose wheels catch a kerb or dig into soft ground (tripping), and a
+   * tall vehicle cornering harder than its width allows: first the inner wheels lift (v.lift 0..1), and if it goes on, it falls over.
+   */
+  _topple(v, vF, vL, dt) {
+    const G = this.G; if (v.distP > 120 || v.meta.bike || v.ext || v.air || v.exploded || !v.meta.wheels.length) return;
+    const W = G.world, w = v.width * 0.45 * (vL > 0 ? 1 : -1), k = W._rast ? W._rast(v.position.x + Math.cos(v.heading) * w, v.position.z - Math.sin(v.heading) * w) : 1, was = v._ras; v._ras = k; // under the wheels that lead
+    const easy = v.driver === 'player' && G.settings.driving === 'arcade', side = vL > 0 ? 1 : -1, tall = v.height / v.width;
+    const kerb = was === 1 && k === 2, soft = (was === 1 || was === 2) && k !== 1 && k !== 2 && k !== 7 && k !== 8 && k !== 4;
+    if (was !== undefined && (kerb || soft)) {
+      const a = Math.abs(vL), need = (kerb ? 6.8 : 9.5) * (easy ? 1.5 : 1) * clamp(1.25 - (tall - 0.72) * 0.7, 0.72, 1.25);
+      if (kerb && a > 2.5) { v.rollV -= side * Math.min(1.6, a * 0.16); v.bounceV += 0.3; }
+      if (a > need) return this._roll(v, side, clamp(3.4 + (a - need) * 0.45, 3.4, 7.5), 2.6 + Math.min(2.4, a * 0.13));
+    }
+    // sideways acceleration against half the track over the height of the centre of gravity
+    const lim = GRAV * 0.5 * v.width * 0.88 / (v.height * 0.46), acc = Math.abs(vF * v.yawRate), over = tall > 0.95 && !easy && v.driver === 'player' ? acc / lim - 0.86 : -1;
+    v.lift = clamp((v.lift || 0) + (over > 0 ? over * 2.6 : -1.8) * dt, 0, 1);
+    if (v.lift > 0.02 && v.tiltT === undefined) { const s = vF * v.yawRate > 0 ? -1 : 1; v.rollV += -s * v.lift * 5 * dt; if (v.lift >= 1) { v.lift = 0; this._roll(v, s, 3.2, 1.6); } }
+  }
+  /** Throws a car over to its side (+1 = towards its left, +x). */
+  _roll(v, side, spin, up) {
+    v.airborne = true; v.rolling = true; v.tumbles = 0; v.vy = Math.max(v.vy, up); v.tiltVZ = -side * spin; v.tiltVX = (Math.random() - 0.5) * 0.5; v.tiltT = undefined;
+    this.G.audio?.play?.('crash', { position: v.position, volume: 0.6, pitch: 0.9 }); if (v.driver === 'player') this.G.cameraRig?.shake?.(0.5, 0.5);
+  }
+
   _physics(v, dt) {
     const G = this.G, W = G.world, S = v.spec, c = v.ctrl;
     const h0 = v.heading, sh = Math.sin(h0), ch = Math.cos(h0);
@@ -1613,7 +1638,7 @@ export class Vehicles {
       const healthK = (v.health < 150 ? 0.45 : v.health < 350 ? 0.8 : 1) * (v.dry ? 0 : 1) * (v.eng === undefined ? 1 : this.G.averia.k(v)), p = v.driver === 'player' ? this._power(v) : null, tow = v.trailer ? v.mass / (v.mass + v.trailer.mass * 0.75) : 1;
       const GRIP = p ? p.grip : S.grip, CORNER = p ? p.corner : S.latAcc;
       // grip of the ground under the car (mu 1 = dry asphalt), of its tyres, and the load that braking and accelerating move
-      const sim = v.driver === 'player' && G.settings.driving !== 'arcade', mu = this._mu(v) * (p ? this._film(v, p, absF) : 1), flat = v.flat ? v.flat.reduce((q, w) => q + w, 0) / v.flat.length : 0, tyre = mu * (1 - flat * 0.55), load = sim ? clamp((v._la || 0) * 0.011, -0.16, 0.14) : 0;
+      const sim = v.driver === 'player' && G.settings.driving !== 'arcade', mu = (v.driver === 'player' ? this._muSides(v, sh, ch) : this._mu(v)) * (p ? this._film(v, p, absF) : 1), flat = v.flat ? v.flat.reduce((q, w) => q + w, 0) / v.flat.length : 0, tyre = mu * (1 - flat * 0.55), load = sim ? clamp((v._la || 0) * 0.011, -0.16, 0.14) : 0;
       v.mu = tyre;
       if (p) a = this._drive(v, p, vF, tyre, healthK, sim, dt) * tow;
       else if (c.accel > 0 && vF > -0.6) {
@@ -1671,7 +1696,9 @@ export class Vehicles {
       if (spd0 < 4) latK = Math.max(latK, 10);
       if (shoved) latK = Math.min(latK, 2.5);
       const sBefore = Math.hypot(vF, vL);
-      vL *= Math.exp(-latK * dt);
+      const vL0 = vL; vL *= Math.exp(-latK * dt);
+      // tyres can only take so much sideways speed away per second: a big slide runs on for metres instead of stopping dead
+      if (spd0 > 4 && (sim || v.driver === null)) { const mx = (sim ? 1.75 : 1.1) * CORNER * tyre * dt; if (Math.abs(vL0 - vL) > mx) vL = vL0 - Math.sign(vL0) * mx; }
       if (vF > 0.5) {
         const keep = lerp(0.45, 0.55 + 0.25 * c.accel, dk) * (c.handbrake ? 0.92 : 1);
         const sAfter = Math.hypot(vF, vL), sNew = lerp(sAfter, sBefore, keep);
@@ -1692,6 +1719,7 @@ export class Vehicles {
       const rMax = latMax / Math.max(spd, 1.5);
       rT = clamp(rT, -rMax, rMax);
       if (v.assistYaw && v.driver === 'player') rT += v.assistYaw * (1 - dk);
+      if (sim && v.split && absF > 4) rT += v.split * (c.brake * 0.5 + c.accel * 0.12) * Math.min(1, absF / 16) * (NO_ABS.has(v.type) ? 1.6 : 1); // one side on grass or sand: braking swings the car to the side that grips
       if (v.pull) rT += v.pull * clamp(vF / 12, -1, 1); // a bent or flat wheel drags to its side
       if (dk > 0.01) {
         const sg = Math.sign(slip);
@@ -1712,6 +1740,7 @@ export class Vehicles {
       v.drifting = false;
       v.braking = c.brake > 0.05;
     }
+    if (!v.airborne && !v.flipped && !v.sinking) this._topple(v, vF, vL, dt);
     v.throttle = c.accel - c.brake;
     v.heading = h0 + v.yawRate * dt;
     // velocity recomposed in the OLD frame (the new heading creates slip next step)
@@ -1741,6 +1770,10 @@ export class Vehicles {
         } else v.airPitch = damp(v.airPitch, 0, 10, dt);
       }
     }
+    if (v.tiltT !== undefined) { // rocking to rest after a roll
+      v.tiltZ = v.airborne ? v.tiltZ : damp(v.tiltZ, v.tiltT, 7, dt);
+      if (v.airborne || Math.abs(v.tiltZ - v.tiltT) < 0.015) { if (!v.airborne) v.tiltZ = v.tiltT; v.tiltT = undefined; }
+    }
     if (v.airborne) {
       v.vy -= GRAV * dt;
       v.y += v.vy * dt;
@@ -1753,10 +1786,18 @@ export class Vehicles {
         v.y = floor; v.airborne = false; v.vy = 0;
         v.bounceV -= Math.min(imp, 14) * 0.06;
         v.pitchV += v.airPitch * 3;
-        if (v.exploded || v.rolling) {
-          const up = Math.abs(wrapAngle(v.tiltZ)) > 1.6;
+        // still turning over and still travelling: it bounces off the ground and goes round again, losing a third of its spin each time
+        const hv = Math.hypot(vx, vz);
+        if (v.rolling && !v.exploded && Math.abs(v.tiltVZ) > 2.4 && hv > 5.5 && (v.tumbles || 0) < 5) {
+          v.tumbles = (v.tumbles || 0) + 1; v.airborne = true; v.y = floor + 0.02; v.vy = Math.min(3.6, 1.1 + hv * 0.12); v.tiltVZ *= 0.74; v.tiltVX *= 0.6; vx *= 0.8; vz *= 0.8; v.yawRate *= 0.7;
+          G.audio?.play?.('crash', { position: v.position, volume: 0.75, pitch: 0.75 + Math.random() * 0.2 });
+          if (v.distP < 90) { this._sparks(v.position.x, floor + 0.3, v.position.z, 9); this._debris(v.position.x, floor + 0.5, v.position.z, v); if (G.physics?.panel && Math.random() < 0.45) G.physics.panel(v.position.x, floor + 0.7, v.position.z, v.color, v, (Math.random() * 4) | 0); }
+          const sd = v.tiltVZ > 0 ? 1 : -1; this._dent(v, v.position.x + ch * sd * v.width, v.position.z - sh * sd * v.width, 0.5, 1.4);
+          this.damage(v, 45 + hv * 2.5, { type: 'crash' });
+        } else if (v.exploded || v.rolling) {
+          const w = wrapAngle(v.tiltZ), up = Math.abs(w) > 1.45; v.tumbles = 0;
           v.tiltVX = 0; v.tiltVZ = 0; v.tiltX = clamp(wrapAngle(v.tiltX), -0.3, 0.3) * 0.5;
-          v.tiltZ = up ? Math.PI : clamp(wrapAngle(v.tiltZ), -0.25, 0.25) * (v.exploded ? 1 : 0);
+          if (v.exploded) v.tiltZ = up ? Math.PI : clamp(w, -0.25, 0.25); else { v.tiltZ = w; v.tiltT = up ? (w < 0 ? -Math.PI : Math.PI) : 0; } // settles onto its wheels or its roof
           if (v.rolling) {
             v.rolling = false;
             if (up && !v.exploded) { v.flipped = true; v.flipT = 0; v.rockT = 0; }
@@ -1924,8 +1965,12 @@ export class Vehicles {
   }
 
   // surface under the car: asphalt 1, wet asphalt less, pavement, grass, sand
-  _mu(v) {
-    const W = this.G.world, x = v.position.x, z = v.position.z; if (v.distP > 150) return 1; const k = W._rast ? W._rast(x, z) : 1, wet = W.U?.uWet?.value || 0, soft = v.type === 'suv' || v.type === 'pickup' ? 0.13 : v.type === 'lince' ? 0.16 : 0;
+  _muSides(v, s, c) {
+    const w = v.width * 0.42; if (v.onRoof) { v.split = 0; return this._mu(v); }
+    const L = this._mu(v, v.position.x + c * w, v.position.z - s * w), R = this._mu(v, v.position.x - c * w, v.position.z + s * w); v.split = L - R; return (L + R) / 2;
+  }
+  _mu(v, x = v.position.x, z = v.position.z) {
+    const W = this.G.world; if (v.distP > 150) return 1; const k = W._rast ? W._rast(x, z) : 1, wet = W.U?.uWet?.value || 0, soft = v.type === 'suv' || v.type === 'pickup' ? 0.13 : v.type === 'lince' ? 0.16 : 0;
     if (v.onRoof) return 0.95; if (k === 1 || k === 8) return 1 - 0.3 * wet; if (k === 2 || k === 7) return 0.96 - 0.3 * wet; if (k === 3) return 0.6 + soft; return 0.74 + soft - 0.16 * wet;
   }
   _align(v) { const W = v.meta.wheels; let p = 0; for (let i = 0; i < W.length; i++) { const k = (v.bent?.[i] || 0) * 0.5 + (v.flat?.[i] || 0) * 0.09; if (k && (W[i].steer || v.flat?.[i])) p += Math.sign(W[i].x || 0) * k; } v.pull = clamp(p, -0.16, 0.16); }
@@ -1977,7 +2022,7 @@ export class Vehicles {
       W._cellsAround(ox, oz, r, (c) => {
         if (maxH !== Infinity && c.h <= maxH) return;
         if (c.y0 !== undefined && c.y0 >= (v ? v.y + v.height : 2.2)) return;
-        if (c._brkPend) return;
+        if (c._brkPend || c.over && maxH === 0.25) return; // c.over: the parapets of the bridge, high above a boat
         const qx = clamp(ox, c.minX, c.maxX), qz = clamp(oz, c.minZ, c.maxZ);
         const dx = ox - qx, dz = oz - qz, d2 = dx * dx + dz * dz;
         if (d2 >= r * r) return;
@@ -2190,6 +2235,14 @@ export class Vehicles {
         const jj = -(1 + e) * vn / (iA + iB + rnA * rnA / A.inertia + rnB * rnB / B.inertia);
         A.velocity.x += bnx * jj * iA; A.velocity.z += bnz * jj * iA; A.yawRate += jj * rnA / A.inertia * 0.7;
         B.velocity.x -= bnx * jj * iB; B.velocity.z -= bnz * jj * iB; B.yawRate -= jj * rnB / B.inertia * 0.7;
+        // paint against paint: friction along the contact (Coulomb), so a glancing blow drags and turns both cars instead of sliding off like ice
+        {
+          const tx = -bnz, tz = bnx, wx = A.velocity.x + A.yawRate * rAz - B.velocity.x - B.yawRate * rBz, wz = A.velocity.z - A.yawRate * rAx - B.velocity.z + B.yawRate * rBx;
+          const vt = wx * tx + wz * tz, rtA = rAz * tx - rAx * tz, rtB = rBz * tx - rBx * tz, jm = 0.32 * jj, jt = clamp(-vt / (iA + iB + rtA * rtA / A.inertia + rtB * rtB / B.inertia), -jm, jm);
+          A.velocity.x += tx * jt * iA; A.velocity.z += tz * jt * iA; A.yawRate += jt * rtA / A.inertia * 0.6;
+          B.velocity.x -= tx * jt * iB; B.velocity.z -= tz * jt * iB; B.yawRate -= jt * rtB / B.inertia * 0.6;
+          if (Math.abs(vt) > 5 && Math.random() < 0.5 && A.distP < 60) this._sparks(bcx, A.y + 0.5, bcz, 2);
+        }
         const imp = -vn;
         if (imp > 2) {
           const share = 2 * B.mass / (A.mass + B.mass), shareB = 2 * A.mass / (A.mass + B.mass);
@@ -2324,7 +2377,7 @@ export class Vehicles {
       if (!v._flipHint && v.flipT > 0.6) { v._flipHint = true; G.hud?.notify?.('¡Volcado! Gira (A/D) para darle la vuelta o sal del coche', 2600); }
       const rocking = Math.abs(v.ctrl.steer) > 0.1 && Math.abs(v.speed) < 3;
       v.rockT = rocking ? v.rockT + dt : Math.max(0, v.rockT - dt * 2);
-      v.tiltZ = Math.PI + Math.sin(this.t * 10) * 0.1 * Math.min(1, v.rockT * 2) * (rocking ? 1 : 0);
+      if (v.tiltT === undefined) v.tiltZ = Math.PI + Math.sin(this.t * 10) * 0.1 * Math.min(1, v.rockT * 2) * (rocking ? 1 : 0);
       if (v.rockT > 0.9) {
         v.rockT = 0; v.airborne = true; v.rolling = true; v.vy = 4.2;
         v.tiltVZ = (v.ctrl.steer > 0 ? 1 : -1) * Math.PI / (2 * 4.2 / GRAV);

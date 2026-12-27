@@ -4,6 +4,7 @@
 // Fuel: v.fuel in % of the tank, as in the cars; v.dry when there is none left. Any mooring has a hose. With the tank empty he rows.
 // Own hulls and names: Marejada 23 (speedboat), Salpicón (water scooter), La Paciencia (fishing boat).
 import * as THREE from 'three';
+import { CAYO } from './layout.js';
 import { clamp, damp, lerp, makeRng, smoothstep, wrapAngle, TAU } from './util.js';
 
 const WATER_Y = -0.6;
@@ -184,7 +185,7 @@ export class Boats {
   }
 
   // is this spot of the hull over land (or a quay)?
-  _dry(x, z) { return !this.G.world.supportAt(x, z, 0.2, 0.15, 0.2).water; }
+  _dry(x, z) { if (x > 612.5 && x < 683.5 && Math.abs(z - CAYO.bridgeZ) < 10) return false; /* the ship channel, between the gates of the bridge */ return !this.G.world.supportAt(x, z, 0.2, 0.15, 0.2).water; }
 
   _update(v, dt) {
     const G = this.G, W = G.world, V = G.vehicles, D = v.def, B = v.bs;
