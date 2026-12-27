@@ -1,10 +1,11 @@
-// Real shop fronts. The facades far away are painted; the premises near Telmo are not: this module opens a hole in the wall
-// (world.U.uHole, cut in the facade shader) and puts there what belongs in it: frame, glass, a door leaf that swings as he
+// Real shop fronts. The facades far away are painted; the premises near the player are not: this module opens a hole in the wall
+// (world.U.uHole, cut in the facade shader) and puts there what belongs in it: frame, glass, a door leaf that swings as somebody
 // comes near and, behind them, the very room interiors.js builds for that door (interiors.preview, cropped to what can be
-// seen). Walking through the door takes him to the same room (interiors._walkThrough), so nothing changes on the way in.
+// seen). Walking through the door leads to the same room (interiors._walkThrough), so nothing changes on the way in.
 import * as THREE from 'three';
 import { clamp, damp, lerp } from './util.js';
 
+const _box = new THREE.Box3();
 const Y0 = 0.15, HW = 1.865, TOP = 3.41, DOOR_T = -1.355; // half width of the opening, its top, and the door axis from its centre
 const RANGE = 30, _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _v = new THREE.Vector3(), _s = new THREE.Vector3(1, 1, 1), _c = new THREE.Color(), HID = new THREE.Matrix4().makeScale(0, 0, 0);
 
@@ -33,7 +34,7 @@ export class Shopfronts {
 
   init() {
     const G = this.G, W = G.world, low = this.low = G.settings?.quality === 'low'; if (!W?.U?.uHole || !G.interiors?.preview) return;
-    this.max = Math.min(12, G.q?.shops ?? (low ? 5 : 9)); if (!this.max) return; this.root.name = 'shopfronts'; G.scene.add(this.root);
+    this.max = Math.min(12, G.q?.shops ?? (low ? 5 : 9)); if (!this.max) return; this.budget = low ? 26e3 : G.level === 'max' ? 80e3 : 42e3; this.root.name = 'shopfronts'; G.scene.add(this.root);
     // every painted bay with its opening, in a grid of 40 m
     this.grid = new Map(); let n = 0;
     for (const d of W.doors) {
@@ -60,23 +61,35 @@ export class Shopfronts {
     const G = this.G, P = G.player.position, C = G.camera.position, L = [], gx = Math.floor(P.x / 40), gz = Math.floor(P.z / 40);
     if (!G.world.space && P.y < 40) for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const b of this.grid.get(gx + i + ',' + (gz + j)) || []) {
       const dx = P.x - b.x, dz = P.z - b.z, r = Math.hypot(dx, dz); if (r > RANGE || dx * b.nx + dz * b.nz < -0.5 || (C.x - b.x) * b.nx + (C.z - b.z) * b.nz < 0) continue;
-      if (b.d.bay !== 'm' && !G.interiors.isOpen(b.d)) continue; b.r = r - (this.bays.includes(b) ? 3 : 0); L.push(b);
+      if (b.bad || b.d.bay !== 'm' && !G.interiors.isOpen(b.d)) continue; b.r = r - (this.bays.includes(b) ? 3 : 0); L.push(b);
     }
-    L.sort((a, b) => a.r - b.r); return L.slice(0, this.max);
+    L.sort((a, b) => a.r - b.r); if (L.length > this.max) L.length = this.max;
+    // the three nearest always; the others while the rooms fit in the budget of triangles (one not built yet counts as a typical one)
+    let t = 0; for (let i = 0; i < L.length; i++) { t += this.cache.get(L[i].d.id)?.tris ?? 7000; if (i > 2 && t > this.budget) { L.length = i; break; } } return L;
   }
   _room(b) {
     const id = b.d.id; let c = this.cache.get(id); if (c) { this.cache.delete(id); this.cache.set(id, c); return c; }
-    c = this.G.interiors.preview(b.d, this.mat, this.blend); if (!c) c = { group: new THREE.Group() };
+    c = this.G.interiors.preview(b.d, this.mat, this.blend); if (!c) c = { group: new THREE.Group() }; c.tris = 0; c.group.traverse((m) => { const g = m.geometry; if (g) c.tris += (g.index || g.attributes.position).count / 3; });
     c.group.position.set(b.d.x, Y0, b.d.z); c.group.rotation.y = c.a || 0; c.group.visible = false; this.root.add(c.group); this.cache.set(id, c);
+    if (b.bad = this._out(c.group)) { c.group.traverse((m) => m.geometry?.dispose()); this.root.remove(c.group); this.cache.delete(id); return null; }
     const cap = this.low ? 10 : 22; for (const [k, o] of this.cache) { if (this.cache.size <= cap) break; if (this.bays.some((q) => q.d.id === k)) continue; o.group.traverse((m) => m.geometry?.dispose()); this.root.remove(o.group); this.cache.delete(k); }
     return c;
   }
+
+  // does this room stick out of its building? At corners and passages it would stand out in the open: that front stays painted
+  _out(g) {
+    const W = this.G.world, B = _box.setFromObject(g), a = B.min, b = B.max, m = 0.45; if (B.isEmpty()) return false;
+    for (let x = a.x + m; x <= b.x - m + 0.01; x += Math.max(0.5, (b.x - a.x - 2 * m) / 5)) for (let z = a.z + m; z <= b.z - m + 0.01; z += Math.max(0.5, (b.z - a.z - 2 * m) / 5)) if (!W.collideAt(x, z, 0.05, 1.5).hit && this._seen(x, z)) return true;
+    return false;
+  }
+  // is there pavement or road within two metres, with no wall between? A closed courtyard has none: nobody sees what stands there
+  _seen(x, z) { const W = this.G.world; for (const [i, j] of [[0, 1], [1, 0], [0, -1], [-1, 0]]) for (let d = 0; d < 2; d += 0.6) { const a = x + i * d, b = z + j * d; if (W.collideAt(a, b, 0.05, 1.5).hit) break; if (W.isSidewalk(a, b) || W.isRoad(a, b)) return true; } return false; }
 
   update(dt) {
     if (!this.ready || !(dt >= 0)) return; const G = this.G, U = G.world.U, space = !!G.world.space; this.root.visible = !space && this.enabled; if (space || !this.enabled) { U.uHoleN.value = 0; return; }
     this._t -= dt; if (this._t <= 0) { this._t = 0.25; this._next = this._choose(); }
     // a new room is built only every few frames (4-20 ms each); the painted front stays until it is ready
-    const next = this._next || []; for (const b of next) { if (this.bays.includes(b)) continue; if (!this.cache.has(b.d.id)) { if (this._wait > 0) continue; this._wait = 3; } b.room = this._room(b); this.bays.push(b); }
+    const next = this._next || [], fast = Math.abs(G.player.vehicle?.speed || 0) > 14; for (const b of next) { if (b.bad || this.bays.includes(b)) continue; if (!this.cache.has(b.d.id)) { if (this._wait > 0 || fast) continue; this._wait = 3; } const room = this._room(b); if (!room) continue; b.room = room; this.bays.push(b); }
     this._wait--; for (let i = this.bays.length - 1; i >= 0; i--) if (!next.includes(this.bays[i])) { const b = this.bays[i]; b.room.group.visible = false; b.room = null; b.open = 0; this.bays.splice(i, 1); }
     while (this.bays.length > this.max) { const b = this.bays.shift(); b.room.group.visible = false; b.room = null; }
     const night = G.world.nightFactor || 0; this.uIn.value.setRGB(lerp(0.86, 0.95, night), lerp(0.82, 0.8, night), lerp(0.76, 0.62, night));

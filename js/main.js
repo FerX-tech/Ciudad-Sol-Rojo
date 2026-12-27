@@ -22,6 +22,12 @@ import { Shopfronts } from './shopfronts.js';
 import { Vida } from './vida.js';
 import { Gps } from './gps.js';
 import { Story4 } from './story4.js';
+import { Story5 } from './story5.js';
+import { Ruta } from './ruta.js';
+import { Tuning } from './tuning.js';
+import { Workshop } from './workshop.js';
+import { Averia } from './averia.js';
+import { Surtidor } from './surtidor.js';
 import { setup as setupQuality } from './quality.js';
 import { Story3 } from './story3.js';
 import { Story2 } from './story2.js';
@@ -75,10 +81,10 @@ function showWebGLHelp(e) {
   const nav = brave ? 'brave' : 'chrome';
   const box = document.createElement('div');
   box.id = 'webgl-help';
-  box.style.cssText = 'position:fixed;inset:0;z-index:99;display:flex;align-items:center;justify-content:center;background:rgba(20,6,32,.72);font-family:Barlow,system-ui,sans-serif;color:#fff;padding:16px';
+  box.style.cssText = 'position:fixed;inset:0;z-index:99;display:flex;align-items:center;justify-content:center;background:rgba(14,27,32,.86);font-family:Barlow,system-ui,sans-serif;color:#fff;padding:16px';
   box.innerHTML = `
-    <div style="max-width:620px;background:#2a0b3d;border:2px solid #ff5e6c;border-radius:14px;padding:24px 28px;box-shadow:0 10px 40px rgba(0,0,0,.5);line-height:1.45">
-      <h2 style="margin:0 0 8px;font-family:Anton,Impact,sans-serif;font-weight:400;letter-spacing:1px;font-size:30px;color:#ffb36b">Tu navegador no deja usar los gráficos 3D</h2>
+    <div style="max-width:620px;background:#12252c;border:2px solid #f2402f;border-radius:14px;padding:24px 28px;box-shadow:0 10px 40px rgba(0,0,0,.5);line-height:1.45">
+      <h2 style="margin:0 0 8px;font-family:Anton,Impact,sans-serif;font-weight:400;letter-spacing:1px;font-size:30px;color:#f6efe0">Tu navegador no deja usar los gráficos 3D</h2>
       <p style="margin:0 0 12px;opacity:.85">El juego necesita WebGL y el navegador lo ha bloqueado (${(e && e.message) || 'sin detalles'}). Suele arreglarse así:</p>
       <ol style="margin:0 0 14px 20px;padding:0">
         <li><b>Cierra el navegador del todo</b> (todas las ventanas) y vuelve a abrir el juego. Si la tarjeta gráfica se reinició, el navegador bloquea el 3D hasta que lo reinicias.</li>
@@ -86,7 +92,7 @@ function showWebGLHelp(e) {
         <li>Si sigue igual, abre <code style="background:#0006;padding:1px 5px;border-radius:4px">${nav}://flags/#ignore-gpu-blocklist</code>, ponlo en <b>Enabled</b> y reinicia.</li>
         <li>Puedes comprobarlo en <code style="background:#0006;padding:1px 5px;border-radius:4px">${nav}://gpu</code>: «WebGL» debe decir <i>Hardware accelerated</i>.</li>
       </ol>
-      <button id="webgl-retry" style="font:600 18px 'Barlow Condensed',sans-serif;letter-spacing:.5px;padding:10px 18px;border:0;border-radius:8px;cursor:pointer;color:#2a0b3d;background:linear-gradient(90deg,#ffb36b,#ff5e6c)">Reintentar en modo ligero</button>
+      <button id="webgl-retry" style="font:600 18px 'Barlow Condensed',sans-serif;letter-spacing:.5px;padding:10px 18px;border:0;border-radius:8px;cursor:pointer;color:#fff;background:#f2402f">Reintentar en modo ligero</button>
     </div>`;
   document.body.appendChild(box);
   box.querySelector('#webgl-retry').onclick = () => {
@@ -146,7 +152,8 @@ async function boot(hotData) {
     ['world', World, 'Construyendo Puerto Palmera'],
     ['gfx', Gfx, 'Puliendo los reflejos'],
     ['cameraRig', CameraRig, 'Ajustando cámara'],
-    ['player', Player, 'Despertando a Telmo'],
+    ['player', Player, 'Despertando a Gael'],
+    ['tuning', Tuning, 'Ajustando válvulas'],
     ['vehicles', Vehicles, 'Llenando las calles de coches'],
     ['aircraft', Aircraft, 'Revisando los motores'],
     ['boats', Boats, 'Soltando amarras'],
@@ -161,6 +168,11 @@ async function boot(hotData) {
     ['story2', Story2, 'Atando cabos'],
     ['story3', Story3, 'Deshaciendo la maleta'],
     ['story4', Story4, 'Subiendo al faro'],
+    ['story5', Story5, 'Abriendo la autovía'],
+    ['ruta', Ruta, 'Cobrando el peaje'],
+    ['workshop', Workshop, 'Subiendo el elevador'],
+    ['averia', Averia, 'Llenando los extintores'],
+    ['surtidor', Surtidor, 'Abriendo la gasolinera'],
     ['intro', Intro, 'Ensayando la entrada'],
     ['gps', Gps, 'Desplegando el mapa'],
     ['hud', HUD, 'Pintando la interfaz'],
@@ -168,7 +180,7 @@ async function boot(hotData) {
     ['vida', Vida, 'Poniendo el calendario'],
   ];
   // systems added in v2: absent from old saves, so loading or resetting always calls their deserialize({})
-  const V2 = ['gfx', 'aircraft', 'interiors', 'club', 'story2', 'vida', 'story3', 'story4', 'intro'];
+  const V2 = ['tuning', 'workshop', 'averia', 'surtidor', 'gfx', 'aircraft', 'interiors', 'club', 'story2', 'vida', 'story3', 'story4', 'intro'];
   const systems = [];
   for (const [key, Cls] of order) {
     try { G[key] = new Cls(G); systems.push(key); }
@@ -214,7 +226,7 @@ async function boot(hotData) {
   G.saveSettings = () => saveJSON(SETTINGS_KEY, G.settings);
   G.hasSave = () => !!loadJSON(SAVE_KEY);
   G.loadSaved = () => G.load(loadJSON(SAVE_KEY));
-  G.newGame = () => { try { localStorage.removeItem(SAVE_KEY); } catch (e) {} };
+  G.newGame = () => {}; // the old game stays in its place until the new one saves for the first time
   // full reset to a fresh story (the world keeps running behind the title screen, so a previous session's
   // money, weapons, wanted level, story progress and position must be wiped explicitly). hud's "Nueva partida"
   // calls G.newGame() then G.resetGame().
@@ -293,10 +305,10 @@ async function boot(hotData) {
   fadeEl.style.cssText = 'position:fixed;inset:0;z-index:4;pointer-events:none;opacity:0;display:none;background:#000;' +
     'flex-direction:column;align-items:center;justify-content:center;text-align:center;color:#fff';
   fadeEl.innerHTML = '<div class="w" style="display:flex;flex-direction:column;align-items:center;transition:opacity .45s ease">' +
-    '<div class="k" style="font:600 clamp(13px,1.3vw,17px)/1 \'Barlow Condensed\',\'Arial Narrow\',sans-serif;letter-spacing:.42em;color:#ffb38a;opacity:.85;margin-bottom:1.2vh"></div>' +
-    '<div class="t" style="font:400 clamp(34px,5.2vw,72px)/1 Anton,Impact,sans-serif;letter-spacing:.06em;text-shadow:0 0 30px rgba(255,61,139,.45)"></div>' +
-    '<div class="r" style="width:min(320px,30vw);height:3px;margin:1.6vh 0;background:linear-gradient(90deg,transparent,#ff3d8b,#ff8a3d,transparent)"></div>' +
-    '<div class="s" style="font:600 clamp(15px,1.6vw,22px)/1.3 Barlow,\'Barlow Condensed\',sans-serif;color:#ffe6c7;opacity:.9"></div></div>';
+    '<div class="k" style="font:600 clamp(13px,1.3vw,17px)/1 \'Barlow Condensed\',\'Arial Narrow\',sans-serif;letter-spacing:.42em;color:#e9b44c;opacity:.95;margin-bottom:1.2vh"></div>' +
+    '<div class="t" style="font:400 clamp(34px,5.2vw,72px)/1 Anton,Impact,sans-serif;letter-spacing:.06em;text-shadow:0 2px 0 #0e1b20"></div>' +
+    '<div class="r" style="width:min(320px,30vw);height:3px;margin:1.6vh 0;background:linear-gradient(90deg,transparent,#f2402f,#e9b44c,transparent)"></div>' +
+    '<div class="s" style="font:600 clamp(15px,1.6vw,22px)/1.3 Barlow,\'Barlow Condensed\',sans-serif;color:#f6efe0;opacity:.9"></div></div>';
   document.body.appendChild(fadeEl);
   const fade = { v: 0, to: 0, speed: 1, card: 0 };
   const setCard = (kicker, title, sub) => {
@@ -333,7 +345,7 @@ async function boot(hotData) {
     G.cameraRig?.clearCinematic?.();
     flow.kind = kind; flow.t = 0; flow.stage = 0; flow.slow = 1; flow.inT = 0;
     G.setPhase(kind === 'busted' ? 'busted' : 'dead');
-    if (kind === 'busted') G.hud?.bigMessage?.('ARRESTADO', `${(G.missions?.storyIndex ?? 0) > (G.missions?.story?.findIndex?.((m) => m.id === 'quiroga') ?? 99) ? 'El sargento Pardo' : 'El inspector Ramos'} te suelta tras una "donación" · −$250`, 4200);
+    if (kind === 'busted') G.hud?.bigMessage?.('ARRESTADO', `${(G.missions?.storyIndex ?? 0) > (G.missions?.story?.findIndex?.((m) => m.id === 'quiroga') ?? 99) ? 'El sargento Pardo' : 'El subinspector Cobos'} te suelta tras una "donación" · −$250`, 4200);
     else G.hud?.bigMessage?.('HAS CAÍDO', 'Te despiertas en el Hospital San Rafael · −$100', 4200);
     G.audio?.play?.('fail');
   };
@@ -441,7 +453,7 @@ async function boot(hotData) {
 
   // ---- loop ----
   const clock = new THREE.Clock();
-  const simOrder = ['world', 'player', 'vehicles', 'aircraft', 'boats', 'physics', 'npcs', 'police', 'combat', 'interiors', 'club', 'fronts', 'missions', 'story2', 'vida', 'story3', 'story4', 'intro'];
+  const simOrder = ['world', 'player', 'vehicles', 'tuning', 'aircraft', 'boats', 'physics', 'npcs', 'police', 'combat', 'interiors', 'club', 'fronts', 'missions', 'story2', 'vida', 'story3', 'story4', 'surtidor', 'averia', 'ruta', 'workshop', 'intro'];
   const alwaysOrder = ['cameraRig', 'gfx', 'hud', 'gps', 'audio'];
   let fpsAcc = 0, fpsN = 0;
   G.fps = 60;
@@ -541,7 +553,7 @@ function setupInstall() {
   btn.textContent = 'Instalar juego';
   btn.hidden = true;
   btn.style.cssText = 'position:fixed;right:16px;top:16px;z-index:60;min-height:44px;padding:10px 18px;border:0;border-radius:999px;' +
-    'background:linear-gradient(90deg,#ff7a3d,#ff3d8b);color:#fff;font:700 16px "Barlow Condensed",system-ui,sans-serif;' +
+    'background:#f2402f;color:#fff;font:700 16px "Barlow Condensed",system-ui,sans-serif;' +
     'letter-spacing:.04em;box-shadow:0 4px 18px #0007;cursor:pointer';
   const sync = () => { btn.hidden = !deferred || !['title', 'paused'].includes(document.body.dataset.phase); };
   new MutationObserver(sync).observe(document.body, { attributes: true, attributeFilter: ['data-phase'] });

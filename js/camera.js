@@ -1,5 +1,6 @@
 // SOL ROJO — Puerto Palmera. Third-person camera rig.
-// Modes: 'foot' (orbit behind Telmo), 'aim' (over the shoulder, zoomed), 'car' (chase / far / bonnet / driver's seat),
+// Modes: 'foot' (orbit behind Gael), 'aim' (over the shoulder, zoomed), 'car' (chase / far / bonnet / driver's seat),
+// over an open bonnet ('bay': close to his shoulder, framing the engine while he stands there), behind a caravan, along slopes,
 // plus a cinematic title flyover, a death/arrest orbit and an optional scripted override.
 // Collision: cone of rays (≈ sphere cast) against buildings, props and vehicles, a lateral shoulder
 // check (auto/manual shoulder swap, X), thin-prop proximity push, canopy/awning height caps,
@@ -42,6 +43,8 @@ const _castRes = { d: Infinity, thin: false };
 const _po = new THREE.Vector3();
 const _pd = new THREE.Vector3();
 const _saveR = new THREE.Vector3();
+const _bay = new THREE.Vector3(), _bayP = new THREE.Vector3(), _bayQ = new THREE.Quaternion(), _m4 = new THREE.Matrix4(), _UP = new THREE.Vector3(0, 1, 0);
+const BAY_R = 1.5, BAY_SIDE = 0.5, BAY_PITCH = 0.62, FOV_BAY = 50, FLAP_SIDE = 0.95, FLAP_PITCH = 0.14;   // over an open bonnet, and under a flap that swings up over his head
 const _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion(), _qc = new THREE.Quaternion();
 const _eu = new THREE.Euler(0, 0, 0, 'YXZ');
 const _probeRes = { d: 0, len: 1, vis: 1, dHead: 9, q: 0, sh: 0 };
@@ -102,12 +105,17 @@ export class CameraRig {
     this._swingAccum = 0;       // total automatic swing since the user last looked around
     this._sideEval = 0;
     this._sideBoom = 0;         // 1 when the preferred shoulder's boom is blocked and the other is clear
-    this._aimExtra = 0;         // extra shoulder offset in aim mode so Telmo stays off the crosshair
-    this._aimCover = 0;         // 1 while Telmo would cover the crosshair (ghosted)
+    this._aimExtra = 0;         // extra shoulder offset in aim mode so Gael stays off the crosshair
+    this._aimCover = 0;         // 1 while Gael would cover the crosshair (ghosted)
     this._wallDist = 9;
     this._nearT = NEAR_DEF;
     this.debug = null;          // last tight-space solver decision (inspect in tests)
     this._viewPicked = false;
+    this.bay = null;            // vehicle whose open bonnet he is working on (hood:open .. hood:close)
+    this._bayW = 0; this._bayOut = 0;
+    this._slope = 0;            // smoothed pitch of the ground along the view (rad, + uphill)
+    this._skipT = null;         // caravan of the car we follow: it never blocks the boom
+    this._towW = 0;
 
     this._shakeI = 0; this._shakeT = 0; this._shakeDur = 0; this._shakeSeed = Math.random() * 100;
     this._trauma = 0;
@@ -142,6 +150,8 @@ export class CameraRig {
       }
       if (e?.phase === 'dead' || e?.phase === 'busted') { this._deathYaw = this.yaw; this._deathTarget = this.yaw; this._deathEval = 0; }
     });
+    this.G.events?.on?.('hood:open', (e) => { const P = this.G.player, v = e?.v; if (v && P && !P.vehicle && Math.hypot(P.position.x - v.position.x, P.position.z - v.position.z) < (v.length || 4.4) / 2 + 2) { this.bay = v; this._bayOut = 0; } });
+    this.G.events?.on?.('hood:close', (e) => { if (e?.v === this.bay) this.bay = null; });
     this.G.events?.on?.('player:exitedVehicle', () => { this._freeLook = 0; this._enterSwing = 0; });
     this.G.events?.on?.('player:enteredVehicle', (e) => {
       const v = e?.v || this.G.player?.vehicle;
@@ -177,7 +187,7 @@ export class CameraRig {
     this._sideBoom = 0; this._aimExtra = 0; this._aimCover = 0;
   }
 
-  // On (re)spawn: turn Telmo and the camera toward the most open direction (down the street rather
+  // On (re)spawn: turn Gael and the camera toward the most open direction (down the street rather
   // than into a facade or a palm right behind/in front of the lens). Prefers small turns.
   pickOpenView() {
     const G = this.G, p = G.player;
@@ -196,7 +206,7 @@ export class CameraRig {
       const ahead = Math.min(90, this._cast(piv, _dir, 90, false).d);
       _dir.set(-fx, 0.2, -fz).normalize();
       const back = Math.min(5, this._cast(piv, _dir, 5, false).d);
-      // thin props (palms, poles) near the would-be camera spot or just past Telmo, in the middle of the view
+      // thin props (palms, poles) near the would-be camera spot or just past Gael, in the middle of the view
       _desired.set(piv.x - fx * 4.5, piv.y + 0.6, piv.z - fz * 4.5);
       let thinPen = 0;
       G.world._cellsAround?.(piv.x, piv.z, 6, (c) => {
@@ -288,7 +298,8 @@ export class CameraRig {
     const ext = this._modes && this._modes.find((m) => m.when(player));
     if (ext) { this._setFade(1); this.mode = ext.id; ext.update(this, dt, player, looking); }
     else if (v) { this._setFade(1); this._carCam(dt, v, looking); }
-    else this._footCam(dt, player, looking);
+    else { this._footCam(dt, player, looking); this._bayCam(dt, player, looking, aiming || hip); }
+    if (v || ext) { this.bay = null; this._bayW = 0; }
     this._finish(dt);
   }
 
@@ -348,18 +359,56 @@ export class CameraRig {
     if (P?._drv?.gunOn) { const g = G.combat?.guns?.[G.combat._driveByWeapon?.()]; if (g?.mesh && g.mesh.parent === P.weaponHand) g.mesh.visible = true; }
   }
 
+  // ---------------------------------------------------------------- over an open bonnet
+  // where the engine is, in world metres (written into out)
+  _bayPoint(v, out) {
+    const h = this.G.vehicles?.hoodCam?.(v)?.look; if (h) return out.copy(h);
+    const b = v.meta?.bay?.pos, s = Math.sin(v.heading || 0), c = Math.cos(v.heading || 0), z = b ? b[2] : (v.length || 4.4) * 0.34, x = b ? b[0] : 0;
+    return out.set(v.position.x + x * c + z * s, (v.position.y || 0) + (b ? b[1] + 0.12 : 0.72), v.position.z - x * s + z * c);
+  }
+  // Laid over the walking camera: comes in beside his shoulder and looks down on the engine. The mouse still turns round it a little;
+  // two steps away, a run or a drawn gun and it lets go. Coming back to the same bonnet brings it back.
+  _bayCam(dt, player, looking, armed) {
+    const v = this.bay; let on = false;
+    if (v && player) {
+      const E = this._bayPoint(v, _bay), dx = E.x - player.position.x, dz = E.z - player.position.z, d = Math.hypot(dx, dz);
+      if (v.removed || v.exploded || v.hoodUp === false || d > 14) this.bay = null;
+      else {
+        on = !armed && player.state === 'foot' && d < (this._bayOut > 0.25 ? 1.95 : 2.7) && (player.speed || 0) < (this._bayOut > 0.25 ? 0.6 : 2.4); this._bayOut = on ? Math.max(0, this._bayOut - dt * 2) : Math.min(1, this._bayOut + dt * 4);
+        if (on) {
+          const to = Math.atan2(dx, dz), flap = !!v.meta?.hood?.flap; if (!looking) this.yaw = wrapAngle(dampAngle(this.yaw, to, 4, dt)); else this.yaw = wrapAngle(to + clamp(wrapAngle(this.yaw - to), -0.95, 0.95));
+          this.pitch = looking ? clamp(this.pitch, flap ? -0.05 : 0.3, flap ? 0.26 : 1.1) : damp(this.pitch, flap ? FLAP_PITCH : BAY_PITCH, 3, dt); this._swingTarget = null;
+        }
+      }
+    }
+    this._bayW = damp(this._bayW, on ? 1 : 0, on ? 3.6 : 5, dt); const w = this._bayW < 0.002 ? this._bayW = 0 : smoothstep(0, 1, this._bayW); if (!w || !v) { if (!v) this._bayW = 0; return; }
+    const cam = this.G.camera, E = _bay, cp = Math.cos(this.pitch), sp = Math.sin(this.pitch), sd = this._sideS * (v.meta?.hood?.flap ? FLAP_SIDE : BAY_SIDE), fx = Math.sin(this.yaw) * cp, fz = Math.cos(this.yaw) * cp;
+    _bayP.set(E.x - fx * BAY_R - Math.cos(this.yaw) * sd, E.y + sp * BAY_R + 0.05, E.z - fz * BAY_R + Math.sin(this.yaw) * sd);
+    // a wall right behind him, or a garage door half down: slide along the line to the engine
+    _dir.subVectors(_bayP, E); const l = _dir.length(); _dir.multiplyScalar(1 / l); this._skipV = v; this._thinFrom = 0; const r = this._cast(E, _dir, l + WALL_GAP, false); if (r.d < l + WALL_GAP) _bayP.copy(E).addScaledVector(_dir, Math.max(0.7, r.d - WALL_GAP));
+    _m4.lookAt(_bayP, E, _UP); _bayQ.setFromRotationMatrix(_m4); cam.position.lerp(_bayP, w); cam.quaternion.slerp(_bayQ, w); this.position.copy(cam.position); this.fov = lerp(this.fov, FOV_BAY, w * (1 - Math.exp(-8 * dt)));
+    const pp = player.position, dh = Math.hypot(cam.position.x - pp.x, cam.position.z - pp.z, Math.max(0, cam.position.y - pp.y - 1.8)); this._setFade(Math.min(this._fade, smoothstep(0.12, 0.42, dh))); this._nearT = NEAR_MIN;
+  }
+
+  // Slope of the land along the view, so that uphill the lens does not stare at the grass nor downhill at the sky
+  _slopeAt(dt, x, z, yaw, reach, on) {
+    const W = this.G.world; let s = 0;
+    if (on && W?.terrainHeight && !W.space && (W.terrainHeight(x, z) > 0.05 || W.terrainHeight(x + Math.sin(yaw) * reach, z + Math.cos(yaw) * reach) > 0.05)) { const fx = Math.sin(yaw) * reach, fz = Math.cos(yaw) * reach; s = clamp(Math.atan2(W.terrainHeight(x + fx, z + fz) - W.terrainHeight(x - fx * 0.7, z - fz * 0.7), reach * 1.7), -0.55, 0.55); }
+    this._slope = damp(this._slope, s, 2.2, dt); if (Math.abs(this._slope) < 1e-4) this._slope = 0; return this._slope;
+  }
+
   // ---------------------------------------------------------------- on foot / aim
   _footCam(dt, player, looking) {
     const G = this.G;
     player?.setModelVisible?.(true);
-    this._hoodW = 0;
+    this._hoodW = 0; this._skipT = null; this._towW = 0;
     const pos = player?.position || _tmp.set(0, 0, 0);
     const aimK = this.mode === 'aim' ? 1 : 0;
     const hipK = this._hipK;
     const fv = FOOT_VIEWS[this.footView];
 
     // gentle auto-follow: only when running (mostly) straight away from the camera without
-    // touching the mouse — never for strafing / backing up (that made Telmo run in circles)
+    // touching the mouse — never for strafing / backing up (that made Gael run in circles)
     if (looking) this._idleLook = 0; else this._idleLook += dt;
     if (!aimK && hipK < 0.05 && player && this._idleLook > 3 && player.speed > 2.5 && player.state === 'foot') {
       const ax = G.input?.axis?.() || { x: 0, y: 0 };
@@ -385,7 +434,7 @@ export class CameraRig {
     this._pivotS.y = damp(this._pivotS.y, targetY, player?.grounded === false && !player?.swimming ? 6 : 14, dt);
 
     // tight spaces (exploring): swing the orbit toward open space when the boom stays blocked or a
-    // wall / palm hides Telmo — before pulling in and fading him
+    // wall / palm hides Gael — before pulling in and fading him
     if (!aimK && hipK < 0.05 && !room) this._swingSolve(dt, this._pivotS, player, looking, fv.dist, this._shoulder * this._sideS);
     else { this._swingTarget = null; this._blockT = 0; }
 
@@ -394,17 +443,18 @@ export class CameraRig {
     this._updateAutoSide(dt, this._pivotS, player, aimK ? AIM_DIST : room ? small : fv.dist, aimK ? AIM_SHOULDER : fv.shoulder, aimK ? 0 : 0.28);
     const effSide = this._autoSide || this.side;
     this._sideS = damp(this._sideS, effSide, 7, dt);
-    // aim: push the shoulder out further while Telmo would sit on the crosshair (short boom near walls)
+    // aim: push the shoulder out further while Gael would sit on the crosshair (short boom near walls)
     this._aimExtra = damp(this._aimExtra, aimK && this._aimCover ? 0.38 : 0, aimK && this._aimCover ? 6 : 3, dt);
 
     const fovT = aimK ? FOV_AIM : (room ? FOV_FOOT + 5 : FOV_FOOT) + (player?.isSprinting ? 6 : 0) - 3 * hipK;
     this.fov = damp(this.fov, fovT, 8, dt);
 
-    this._orbitYP(this._pivotS, this.yaw, this.pitch, this._dist, (this._shoulder + this._aimExtra * aimK) * this._sideS, aimK ? 0 : 0.28, dt, 0, player);
+    const slope = this._slopeAt(dt, pos.x, pos.z, this.yaw, 4, !aimK && hipK < 0.5 && player?.grounded !== false); // (never while aiming: the crosshair is the pitch)
+    this._orbitYP(this._pivotS, this.yaw, clamp(this.pitch - (aimK || hipK > 0.05 ? 0 : slope * 0.62), -0.75, 1.2), this._dist, (this._shoulder + this._aimExtra * aimK) * this._sideS, aimK ? 0 : room ? 0.28 + 0.34 * (1 - smoothstep(0.45, 0.95, this._collK)) : 0.28, dt, 0, player);
   }
 
   // Cheap what-if of the on-foot boom: for a yaw / signed shoulder offset, how long the boom can be and
-  // how much of Telmo (head, chest, hips) is visible from the resulting lens spot (walls, palms, poles and
+  // how much of Gael (head, chest, hips) is visible from the resulting lens spot (walls, palms, poles and
   // cars block). Leaves the rig's shared basis untouched. Returns the shared _probeRes.
   _probe(pivot, yaw, pitch, dist, shoulder, lift, player) {
     const cp = Math.cos(pitch), sp = Math.sin(pitch);
@@ -458,7 +508,7 @@ export class CameraRig {
     return R;
   }
 
-  // On foot, exploring: when the boom has been blocked (wall right behind Telmo, narrow alley) or a
+  // On foot, exploring: when the boom has been blocked (wall right behind Gael, narrow alley) or a
   // wall / palm has hidden him for a moment, orbit the camera toward the most open side (prefers
   // small swings). The user's own mouse/stick input always wins and cancels the swing.
   _swingSolve(dt, pivot, player, looking, dist, shoulder) {
@@ -562,16 +612,19 @@ export class CameraRig {
     const yaw = lookBack ? (v.heading || 0) + Math.PI : this.yaw;
     const pitch = lookBack ? far.pitch : this.pitch;
 
+    // towing: back and up until the whole rig fits, looking over the roof of the caravan
+    const tr = v.trailer || null; this._skipT = tr; this._towW = damp(this._towW, tr ? 1 : 0, 2.5, dt); if (this._towW < 0.002) this._towW = 0;
     const lenScale = clamp((v.length || 4.4) / 4.4, 0.8, 2.2);
     const pivotH = (v.type === 'truck' || v.type === 'van' ? 1.9 : 1.15);
     _pivot.set(v.position.x, (v.position.y || 0) + pivotH, v.position.z);
+    if (tr && !lookBack) { const k = this._towW * 0.3; _pivot.x = lerp(_pivot.x, tr.position.x, k); _pivot.z = lerp(_pivot.z, tr.position.z, k); _pivot.y += 0.55 * this._towW; }
 
     // bonnet camera: on the sprung body just ahead of the windscreen (meta.hood, measured from the shape)
     const hood = view.kind === 'hood' && !lookBack;
     this._hoodW = hood ? 1 : 0;
     player?.setModelVisible?.(!hood);
     if (hood) {
-      const h = v.heading || 0, H = v.meta?.hood || { x: 0, y: v.type === 'truck' || v.type === 'van' ? 2.1 : 1.25, z: (v.length || 4.4) * 0.12 };
+      const h = v.heading || 0, H = Number.isFinite(v.meta?.hood?.z) ? v.meta.hood : { x: 0, y: v.type === 'truck' || v.type === 'van' ? 2.1 : 1.25, z: (v.length || 4.4) * 0.12 };
       const pos = this.position.set(H.x, H.y, H.z).applyMatrix4(v.bodyMatrix || v.object.matrixWorld);
       const hyaw = this._freeLook > 0 ? this.yaw : h;
       if (this._freeLook <= 0) this.yaw = wrapAngle(h);
@@ -588,12 +641,13 @@ export class CameraRig {
 
     // speed pull-back with a little spring from acceleration
     const target = (far.dist + clamp(this._carSpeedSm * 0.055, 0, 3.6)) * lenScale + clamp(accel * 0.06, -0.6, 1.2);
-    this._carDist = damp(this._carDist, target, this._enterSwing > 0 ? 6 : 2.5, dt);
+    this._carDist = damp(this._carDist, target + (tr && !lookBack ? (tr.length || 4) * 0.85 + 1 : 0), this._enterSwing > 0 ? 6 : 2.5, dt);
     this.fov = damp(this.fov, FOV_FOOT + clamp(this._carSpeedSm * 0.32, 0, 20), 3, dt);
     this._dist = this._carDist;
     this._shoulder = damp(this._shoulder, 0, 6, dt);
     this._pivotS.copy(_pivot); this._pivotInit = true;
-    this._orbitYP(_pivot, yaw, pitch, this._carDist, 0, far.height * 0.6, dt, 1.2, null, v);
+    const slope = this._slopeAt(dt, v.position.x, v.position.z, yaw, 9, !v.airborne);
+    this._orbitYP(_pivot, yaw, clamp(pitch + (lookBack ? 0 : 0.13 * this._towW) - slope * 0.8, -0.75, 1.15), this._carDist, 0, far.height * 0.6, dt, 1.2, null, v);
   }
 
   // ---------------------------------------------------------------- shared orbit + collision
@@ -653,12 +707,12 @@ export class CameraRig {
     let d = len * this._collK;
     const pos = this.position.set(sx + _dir.x * d, sy + _dir.y * d, sz + _dir.z * d);
 
-    // 2b) thin props between the lens and Telmo (or filling the frame right in front of the lens):
+    // 2b) thin props between the lens and Gael (or filling the frame right in front of the lens):
     // slide sideways around them, or pull in past them when there is no room to the side
     if (player && !car) {
       this._thinTargets(pos, sx, sy, sz, d, player);
       if (this.mode === 'aim') {
-        // aiming: keep the tight shoulder framing — only small sideways dodges, never pull into Telmo
+        // aiming: keep the tight shoulder framing — only small sideways dodges, never pull into Gael
         this._tLat = clamp(this._tLat, -0.35, 0.35); this._tPull = 0;
       }
       this._thinLat = damp(this._thinLat, this._tLat, 5, dt);
@@ -700,6 +754,8 @@ export class CameraRig {
     // keep above ground / water
     const gy = G.world?.floorAt?.(pos.x, pos.z, sy, 0.05) ?? 0;
     if (pos.y < gy + 0.3) pos.y = gy + 0.3;
+    // over the brow of a hill: up until the land between the lens and him no longer cuts the view
+    if (this._slope && G.world?.terrainHeight) for (let i = 1; i < 4; i++) { const t = i * 0.25, g = G.world.terrainHeight(lerp(sx, pos.x, t), lerp(sz, pos.z, t)) + 0.22; if (lerp(sy, pos.y, t) < g) pos.y = Math.min(sy + (g - sy) / t, pos.y + 2.5); }
 
     // fade the player model only as a last resort, when the lens is within ~1 m of his head/body
     let dh = 9;
@@ -723,7 +779,7 @@ export class CameraRig {
       } else this._aimCover = 0;
       this._setFade(f);
     }
-    // near plane: pull it in when the lens is squeezed against a wall or Telmo (no see-through walls)
+    // near plane: pull it in when the lens is squeezed against a wall or Gael (no see-through walls)
     this._nearT = (this._wallDist < 0.5 || dh < 0.7) ? NEAR_MIN : NEAR_DEF;
 
     // orientation straight from yaw/pitch so the screen centre matches the aim ray
@@ -796,7 +852,7 @@ export class CameraRig {
     return best;
   }
 
-  // Aim mode: free screen space between Telmo's inner silhouette edge and the crosshair, as a fraction
+  // Aim mode: free screen space between Gael's inner silhouette edge and the crosshair, as a fraction
   // of the half screen width (< ~0.12 = he sits on / right next to the crosshair). `less` = lateral
   // offset to discount (to judge the framing without an extra offset already applied).
   _crosshairMargin(pos, pp, less) {
@@ -875,7 +931,7 @@ export class CameraRig {
     let best = Infinity;
     for (let i = 0; i < list.length; i++) {
       const v = list[i];
-      if (!v || !v.position || v === this._skipV || v === P?.vehicle || v.sinking) continue;
+      if (!v || !v.position || v === this._skipV || v === this._skipT || v === P?.vehicle || v.sinking) continue;
       const vx = v.position.x - o.x, vz = v.position.z - o.z;
       const br = (v.radius || 2.4) + 0.5;
       if (vx * vx + vz * vz > (maxDist + br) * (maxDist + br)) continue;
@@ -946,7 +1002,7 @@ export class CameraRig {
     const P = this.G.player;
     for (let i = 0; i < list.length; i++) {
       const v = list[i];
-      if (!v || !v.position || v === this._skipV || v === P?.vehicle) continue;
+      if (!v || !v.position || v === this._skipV || v === this._skipT || v === P?.vehicle) continue;
       const dx = pos.x - v.position.x, dz = pos.z - v.position.z;
       const br = (v.radius || 2.4) + 0.6;
       if (dx * dx + dz * dz > br * br) continue;
@@ -967,8 +1023,8 @@ export class CameraRig {
   }
 
   // Targets for the thin-prop dodge (sets this._tLat / this._tPull). pos = camera spot after the
-  // building cast, (sx,sy,sz) = shoulder pivot, d = boom length, player = Telmo.
-  // Two cases: a prop on the line of sight lens -> Telmo (it would hide him), and a prop so close to the
+  // building cast, (sx,sy,sz) = shoulder pivot, d = boom length, player = Gael.
+  // Two cases: a prop on the line of sight lens -> Gael (it would hide him), and a prop so close to the
   // lens that it fills the middle of the frame. Each can be solved by sliding the lens sideways
   // (lateral shift moves a prop at depth tN off the sight line by shift * (1 - tN / dist)) or by
   // pulling the lens in past it; the cheaper option wins.
@@ -991,10 +1047,10 @@ export class CameraRig {
         const t = px * fx + pz * fz;            // depth in front of the lens
         const l = px * rx + pz * rz;            // offset from the view axis (+ = right)
         if (t < -r) return;                     // behind the lens
-        const tN = px * ux + pz * uz;           // depth along the sight line to Telmo
+        const tN = px * ux + pz * uz;           // depth along the sight line to Gael
         const lN = px * uz - pz * ux;           // offset from that line (sign irrelevant, see below)
         let need = 0, dirSign = 0;
-        // (a) hides Telmo
+        // (a) hides Gael
         if (tN > 0 && tN < nL - 0.3) {
           const clear = r + 0.38;
           if (Math.abs(lN) < clear) {
@@ -1080,7 +1136,7 @@ export class CameraRig {
           if (dd > 2.7) return;
           cap = Math.min(cap, lerp(2.15, 9, smoothstep(1.1, 2.7, dd)));
         } else if (isThin(c)) {
-          // tree crowns: keep the lens, and its line of sight down to Telmo's head, under the leaves
+          // tree crowns: keep the lens, and its line of sight down to Gael's head, under the leaves
           const cr = this._crown(c);
           if (!cr) return;
           const cx = (c.minX + c.maxX) / 2, cz = (c.minZ + c.maxZ) / 2;

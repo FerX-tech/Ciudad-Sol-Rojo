@@ -32,9 +32,9 @@ const MAX_DPS = [0, 3.2, 4.6, 16, 21, 25];        // sustained police damage per
 const DPS_BURST = 1.0;                            // bucket capacity in seconds of MAX_DPS
 const COP_DMG = [0, 5, 6, 8, 9, 10];              // pistol bullet damage per star (smg ×0.8)
 const ARREST_DIST = 2.2, ARREST_TIME = 2.0;
-// Interiors: at RAID_WANTED stars officers who saw Telmo go in follow him after RAID_DELAY s, one every RAID_GAP s
+// Interiors: at RAID_WANTED stars officers who saw the player go in follow him after RAID_DELAY s, one every RAID_GAP s
 const RAID_WANTED = 3, RAID_MAX = 3, RAID_DELAY = 8, RAID_GAP = 1.3;
-// Air: the helicopter goes up at HELI_AIR_WANTED stars when Telmo flies, keeps AIR_BACK m behind and AIR_UP m above him
+// Air: the helicopter goes up at HELI_AIR_WANTED stars when the player flies, keeps AIR_BACK m behind and AIR_UP m above him
 const HELI_AIR_WANTED = 3, AIR_BACK = 34, AIR_UP = 9, AIR_TOP = 78;
 
 // crime table: min = stars it puts you at when witnessed, heat = added heat,
@@ -285,7 +285,7 @@ export class Police {
       const dead = e.type === 'murder' || victim?.alive === false;
       if (dead) { min = 3; heat = 1.5; } else { min = Math.max(min, 1); heat += 0.25; }
     }
-    if (/^car/.test(e.type) && e.vehicle && !e.vehicle.hot) e.vehicle.hot = (G.vehicles?.t || 0) + 300;
+    if (/^car/.test(e.type) && e.vehicle && !(e.vehicle.hot > (G.vehicles?.t || 0))) e.vehicle.hot = (G.vehicles?.t || 0) + 300;
     if (polVeh && e.type !== 'ramPolice') { witnessed = true; min = Math.max(min, 2); heat += 0.3; }
     if (e.type === 'hitPed' && (e.severity || 1) >= 2) heat += 0.2;
     if (!witnessed) witnessed = this._witnessed(pos, cfg.hear || 0);
@@ -459,6 +459,23 @@ export class Police {
     return seen ? nearestSeer : -1;
   }
 
+  // ======================================================================= plates
+  /** Patrols carry the plates of the cars reported today. They need a moment to read one: close and slow is quick, across the street at speed it may slip by. */
+  _plates(dt) {
+    this._hotT = (this._hotT || 0) - dt; if (this._hotT > 0) return; this._hotT = 0.4;
+    const G = this.G, hv = G.player?.vehicle, now = G.vehicles?.t || 0; if (!hv || hv.ext || !this._playing()) { this._read = 0; return; }
+    // chased in plain view: from now on they are looking for this car too, until it is another colour or some minutes go by
+    if (this.wanted >= 2 && this.contact && this.t - this.seenT < 1) { if (!(hv.hot > now)) G.hud?.notify?.('Tu coche ya está fichado: cámbialo o píntalo', 3200); hv.hot = Math.max(hv.hot || 0, now + (hv.homeCar || hv.owned ? 90 : 240)); }
+    if (!(hv.hot > now) || this.wanted > 0 || G.missions?.run?.quiet) { this._read = 0; return; }
+    let look = 0, who = null; for (const v of G.vehicles.list) {
+      if (!v.isPolice || v === hv || v.wrecked || v.driver === null) continue; const d = hyp(v.position.x - hv.position.x, v.position.z - hv.position.z);
+      if (d < 42 && this._los(v.position.x, 1.3 + v.y, v.position.z, hv.position.x, 1 + hv.y, hv.position.z)) { const k = lerp(1.3, 0.35, clamp((d - 8) / 34, 0, 1)) * lerp(1, 0.6, clamp(Math.abs(hv.speed) / 30, 0, 1)); if (k > look) { look = k; who = v; } }
+    }
+    const was = this._read || 0; this._read = who ? was + look * 0.4 : Math.max(0, was - 0.25);
+    if (who && was < 0.3 && this._read >= 0.3 && this._read < 1) G.hud?.notify?.('Una patrulla mira tu matrícula', 1800);
+    if (this._read >= 1) { this._read = 0; G.hud?.subtitle?.('Patrulla', ['Esa matrícula está en la lista. ¡Pare el coche!', 'Coche robado delante. Vamos a por él.', `Un ${hv.name || 'coche'} con denuncia. Dale a la sirena.`][(Math.random() * 3) | 0], 3000); this._raise(1, 0.5); }
+  }
+
   // ======================================================================= main update
   update(dt) {
     const G = this.G;
@@ -469,9 +486,7 @@ export class Police {
     const playing = this._playing();
     this._updateFrustum();
 
-    // patrols carry the plates of the cars reported today: driving one past them is enough
-    this._hotT = (this._hotT || 0) - dt; const hv = G.player?.vehicle;
-    if (this._hotT <= 0) { this._hotT = 0.8; if (hv?.hot > (G.vehicles?.t || 0) && this.wanted === 0 && !G.missions?.run?.quiet && this._playing()) for (const v of G.vehicles.list) { if (!v.isPolice || v === hv || v.wrecked || v.driver === null) continue; const d = hyp(v.position.x - hv.position.x, v.position.z - hv.position.z); if (d < 42 && this._los(v.position.x, 1.3, v.position.z, hv.position.x, 1, hv.position.z)) { G.hud?.subtitle?.('Patrulla', ['Esa matrícula está en la lista. ¡Pare el coche!', 'Coche robado delante. Vamos a por él.'][(Math.random() * 2) | 0], 3000); this._raise(1, 0.5); break; } } }
+    this._plates(dt);
     // delayed witness calls
     if (this.calls.length) {
       for (let i = this.calls.length - 1; i >= 0; i--) {

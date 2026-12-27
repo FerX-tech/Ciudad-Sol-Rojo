@@ -1046,7 +1046,7 @@ export class Combat {
   }
   // rotate the camera rig a fraction k of the way toward world point T.
   // The wanted yaw/pitch are absolute (from the lens to T, in the rig's convention: pitch > 0 looks
-  // down), never measured from the rendered view: on foot the rendered view is tilted toward Telmo /
+  // down), never measured from the rendered view: on foot the rendered view is tilted toward Gael /
   // over his shoulder when squeezed, and using it as the reference made the lock fling the pitch.
   _steerCamera(T, k) {
     const G = this.G, rig = G.cameraRig, cam = G.camera;
@@ -1222,7 +1222,7 @@ export class Combat {
     if (inp.action('reload')) this._startReload(this._activeGunId());
     if (this._throwT >= 0) { this._throwT -= dt; if (this._throwT < 0) this._releaseGrenade(); }
 
-    // ---- aim control (combat drives player aiming so hip-fire turns Telmo toward the crosshair)
+    // ---- aim control (combat drives player aiming so hip-fire turns Gael toward the crosshair)
     const onFoot = alive && !inCar && (P.state === undefined || P.state === 'foot') && !P.swimming;
     const aimHeld = inp.held('aim');
     const wantAim = onFoot && (aimHeld || (this._hipT > 0 && this.current !== 'fist'));
@@ -1331,7 +1331,7 @@ export class Combat {
       else if (this._emptyT <= 0) {
         this._emptyT = 0.35;
         G.audio?.play?.('empty', { position: P.position });
-        if (G.time.t - this._lastSlotNote > 4) { this._lastSlotNote = G.time.t; G.hud?.help?.('Sin munición. Cambia de arma con la rueda o compra balas en la Armería Plomo.', 2600); }
+        if (G.time.t - this._lastSlotNote > 4) { this._lastSlotNote = G.time.t; G.hud?.help?.('Sin munición. Cambia de arma con la rueda o compra balas en la Armería Tornillo.', 2600); }
       }
       return false;
     }
@@ -1637,6 +1637,7 @@ export class Combat {
     } else if (hit.type === 'vehicle') {
       const v = hit.target;
       if (p.y - (v.y || 0) < 0.75 && G.vehicles?.puncture?.(v, p)) damage *= 0.4;
+      G.averia?.hit?.(v, p, dir, damage * (opts.vehicleMul || 1), shooter);
       G.vehicles?.damage?.(v, damage * (opts.vehicleMul || 1), shooter);
       this._sparks(p, n, dir, quiet ? 3 : 7, true);
       if (Math.random() < 0.12) G.audio?.play?.('glass', { position: p, volume: 0.35, pitch: 1.2 + Math.random() * 0.3 });
@@ -1664,6 +1665,7 @@ export class Combat {
       if (water) {
         this._splash(p, 0.5);
       } else {
+        G.surtidor?.hitPump?.(p, damage, shooter);
         if (n.y > 0.9 && W?.isSidewalk?.(p.x, p.z) && p.y < 0.16) p.y = 0.15;
         this._sparks(p, n, dir, quiet ? 2 : 5, false);
         if (!quiet || Math.random() < 0.4) this._dust(p, n, quiet ? 0.6 : 1);
@@ -1712,7 +1714,7 @@ export class Combat {
     if (!P || P.vehicle || this.current !== 'fist') return;
     this._melee(e?.heading ?? P.heading ?? 0, e?.combo || 0);
   }
-  // clear line between Telmo's chest and a ped (no punching through walls)
+  // clear line between Gael's chest and a ped (no punching through walls)
   _meleeLOS(n, d) {
     const W = this.G.world, P = this.G.player;
     if (!W?.raycast || d < 0.5) return true;
@@ -1762,7 +1764,7 @@ export class Combat {
     }
     return best;
   }
-  // during the wind-up: rotate Telmo toward the target and close small gaps (magnetism)
+  // during the wind-up: rotate Gael toward the target and close small gaps (magnetism)
   _updateMeleeAssist(dt) {
     const P = this.G.player, n = this._meleeTarget;
     if (!n) return;

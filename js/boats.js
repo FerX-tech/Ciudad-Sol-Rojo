@@ -1,16 +1,17 @@
 // Boats you can take out to sea. Plugs in through vehicles.registerType like the aircraft: they live in vehicles.list (enter,
 // damage, bullets, radar) with v.boat set, and this module moves and draws them.
-//   boats.list · boats.spawn(type, x, z, heading, opts) · boats.moorings
+//   boats.list · boats.spawn(type, x, z, heading, opts) · boats.moorings · boats.dash(v) (read through vehicles.dash)
+// Fuel: v.fuel in % of the tank, as in the cars; v.dry when there is none left. Any mooring has a hose. With the tank empty he rows.
 // Own hulls and names: Marejada 23 (speedboat), Salpicón (water scooter), La Paciencia (fishing boat).
 import * as THREE from 'three';
-import { clamp, damp, lerp, smoothstep, wrapAngle, TAU } from './util.js';
+import { clamp, damp, lerp, makeRng, smoothstep, wrapAngle, TAU } from './util.js';
 
 const WATER_Y = -0.6;
 const LIMIT = { x1: 1110, z0: -640, z1: 1130 }; // open sea ends here: the engine cuts back and the current turns the bow
 const DEF = {
-  lancha: { names: ['Marejada 23'], L: 7, W: 2.4, H: 1.5, mass: 1500, top: 25, acc: 8.5, turn: 1.15, plane: 0.13, lean: 0.022, seat: [0.42, 0.95, -0.2], engine: { y: 0.8, z: -3.3 }, colors: ['#e8443a', '#1aa6a0', '#f2a33a'], wake: 1.5 },
-  motoagua: { names: ['Salpicón'], L: 3.1, W: 1.15, H: 1.1, mass: 380, top: 23, acc: 10.5, turn: 1.7, plane: 0.15, lean: 0.032, seat: [0, 0.86, -0.42], engine: { y: 0.6, z: -1.2 }, colors: ['#ff5d8f', '#ffd23f', '#2de2e6'], wake: 0.8 },
-  pesquero: { names: ['La Paciencia'], L: 9.4, W: 3.2, H: 3.4, mass: 7000, top: 10.5, acc: 2.4, turn: 0.6, plane: 0.03, lean: 0.012, seat: [0, 1.35, 0.35], engine: { y: 1.3, z: -2.6 }, colors: ['#2f7f8f'], wake: 2.2 },
+  lancha: { names: ['Marejada 23'], L: 7, W: 2.4, H: 1.5, mass: 1500, top: 25, acc: 8.5, turn: 1.15, plane: 0.13, lean: 0.022, seat: [0.42, 0.95, -0.2], engine: { y: 0.8, z: -3.3 }, rev: [750, 5800], tank: 180, cv: 225, burn: 55, colors: ['#e8443a', '#1aa6a0', '#f2a33a'], wake: 1.5 },
+  motoagua: { names: ['Salpicón'], L: 3.1, W: 1.15, H: 1.1, mass: 380, top: 23, acc: 10.5, turn: 1.7, plane: 0.15, lean: 0.032, seat: [0, 0.86, -0.42], engine: { y: 0.6, z: -1.2 }, rev: [1100, 8000], tank: 60, cv: 130, burn: 38, colors: ['#ff5d8f', '#ffd23f', '#2de2e6'], wake: 0.8 },
+  pesquero: { names: ['La Paciencia'], L: 9.4, W: 3.2, H: 3.4, mass: 7000, top: 10.5, acc: 2.4, turn: 0.6, plane: 0.03, lean: 0.012, seat: [0, 1.35, 0.35], engine: { y: 1.3, z: -2.6 }, rev: [450, 2400], tank: 400, cv: 160, burn: 60, colors: ['#2f7f8f'], wake: 2.2 },
 };
 // pier slots: port side (+x local) against the planks; the others wait off the beach, a short swim away
 const SLOTS = [
@@ -133,14 +134,14 @@ export class Boats {
     for (const type of Object.keys(DEF)) {
       const D = DEF[type];
       V.registerType(type, {
-        spec: { mass: D.mass, names: D.names, top: D.top, steer: 0.5, accel: D.acc }, 
+        spec: { mass: D.mass, names: D.names, top: D.top, steer: 0.5, accel: D.acc, cv: D.cv },
         meta: { L: D.L, W: D.W, H: D.H, seat: v3(D.seat), engine: D.engine, nC: type === 'motoagua' ? 2 : 3, colR: D.W / 2 * 0.95, hood: { x: 0, y: D.H + 0.7, z: D.L * 0.1 }, headPos: { x: 0, y: 1, z: D.L / 2 }, drawDist: this.G.settings?.quality === 'low' ? 320 : 600 },
         build: (v, o) => this._build(v, D, type, o || {}), update: (v, dt) => this._update(v, dt), render: (v, dt, vis) => this._render(v, dt, vis),
       });
     }
     this.wake = new Wake(this.root);
     for (const s of this.slots) this._moor(s);
-    G.events?.on?.('player:enteredVehicle', ({ v }) => { if (v?.boat) { v.slot = null; G.hud?.help?.(G.input?.isTouch ? 'Acelera y gira como en un coche. Para bajar, acércate al muelle o a la arena' : 'W acelerar · S frenar y marcha atrás · A/D girar · Espacio giro cerrado · F bajar', 7000); } });
+    G.events?.on?.('player:enteredVehicle', ({ v }) => { if (v?.boat) { v.slot = null; this.fuel(v); G.hud?.help?.(G.input?.isTouch ? 'Acelera y gira como en un coche. Para bajar, acércate al muelle o a la arena' : 'W acelerar · S frenar y marcha atrás · A/D girar · Espacio giro cerrado · F bajar', 7000); } });
     this.ready = true;
   }
   _moor(s) { const v = this.spawn(s.type, s.x, s.z, s.h); if (v) { v.slot = s; s.v = v; } }
@@ -156,6 +157,32 @@ export class Boats {
     v.bs = { heave: 0, heaveV: 0, slam: 0, spray: 0, hitT: -9 };
   }
 
+  /** Engine figures for vehicles.dash. An outboard has no gears: revs follow the throttle until the hull climbs on the plane (v.rpm, worked out in _update). */
+  dash(v) {
+    const D = v.def, o = v._sea || (v._sea = { auto: true, oil: 1, battery: 1 }), thr = Math.abs(v.throttle || 0), f = clamp(Math.abs(v.speed) / D.top, 0, 1), on = v.driver !== null && !v.sinking && !v.exploded && !v.dry;
+    o.idle = D.rev[0]; o.redline = D.rev[1]; o.rpm = v.rpm || 0; o.gear = v.reversing ? 'R' : thr > 0.05 && on ? 'D' : 'N'; o.engine = on; o.power = on ? clamp(thr * (0.35 + 0.65 * f), 0, 1) : 0; o.cv = D.cv; o.odo = v.km || 0; o.trip = v.trip || 0;
+    o.tank = D.tank; o.fuel = clamp(this.fuel(v) / 100, 0, 1); o.litres = o.fuel * D.tank; o.consumption = D.burn; o.range = o.litres / D.burn * 100; o.temp = v.heat ?? 0.3; o.check = v.health < 350 || !!v.dry; return o;
+  }
+  /** What is left in the tank, 0..100. */
+  fuel(v) { if (v.fuel === undefined) v.fuel = 52 + makeRng(v.id * 6151 + 11)() * 46; return v.fuel; }
+  _engine(v, thr, dt) {
+    const D = v.def, G = this.G, f = clamp(Math.abs(v.speed) / D.top, 0, 1), on = v.driver !== null && !v.dry, bite = v.speed < 0.5 && thr < 0 ? 0.3 : 0.42 + 0.5 * f;
+    v.rpm = damp(v.rpm || 0, on ? lerp(D.rev[0], D.rev[1], Math.abs(thr) * bite) : 0, on ? 5 : 2.2, dt); v.heat = damp(v.heat ?? 0.3, on ? 0.46 + 0.12 * Math.abs(thr) + (v.health < 350 ? 0.35 : 0) : 0.3, 0.05, dt);
+    if (v.driver !== 'player') return; const was = this.fuel(v);
+    if (on) v.fuel = Math.max(G.missions?.run ? 4 : 0, Math.min(was, was - dt * (0.004 + Math.abs(thr) * (0.012 + 0.034 * v.rpm / D.rev[1]))));      // a job never leaves him adrift
+    if (v.fuel <= 0 && !v.dry) { v.dry = true; G.events?.emit?.('engine:stall', { v }); G.hud?.notify?.('Sin gasolina. A remo, hasta el amarre más cercano', 5200); }
+    if (v.fuel < 12 && was >= 12) G.hud?.notify?.('Reserva: en cualquier amarre hay manguera', 3600);
+  }
+  // a hose at every mooring, at the price of the pumps ashore
+  _hose(v, dt) {
+    const G = this.G; let near = null; if (Math.abs(v.speed) < 1.6) for (const s of this.slots) if (Math.hypot(s.x - v.position.x, s.z - v.position.z) < 12) { near = s; break; }
+    if (!near) { this._hoseAt = null; return; } if (this.fuel(v) > 97) return;
+    if (this._hoseAt !== near) { this._hoseAt = near; G.hud?.help?.(G.input?.isTouch ? 'Hay manguera en el amarre: mantén el botón de acción para echar gasolina' : 'Mantén [G] para echar {gasolina} · $1 el litro', 4200); }
+    if (!(G.input?.held?.('interact') || G.input?.down?.('KeyG'))) return; if (G.state.money < 1) { if (!(this._poor > this.t)) { this._poor = this.t + 4; G.hud?.notify?.('Ni para medio litro'); } return; }
+    const n = Math.min(dt * 14, 100 - v.fuel); v.fuel += n; if (v.fuel > 0.5) v.dry = false; this._bill = (this._bill || 0) + n * 0.6; while (this._bill >= 1 && G.state.money > 0) { this._bill--; G.state.money--; }
+    if (this.t - (this._glug || 0) > 0.45) { this._glug = this.t; G.audio?.play?.('ui', { pitch: 0.6, volume: 0.4 }); } if (v.fuel > 97) { G.hud?.notify?.('Depósito lleno'); G.events?.emit?.('vida:full', { v }); }
+  }
+
   // is this spot of the hull over land (or a quay)?
   _dry(x, z) { return !this.G.world.supportAt(x, z, 0.2, 0.15, 0.2).water; }
 
@@ -167,15 +194,17 @@ export class Boats {
       if (v.sinkT > 14 && G.player?.vehicle !== v) v.despawnMe = true, v.persistent = false; return;
     }
     const mine = v.driver === 'player' && G.player?.vehicle === v, live = mine && G.state.phase === 'playing' && !G.player.passenger;
-    if (!mine && v.distP > 260) { v.velocity.set(0, 0, 0); v.speed = 0; return; }
+    if (!mine && v.distP > 260) { v.velocity.set(0, 0, 0); v.speed = 0; v.rpm = 0; return; }
     const inp = live ? G.input?.drive?.() || {} : {}, thr = v.stopRequested ? 0 : inp.throttle || 0, hb = live && !!G.input?.held?.('handbrake');
     const h = v.heading, s = Math.sin(h), c = Math.cos(h); let vx = v.velocity.x, vz = v.velocity.z, f = vx * s + vz * c, l = vx * c - vz * s;
-    const f0 = f, k = v.health < 250 ? 0.6 : 1;
-    v.steer = damp(v.steer, -(inp.steer || 0), 5, dt); v.throttle = thr; v.braking = thr < 0 && f > 0.5; v.reversing = f < -0.3;
-    if (thr > 0) f += D.acc * thr * k * Math.max(0, 1 - Math.pow(Math.max(0, f) / D.top, 1.7)) * dt;
+    const f0 = f, k = v.health < 250 ? 0.6 : 1; if (mine) { const d = Math.hypot(vx, vz) * dt / 1000; v.km = (v.km || 0) + d; v.trip = (v.trip || 0) + d; }
+    if (live) this._hose(v, dt); const oar = v.dry && mine;                                   // rowing: slow, but it gets there
+    v.steer = damp(v.steer, -(inp.steer || 0), 5, dt); v.throttle = oar ? 0 : thr; this._engine(v, v.throttle, dt); v.braking = thr < 0 && f > 0.5; v.reversing = f < -0.3;
+    if (oar) { const q = Math.max(0, Math.sin(this.t * 3.4)); f += thr * q * 1.9 * Math.max(0, 1 - Math.abs(f) / 1.9) * dt; if (thr && q > 0.98 && !(this._oarT > this.t)) { this._oarT = this.t + 1; G.audio?.play?.('splash', { position: v.position, volume: 0.22, pitch: 1.5 }); } }
+    else if (thr > 0) f += D.acc * thr * k * Math.max(0, 1 - Math.pow(Math.max(0, f) / D.top, 1.7)) * dt;
     else if (thr < 0) f -= (f > 0.5 ? D.acc * 0.9 : D.acc * 0.35 * Math.max(0, 1 + f / (D.top * 0.22))) * -thr * dt;
     f *= Math.exp(-(0.12 + (thr ? 0 : 0.28) + (hb ? 0.5 : 0) + (v.stopRequested ? 1.4 : 0)) * dt); l *= Math.exp(-(hb ? 0.7 : 1.9) * dt);
-    const bite = clamp(Math.abs(f) / 5, 0, 1) + (thr > 0 ? 0.25 : 0), yaw = v.steer * D.turn * bite * (f < -0.3 ? -0.7 : 1) * (hb ? 1.5 : 1) * lerp(1, 0.72, smoothstep(8, D.top, Math.abs(f)));
+    const bite = clamp(Math.abs(f) / 5, 0, 1) + (thr > 0 || oar && v.steer ? 0.25 : 0), yaw = v.steer * D.turn * bite * (f < -0.3 ? -0.7 : 1) * (hb ? 1.5 : 1) * lerp(1, 0.72, smoothstep(8, D.top, Math.abs(f)));
     v.yawRate = damp(v.yawRate, yaw, hb ? 4 : 2.6, dt); v.heading = wrapAngle(h + v.yawRate * dt);
     vx = f * s + l * c; vz = f * c - l * s;
     // moored: lines keep it in place

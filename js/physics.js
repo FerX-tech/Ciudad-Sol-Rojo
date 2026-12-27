@@ -3,7 +3,7 @@
 //   physics.add({ mesh | kind, half: [x, y, z], mass, x, y, z, quat?, vel?, spin?, life?, e?, mu?, round? }) -> body
 //   physics.panel(x, y, z, colour, vehicle, zone)   a piece of bodywork that comes off
 //   physics.blast(x, y, z, radius, power)           explosions
-// Loose things of the street (boxes, balls, crates...) appear around Telmo, always the same in the same place. He can push them,
+// Loose things of the street (boxes, balls, crates...) appear around the player, always the same in the same place. He can push them,
 // pick up the light ones (G) and throw them (left click).
 import * as THREE from 'three';
 import { clamp, makeRng, TAU } from './util.js';
@@ -84,8 +84,8 @@ export class Physics {
     if (hit > 2.2 && b.t - (b.snd || -9) > 0.12) { b.snd = b.t; this.G.audio?.play?.(b.own ? 'crash' : 'step', { position: b.p, volume: clamp(hit / 14, 0.08, 0.5), pitch: b.own ? 1.5 : clamp(1.7 - b.m * 0.06, 0.6, 1.7) }); }
     if (touch && b.v.lengthSq() < 0.03 && b.w.lengthSq() < 0.12) { if ((b.still += dt) > 0.5) { b.sleep = true; b.v.set(0, 0, 0); b.w.set(0, 0, 0); } } else b.still = 0;
   }
-  _floor(b) { const W = this.G.world, y = b.p.y - b.h[1]; if (y > 0.9 && W.supportAt) { const s = W.supportAt(b.p.x, b.p.z, y + 0.1, 0.1, 0.25); return s.water ? -9 : s.kind === 'ground' ? this._street(b.p.x, b.p.z) : s.y; } return W.isWater?.(b.p.x, b.p.z) ? -9 : this._street(b.p.x, b.p.z); }
-  _street(x, z) { const W = this.G.world, k = W._rast ? W._rast(x, z) : 0; return k === 2 ? 0.15 : k === 7 ? 0.06 : 0; }
+  _floor(b) { const W = this.G.world, y = b.p.y - b.h[1]; if ((y > 0.9 || b.p.x > 560 || b.p.x < -600 || b.p.z < -600) && W.supportAt) { const s = W.supportAt(b.p.x, b.p.z, y + 0.1, 0.1, 0.25); return s.water ? -9 : s.kind === 'ground' ? this._street(b.p.x, b.p.z) : s.y; } return W.isWater?.(b.p.x, b.p.z) ? -9 : this._street(b.p.x, b.p.z); }
+  _street(x, z) { const W = this.G.world, k = W._rast ? W._rast(x, z) : 0; return (k === 2 ? 0.15 : k === 7 ? 0.06 : 0) + ((x > 560 || x < -600 || z < -600) && W.terrainHeight ? Math.max(-0.5, W.terrainHeight(x, z)) : 0); }
 
   // cars are boxes that hardly notice; the body is pushed out through the nearest side
   _cars(b, dt) {
@@ -112,7 +112,7 @@ export class Physics {
     const B = v.bodyMatrix && this.G.player.vehicle === v ? v.bodyMatrix : v.object.matrixWorld; b.p.copy(b.lp).applyMatrix4(B); b.q.setFromRotationMatrix(B);
   }
   _bodies(b) { for (const o of this.list) { if (o === b || o === this.held || o.sleep && b.sleep) continue; const R = (b.r + o.r) * 0.82; _v.subVectors(b.p, o.p); const d = _v.length(); if (d >= R || d < 1e-4) continue; _v.multiplyScalar(1 / d); const vn = (b.v.x - o.v.x) * _v.x + (b.v.y - o.v.y) * _v.y + (b.v.z - o.v.z) * _v.z, k = 1 / (1 / b.m + 1 / o.m), pen = R - d; if (vn < -0.15 || pen > 0.06) this.wake(o); b.p.addScaledVector(_v, pen * 0.5 * o.m / (b.m + o.m)); if (!o.sleep) o.p.addScaledVector(_v, -pen * 0.5 * b.m / (b.m + o.m)); if (vn < 0) { const j = -1.2 * vn * k; b.v.addScaledVector(_v, j / b.m); if (!o.sleep) o.v.addScaledVector(_v, -j / o.m); } } }
-  _people(b) { // Telmo shoves and kicks, a thing in flight knocks people
+  _people(b) { // the player shoves and kicks, a thing in flight knocks people
     const P = this.G.player; if (P && !P.vehicle && P.alive && b !== this.held && b.t > (b.freeT || 0)) { const dx = b.p.x - P.position.x, dz = b.p.z - P.position.z, d = Math.hypot(dx, dz), R = 0.3 + Math.min(b.h[0], b.h[2]); if (d < R && b.p.y - b.h[1] < P.position.y + 1.7 && b.p.y + b.h[1] > P.position.y) { const nx = dx / (d || 1), nz = dz / (d || 1), sp = Math.max(0, (P.velocity?.x || 0) * nx + (P.velocity?.z || 0) * nz); if (sp > 0.2) { this.wake(b); const k = clamp(9 / (b.m + 4), 0.25, 1.35), kick = b.round ? 1.5 : 1; b.p.x += nx * (R - d) * k; b.p.z += nz * (R - d) * k; const want = sp * k * kick, have = b.v.x * nx + b.v.z * nz; if (want > have) this.impulse(b, nx * (want - have) * b.m, b.round ? sp * 0.28 * b.m : 0, nz * (want - have) * b.m, 0, b.h[1] * 0.3, 0); } if (b.m > 12) { P.position.x -= nx * (R - d) * 0.7; P.position.z -= nz * (R - d) * 0.7; } } }
     const sp = b.v.length(); if (sp < 6 || b.m < 1.5) return; for (const n of this.G.npcs?.list || []) { if (!n.alive || n.bodyOn || n === b.by) continue; if (Math.hypot(n.position.x - b.p.x, n.position.z - b.p.z) < 0.35 + b.r && Math.abs(n.position.y + 1 - b.p.y) < 1) { this.G.npcs.damage?.(n, Math.min(45, sp * b.m * 0.6), b.thrown ? 'player' : null, b.p, { x: b.v.x / sp, z: b.v.z / sp }); b.v.multiplyScalar(-0.2); b.by = n; } }
   }
@@ -124,7 +124,7 @@ export class Physics {
     for (let i = cx - R; i <= cx + R; i++) for (let j = cz - R; j <= cz + R; j++) {
       const k = i + ',' + j; if (this.cells.has(k)) continue; const c = { i, j, L: [] }; this.cells.set(k, c); const r = makeRng((i * 73856093) ^ (j * 19349663) ^ 77); if (r() > 0.42 || this.list.length > this.cap - 8) continue;
       for (let q = 0; q < 6; q++) {
-        const x = (i + r()) * S, z = (j + r()) * S, sw = W.isSidewalk(x, z), be = W.isBeach?.(x, z), D = W.districtName?.(x, z) || ''; if (!sw && !be || W.collideCircle(x, z, 0.9).hit || W.nearestDoor?.(x, z, 3.2)) continue;
+        const x = (i + r()) * S, z = (j + r()) * S, sw = W.isSidewalk(x, z), be = W.isBeach?.(x, z), D = W.districtName?.(x, z) || ''; if (!sw && !be || x > 866 && x < 924 && z > 471 && z < 501 || W.collideCircle(x, z, 0.9).hit || W.nearestDoor?.(x, z, 3.2)) continue;
         const port = /Puerto|Industrial|Ribera|Salinas/.test(D), t = r(), T = be ? (t < 0.6 ? 'beach' : 'chair') : port ? (t < 0.35 ? 'crates' : t < 0.6 ? 'can' : t < 0.8 ? 'tyres' : 'cartons') : t < 0.4 ? 'cartons' : t < 0.62 ? 'sacks' : t < 0.76 ? 'cones' : t < 0.88 ? 'foot' : 'crates', a = r() * TAU, y0 = this._street(x, z);
         const put = (kind, ox, oy, oz, ry = r() * 0.6) => { const K = KINDS[kind]; c.L.push(this.add({ kind, x: x + Math.cos(a) * ox - Math.sin(a) * oz, y: y0 + K.half[1] + oy + 0.003, z: z + Math.sin(a) * ox + Math.cos(a) * oz, quat: new THREE.Quaternion().setFromEuler(_e.set(0, a + ry, 0)), sleep: true })); };
         if (T === 'cartons') { put('carton', -0.27, 0, 0); put('carton', 0.28, 0, 0.03); put('carton', 0, 0.365, 0); if (t < 0.15) put('carton', 0.05, 0.73, 0); } else if (T === 'crates') { put('crate', -0.4, 0, 0, 0); put('crate', 0.38, 0, 0.05, 0.1); if (r() < 0.6) put('crate', -0.02, 0.605, 0, 0.05); }

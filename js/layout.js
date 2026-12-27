@@ -8,10 +8,12 @@ export const BOUNDS_V1 = { x0: -600, x1: 600, z0: -600, z1: 600 };
 export const BOUNDS_V2 = { x0: -600, x1: 600, z0: -600, z1: 1100 };
 // Active extents. Package MUNDO switches this line to BOUNDS_V2 in the same change that generates the south.
 export const BOUNDS_V3 = { x0: -600, x1: 1000, z0: -600, z1: 1100 }; // the bay with its key
-export const BOUNDS = BOUNDS_V3;
+export const BOUNDS_V4 = { x0: -1160, x1: 1000, z0: -960, z1: 1100 }; // the country west and north of the city (campo.js), with the long motorway
+export const BOUNDS = BOUNDS_V4;
 
-// ---- the key across the bay: CAYO FARO, joined to Calle Mirador (z 480) by a bridge ----
-export const CAYO = { name: 'Cayo Faro', rect: [676, 924, 366, 516], x: [720, 800, 880], z: [400, 480], bridgeZ: 480, light: { x: 904, z: 384 } };
+// ---- the island across the bay: ISLA CANDELA, joined to Calle Mirador (z 480) by a bridge. isla.js makes it from its own tables; here is only what
+// the others ask for: rect (whole island), the two crossings of the ring road (x, z), the line of the bridge and the foot of the lighthouse ----
+export const CAYO = { name: 'Isla Candela', rect: [668, 992, 306, 554], x: [716, 815], z: [372, 507], bridgeZ: 480, light: { x: 936, z: 352 } };
 
 // Interior spaces are built in "sky pockets": same x,z as the door, floor at y = SPACE_Y (see DESIGN-V2.md, 5).
 export const SPACE_Y = 1000;
@@ -19,8 +21,8 @@ export const SPACE_Y = 1000;
 // Flight envelope (aircraft.js). Outside `warn` the HUD warns, outside `hard` the controls turn the aircraft back.
 export const FLIGHT = {
   ceiling: 380,                                   // soft ceiling, metres above y = 0 (highest roof is about 235)
-  warn: [-850, 1300, -850, 1350],
-  hard: [-1050, 1550, -1050, 1550],
+  warn: [-1300, 1300, -1150, 1350],
+  hard: [-1500, 1550, -1350, 1550],
 };
 
 // ---- south extension: district "Las Salinas" (two block rows, z 560..720) ----
@@ -34,7 +36,7 @@ export const SALINAS = {
 
 // ---- the nightclub: LA MEDUSA ELÉCTRICA (cell x 320..385, z 640..720, facing the Bulevar del Mar) ----
 export const CLUB = {
-  id: 'club', name: 'La Medusa Eléctrica', owner: 'Perla Montiel',
+  id: 'club', name: 'La Medusa Eléctrica', owner: 'Olvido Santacruz',
   cell: { lx: 320, lz: 640 },
   lot: [333, 372, 650, 707],
   building: [333, 362, 656, 700], h: 11,
@@ -90,15 +92,15 @@ export const AIRPORT = {
 
 // Hand-made interiors. world.js registers their doors with these ids (world.addDoor), interiors.js builds `kind`.
 export const SPECIAL_DOORS = [
-  { id: 'safehouse', kind: 'safehouse', name: 'Piso de Telmo' },
-  { id: 'gunShop', kind: 'gunshop', name: 'Armería Plomo' },
+  { id: 'safehouse', kind: 'safehouse', name: 'Piso de Gael' },
+  { id: 'gunShop', kind: 'gunshop', name: 'Armería Tornillo' },
   { id: 'police', kind: 'police', name: 'Comisaría Central' },
   { id: 'hospital', kind: 'hospital', name: 'Hospital San Rafael' },
   { id: 'cinema', kind: 'cinema', name: 'Cine Coral' },
   { id: 'motel', kind: 'motel', name: 'Motel Flamenco' },
-  { id: 'garage', kind: 'workshop', name: 'Taller de Tito Brava' },
+  { id: 'garage', kind: 'workshop', name: 'Taller Quintana' },
   { id: 'bank', kind: 'bank', name: 'Banco Palmera' },
-  { id: 'valcarcel', kind: 'office', name: 'Torre Valcárcel', lift: true, roof: true },
+  { id: 'valcarcel', kind: 'office', name: 'Torre Aldana', lift: true, roof: true },
   { id: 'terminal', kind: 'terminal', name: 'Aeropuerto Punta Garza' },
   { id: 'terminalAir', kind: 'terminal', name: 'Terminal: salida a pista', space: 'terminal' },
   { id: 'tower', kind: 'tower', name: 'Torre de control', lift: true, roof: true },
@@ -107,3 +109,6 @@ export const SPECIAL_DOORS = [
   { id: 'club', kind: 'club', name: 'La Medusa Eléctrica' },
   { id: 'clubBack', kind: 'club', name: 'La Medusa Eléctrica: camerinos', space: 'club' },
 ];
+
+// speed cameras: [axis of the road, its line, where along it, half width, limit]
+export const RADARES = [['z', 0, 280, 9, 80], ['z', -320, 120, 9, 80], ['z', 385, 280, 9, 80], ['x', 0, -200, 9, 80], ['x', -320, 200, 9, 80], ['x', 720, 120, 9, 80], ['z', -560, -40, 10, 120], ['x', -560, -120, 10, 120], ['x', 560, 40, 10, 120], ['x', -770, 180, 11, 120], ['z', -872, 400, 11, 120]];

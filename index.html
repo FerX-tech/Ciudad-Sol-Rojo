@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Sol Rojo: Puerto Palmera</title>
-<meta name="claude:search" content="Sol Rojo: Puerto Palmera is an original 3D open-world crime and driving game that runs in the browser. You play Telmo Varela, walking, stealing and driving cars, running from the police and taking story missions across a sunny coastal city with beaches, neon nights and a day-night cycle. It plays like a third-person sandbox action game with a radar, wanted stars, radio stations and a full map.">
+<meta name="claude:search" content="Sol Rojo: Puerto Palmera is an original 3D open-world crime and driving game that runs in the browser. You play Gael Montero, a mechanic who comes home with a piston that should not exist: drive, tow, tune engines, fly, run from the police and follow a story across a sunny harbour city, its beaches and an island. Third person, with radar, radio stations, workshops, a day-night cycle and a full map.">
 <link rel="manifest" href="manifest.webmanifest">
-<meta name="theme-color" content="#2a0b3d">
+<meta name="theme-color" content="#0e1b20">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Sol Rojo">
@@ -17,9 +17,9 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Anton&family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;600&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:dark;--red:#ff3b33;--cream:#fff0d6;--plum:#1c0a20;--pink:#ff3d8b;--cyan:#2de2e6;--sun:#ffb347;--ink:#fff;--shadow:0 2px 0 #000a,0 0 8px #0008}
+:root{color-scheme:dark;--red:#f2402f;--cream:#f6efe0;--hull:#0e1b20;--brass:#e9b44c;--ink:#fff}
 *{box-sizing:border-box;min-width:0}
-html,body{margin:0;height:100%;overflow:hidden;background:#1c0a20;color:var(--ink);font:16px/1.4 Barlow,system-ui,sans-serif;user-select:none;-webkit-user-select:none;touch-action:none}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--hull);color:var(--ink);font:16px/1.4 Barlow,system-ui,sans-serif;user-select:none;-webkit-user-select:none;touch-action:none}
 #game{position:fixed;inset:0}
 #game canvas{display:block;width:100%;height:100%}
 #hud{position:fixed;inset:0;pointer-events:none;z-index:5}
@@ -38,29 +38,38 @@ html,body{margin:0;height:100%;overflow:hidden;background:#1c0a20;color:var(--in
 @media (max-width:760px) and (orientation:portrait){:root{--bw:min(76vw,44vh);--by:max(5vh,calc(env(safe-area-inset-top) + 14px))}}
 @media (max-height:520px) and (orientation:landscape){:root{--bw:min(40vw,82vh);--by:9vh}}
 @media (prefers-reduced-motion:reduce){.sr-mark *{animation:none!important}}
-/* loading: the sun comes up as the city is built (--p = 0..1, written by the inline script below) */
-#loading{position:fixed;inset:0;z-index:50;overflow:hidden;background:linear-gradient(180deg,#260d2f 0%,#4d1238 80%);transition:opacity .9s .15s}
+/* loading: the sun comes up as the city is built (--p = 0..1, written by the inline script below). The bar is the rev band of the
+   dashboard, a ship's side that is painted red at the top end: the game is ready when it reaches the red line */
+#loading{position:fixed;inset:0;z-index:50;overflow:hidden;background:linear-gradient(180deg,#0c1a20 0%,#17323b 46%,#5c4a45 74%,#c06a44 92%);transition:opacity .9s .15s}
 #loading.done{opacity:0;pointer-events:none}
-#loading .sun{position:absolute;left:62vw;top:100vh;width:min(86vh,60vw);height:min(86vh,60vw);margin-left:calc(min(86vh,60vw)/-2);border-radius:50%;background:linear-gradient(180deg,#ff6a2f,#ff2d38 70%);transform:translateY(calc(var(--p,0)*-70vh - 23vh));transition:transform 1.1s cubic-bezier(.3,.7,.3,1);box-shadow:0 0 18vh #ff2d3855}
-#loading .sea{position:absolute;left:-10vw;right:-10vw;bottom:0;height:21vh;fill:#12061a}
+#loading .sun{position:absolute;left:68vw;top:100vh;width:min(84vh,56vw);height:min(84vh,56vw);margin-left:calc(min(84vh,56vw)/-2);border-radius:50%;background:linear-gradient(180deg,#ff6a3c,#f2402f 62%);transform:translateY(calc(var(--p,0)*-66vh - 24vh));transition:transform 1.1s cubic-bezier(.3,.7,.3,1);box-shadow:0 0 16vh #f2402f55}
+#loading .sea{position:absolute;left:-10vw;right:-10vw;bottom:0;height:24vh}
 #loading .sea svg{position:absolute;left:0;bottom:0;width:100%;height:100%;overflow:visible}
-#loading .a{fill:#7d1238;animation:slSea 9s ease-in-out infinite alternate}#loading .b{fill:#3d0c30;animation:slSea 7s ease-in-out infinite alternate-reverse}#loading .c{fill:#160819;animation:slSea 5.5s ease-in-out infinite alternate}
+#loading .a{fill:#8d4a38;animation:slSea 9s ease-in-out infinite alternate}#loading .b{fill:#24505a;animation:slSea 7s ease-in-out infinite alternate-reverse}#loading .c{fill:#0e1f26;animation:slSea 5.5s ease-in-out infinite alternate}
 @keyframes slSea{0%{transform:translateX(-3%)}100%{transform:translateX(3%)}}
-#loading .box{position:absolute;left:var(--bx);bottom:max(6vh,18px);width:min(420px,calc(100vw - 2*var(--bx)))}
-#load-track{height:4px;background:#fff0d626;overflow:hidden}
-#load-bar{height:100%;width:0;background:var(--cream);transition:width .25s}
-#load-text{margin-top:10px;font:600 17px/1.3 "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.05em;color:var(--cream)}
-@media (max-width:760px) and (orientation:portrait){#loading .sun{left:60vw;width:92vw;height:92vw;margin-left:-46vw;transform:translateY(calc(var(--p,0)*-44vh - 23vh))}}
+/* draught marks, as on a bow */
+#loading .marks{position:absolute;left:0;top:0;bottom:0;width:20px;opacity:.5;background:repeating-linear-gradient(180deg,#f6efe0 0 2px,transparent 2px 5vh) 0 2.5vh/18px 100% no-repeat,repeating-linear-gradient(180deg,#f6efe0 0 1px,transparent 1px 1.25vh) 0 0/8px 100% no-repeat}
+#loading .box{position:absolute;left:var(--bx);bottom:max(6vh,18px);width:min(620px,calc(100vw - 2*var(--bx)))}
+#load-track{position:relative;height:40px;border-bottom:3px solid var(--red)}
+#load-track::before,#load-bar{content:"";position:absolute;left:0;top:0;bottom:0;clip-path:polygon(0 100%,0 86%,20% 80%,40% 68%,60% 50%,80% 27%,97% 0,100% 0,98.8% 100%)}
+#load-track::before{right:0;background:linear-gradient(90deg,#f6efe024 86%,#f2402f99 86%)}
+#load-track .fill{position:absolute;inset:0;clip-path:polygon(0 100%,0 86%,20% 80%,40% 68%,60% 50%,80% 27%,97% 0,100% 0,98.8% 100%);overflow:hidden}
+#load-track #load-bar{width:0;clip-path:none;background:linear-gradient(90deg,var(--cream) 84%,var(--red) 100%);background-size:min(620px,calc(100vw - 2*var(--bx))) 100%;transition:width .3s}
+#load-track .n{position:absolute;left:0;right:0;top:calc(100% + 8px);display:flex;justify-content:space-between;font:700 14px/1 "Barlow Condensed","Arial Narrow",Arial,sans-serif;color:#f6efe0a6}
+#load-track .n i{font-style:normal}#load-track .n i:nth-last-child(-n+2){color:#ff7a68}
+#load-text{margin-top:32px;font:600 clamp(16px,2.5vh,26px)/1.3 "Barlow Condensed","Arial Narrow",Arial,sans-serif;color:var(--cream)}
+@media (max-width:760px) and (orientation:portrait){#loading .sun{left:60vw;width:92vw;height:92vw;margin-left:-46vw;transform:translateY(calc(var(--p,0)*-44vh - 23vh))}#loading .marks{display:none}}
+@media (max-height:520px){#load-track{height:28px}#loading .box{bottom:12px}#load-text{margin-top:28px;font-size:16px}}
 /* touch */
 #touch{position:fixed;left:env(safe-area-inset-left);right:env(safe-area-inset-right);top:0;bottom:env(safe-area-inset-bottom);z-index:6;pointer-events:none}
-#touch .stick{position:absolute;left:24px;bottom:22px;width:130px;height:130px;border-radius:50%;background:radial-gradient(circle,#1c0a2000 52%,#1c0a2088 100%);border:2px solid #fff0d699;pointer-events:auto}
+#touch .stick{position:absolute;left:24px;bottom:22px;width:130px;height:130px;border-radius:50%;background:radial-gradient(circle,#0e1b2000 52%,#0e1b2088 100%);border:2px solid #f6efe099;pointer-events:auto}
 #touch .stick::after{content:"";position:absolute;inset:-14px;border-radius:50%}
-#touch .knob{position:absolute;left:36px;top:36px;width:54px;height:54px;border-radius:50%;background:#fff0d6d9;box-shadow:0 0 0 5px #ff3b3355}
-#touch button{position:absolute;display:none;place-items:center;align-content:center;gap:1px;padding:0;border-radius:50%;border:2px solid #fff0d688;background:#1c0a20a6;color:#fff0d6;font:700 10px/1 "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.04em;pointer-events:auto;-webkit-tap-highlight-color:transparent}
+#touch .knob{position:absolute;left:36px;top:36px;width:54px;height:54px;border-radius:50%;background:#f6efe0d9;box-shadow:0 0 0 5px #f2402f55}
+#touch button{position:absolute;display:none;place-items:center;align-content:center;gap:1px;padding:0;border-radius:50%;border:2px solid #f6efe088;background:#0e1b20a6;color:#f6efe0;font:700 10px/1 "Barlow Condensed","Arial Narrow",Arial,sans-serif;letter-spacing:.04em;pointer-events:auto;-webkit-tap-highlight-color:transparent}
 #touch button svg{width:44%;height:auto;aspect-ratio:1;fill:currentColor}
-#touch button[data-act=fire],#touch button[data-act=up]{background:#ff3b33b8;border-color:#fff0d6cc}
-body.sr-usable #touch button[data-act=interact]{background:#fff0d6;color:#1c0a20;border-color:#ff3b33}
-#touch button.on,#touch button:active,#touch-top button:active{background:#fff0d6;color:#1c0a20}
+#touch button[data-act=fire],#touch button[data-act=up]{background:#f2402fb8;border-color:#f6efe0cc}
+body.sr-usable #touch button[data-act=interact]{background:#f6efe0;color:#0e1b20;border-color:#f2402f}
+#touch button.on,#touch button:active,#touch-top button:active{background:#f6efe0;color:#0e1b20}
 body:not([data-phase=playing]) #touch,body[data-ctl=ride] #touch .stick{display:none}
 /* button places by control context (body[data-ctl], set by js/input.js). USAR lights up next to a door (body.sr-usable) */
 body[data-ctl=foot] #touch [data-act=fire]{display:grid;right:14px;bottom:92px;width:68px;height:68px}
@@ -76,6 +85,10 @@ body[data-ctl=car] #touch [data-act=enter]{display:grid;right:92px;bottom:16px;w
 body[data-ctl=car] #touch [data-act=camera]{display:grid;right:92px;bottom:82px;width:48px;height:48px}
 body[data-ctl=car] #touch [data-act=horn]{display:grid;right:158px;bottom:18px;width:50px;height:50px}
 body[data-ctl=car] #touch [data-act=radio]{display:grid;right:158px;bottom:76px;width:46px;height:46px}
+body[data-ctl=car].sr-manual #touch [data-act=gearUp]{display:grid;left:166px;right:auto;bottom:84px;width:54px;height:54px}
+body[data-ctl=car].sr-manual #touch [data-act=gearDown]{display:grid;left:166px;right:auto;bottom:20px;width:54px;height:54px}
+@media (max-width:760px) and (orientation:portrait){body[data-ctl=car].sr-manual #touch [data-act=gearDown]{width:52px;height:52px;bottom:168px;left:22px}body[data-ctl=car].sr-manual #touch [data-act=gearUp]{width:52px;height:52px;bottom:168px;left:86px}}
+body[data-ctl=car].sr-usecar #touch [data-act=interact]{display:grid;right:14px;bottom:162px;width:58px;height:58px}
 body[data-ctl=car] #touch [data-act=weaponNext]{display:grid;right:80px;bottom:138px;width:46px;height:46px}
 body[data-ctl=plane] #touch [data-act=up],body[data-ctl=heli] #touch [data-act=up]{display:grid;right:14px;bottom:92px;width:68px;height:68px}
 body[data-ctl=plane] #touch [data-act=down],body[data-ctl=heli] #touch [data-act=down]{display:grid;right:14px;bottom:16px;width:68px;height:68px}
@@ -87,11 +100,11 @@ body[data-ctl=plane] #touch [data-act=horn],body[data-ctl=heli] #touch [data-act
 body[data-ctl=plane] #touch [data-act=radio],body[data-ctl=heli] #touch [data-act=radio]{display:grid;right:148px;bottom:132px;width:46px;height:46px}
 body[data-ctl=chute] #touch [data-act=enter]{display:grid;right:14px;bottom:18px;width:72px;height:72px}
 body[data-ctl=ride].sr-canleave #touch [data-act=enter]{display:grid;right:14px;bottom:18px;width:64px;height:64px}
-/* top-right touch row: map + pause (also during cutscenes). Touch controls hide while a shop is open (Telmo cannot move
+/* top-right touch row: map + pause (also during cutscenes). Touch controls hide while a shop is open (he cannot move
    then; the shop has its own close button) */
 #touch-top{position:fixed;z-index:7;top:max(8px,env(safe-area-inset-top));right:max(10px,env(safe-area-inset-right));display:flex;gap:8px}
 #touch-top[hidden],body:not([data-phase=playing]):not([data-phase=cutscene]) #touch-top,body.sr-shopon #touch-top,body.sr-shopon #touch{display:none}
-#touch-top button{width:44px;height:40px;display:grid;place-items:center;padding:0;border-radius:20px;border:2px solid #fff0d688;background:#1c0a20a6;color:#fff0d6}
+#touch-top button{width:44px;height:40px;display:grid;place-items:center;padding:0;border-radius:20px;border:2px solid #f6efe088;background:#0e1b20a6;color:#f6efe0}
 body[data-phase=cutscene] #touch-top [data-act=map]{display:none}
 #touch-top button svg{width:21px;height:21px;fill:currentColor}
 @media (min-width:761px){#touch-top{right:calc(max(10px,env(safe-area-inset-right)) + 200px)}}
@@ -106,7 +119,7 @@ body[data-phase=cutscene] #touch-top [data-act=map]{display:none}
 </head>
 <body data-phase="title" data-ctl="foot">
 <div id="loading">
-  <div class="sun"></div>
+  <div class="sun"></div><div class="marks"></div>
   <div class="sea"><svg viewBox="0 0 1200 210" preserveAspectRatio="none" aria-hidden="true">
     <path class="a" d="M-60,40 q30,-16 60,0 t60,0 t60,0 t60,0 t60,0 t60,0 t60,0 t60,0 t60,0 t60,0 t60,0 t60,0 t60,0 t60,0 t60,0 t60,0 t60,0 t60,0 t60,0 t60,0 t60,0 V260 H-60z"/>
     <path class="b" d="M-60,92 q40,-20 80,0 t80,0 t80,0 t80,0 t80,0 t80,0 t80,0 t80,0 t80,0 t80,0 t80,0 t80,0 t80,0 t80,0 t80,0 t80,0 V260 H-60z"/>
@@ -116,15 +129,15 @@ body[data-phase=cutscene] #touch-top [data-act=map]{display:none}
 <linearGradient id="slg1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff5630"/><stop offset=".7" stop-color="#ff2d38"/></linearGradient>
 <linearGradient id="slg2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f0283a"/><stop offset="1" stop-color="#ff5a30"/></linearGradient>
 <linearGradient id="slg3" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c4123c"/><stop offset="1" stop-color="#ff4a32"/></linearGradient></defs>
-<g fill="none" stroke="#fff0d6" stroke-width="28">
+<g fill="none" stroke="#f6efe0" stroke-width="28">
 <g transform="scale(1.695)"><path transform="translate(0 0)" d="M54,14 H31 A18,18 0 0 0 31,50 H37 A18,18 0 0 1 37,86 H3"/><path transform="translate(180 0)" d="M14,0 V86 H56"/></g>
 <g transform="translate(0 181) scale(1.156)"><path transform="translate(0 0)" d="M14,100 V14 H40 A18,18 0 0 1 40,50 H26"/><path transform="translate(184 0)" d="M42,0 V64 A22,22 0 0 1 20,86 H2"/></g></g>
-<path transform="translate(0 181) scale(1.156)" fill="#fff0d6" d="M27,57 H55 L76,100 H45z"/>
-<g transform="translate(203.4 84.75) scale(1.695)"><g clip-path="url(#slc)"><rect x="-50" y="-50" width="100" height="100" fill="url(#slg1)"/><g class="w1"><path fill="#a80f35" d="M-75,17 q4,-2.2 8,0 t8,0 q4,-2.2 8,0 t8,0 q4,-2.2 8,0 t8,0 q4,-2.2 8,0 t8,0 q4,-2.2 8,0 t8,0 q4,-2.2 8,0 t8,0 q4,-2.2 8,0 t8,0 q4,-2.2 8,0 t8,0 q4,-2.2 8,0 t8,0 q4,-2.2 8,0 t8,0 V60 H-75z"/></g><g fill="#ff8a4a"><rect x="4" y="21" width="26" height="1.8" rx=".9"/><rect x="-26" y="25.5" width="17" height="1.6" rx=".8"/><rect x="10" y="29" width="15" height="1.6" rx=".8"/></g><g class="w2"><path fill="#1c0a20" d="M-75,35 q4,-2.6 8,0 t8,0 q4,-2.6 8,0 t8,0 q4,-2.6 8,0 t8,0 q4,-2.6 8,0 t8,0 q4,-2.6 8,0 t8,0 q4,-2.6 8,0 t8,0 q4,-2.6 8,0 t8,0 q4,-2.6 8,0 t8,0 q4,-2.6 8,0 t8,0 q4,-2.6 8,0 t8,0 V60 H-75z"/></g><g transform="translate(-9 38) scale(1.12)" fill="#1c0a20" stroke="#1c0a20" stroke-linecap="round" stroke-linejoin="round"><path d="M-1,-21 L-1.4,-9 L-1,0 M-1,0 l4,.2 M3,-21 L7,-13 L.6,-10.5" fill="none" stroke-width="1.5"/><path d="M-19,-15.5 C-14,-19 -13,-28 -2,-31 C5,-32.5 9,-28 7,-23.5 C5,-19.5 -2,-19 -7,-18.6 C-11,-18.2 -14,-16.6 -19,-15.5z" stroke-width=".8"/><path d="M3.5,-28 C13,-33 9,-39 5.5,-43 C2,-47.5 3.4,-53 8.4,-53.4" fill="none" stroke-width="3.3"/><path d="M6.2,-55.4 C8.6,-56.6 11.4,-55.8 12.4,-54.2 L25,-50.6 L11.8,-51.4 C9.6,-50.8 7,-51.6 6.2,-55.4z" stroke-width=".5"/><path d="M7.5,-55 C3,-56.4 0,-55 -3.4,-52.6" fill="none" stroke-width="1"/></g></g></g>
-<g transform="translate(146.81199999999998 238.8) scale(1.156)"><g clip-path="url(#slc)"><rect x="-50" y="-50" width="100" height="100" fill="url(#slg2)"/><circle cx="9" cy="-14" r="24" fill="#ffb14a"/><g fill="#1c0a20"><rect x="-52" y="12" width="14.4" height="90"/><rect x="-39" y="1" width="9.4" height="90"/><rect x="-31" y="16" width="8.4" height="90"/><rect x="-24" y="-14" width="10.4" height="90"/><rect x="-15" y="6" width="9.4" height="90"/><rect x="-7" y="-4" width="7.4" height="90"/><rect x="-1" y="14" width="9.4" height="90"/><rect x="7" y="-24" width="9.4" height="90"/><rect x="15" y="2" width="8.4" height="90"/><rect x="22" y="11" width="9.4" height="90"/><rect x="30" y="-7" width="8.4" height="90"/><rect x="37" y="12" width="16.4" height="90"/><rect x="11" y="-34" width="1.4" height="12"/><rect x="-19.4" y="-22" width="1.2" height="9"/><path d="M-24,-14 l5,-5 5,5z"/></g><g fill="#ffcf6b"><rect x="-50" y="16" width="1.7" height="2.2"/><rect x="-50" y="21" width="1.7" height="2.2"/><rect x="-50" y="26" width="1.7" height="2.2"/><rect x="-50" y="31" width="1.7" height="2.2"/><rect x="-50" y="36" width="1.7" height="2.2"/><rect x="-33" y="5" width="1.7" height="2.2"/><rect x="-33" y="10" width="1.7" height="2.2"/><rect x="-33" y="15" width="1.7" height="2.2"/><rect x="-33" y="20" width="1.7" height="2.2"/><rect x="-33" y="25" width="1.7" height="2.2"/><rect x="-33" y="30" width="1.7" height="2.2"/><rect x="-5" y="0" width="1.7" height="2.2"/><rect x="-5" y="5" width="1.7" height="2.2"/><rect x="-5" y="10" width="1.7" height="2.2"/><rect x="-5" y="15" width="1.7" height="2.2"/><rect x="-5" y="20" width="1.7" height="2.2"/><rect x="-5" y="25" width="1.7" height="2.2"/><rect x="5" y="18" width="1.7" height="2.2"/><rect x="5" y="23" width="1.7" height="2.2"/><rect x="5" y="28" width="1.7" height="2.2"/><rect x="5" y="33" width="1.7" height="2.2"/><rect x="32" y="-3" width="1.7" height="2.2"/><rect x="32" y="2" width="1.7" height="2.2"/><rect x="32" y="7" width="1.7" height="2.2"/><rect x="32" y="12" width="1.7" height="2.2"/><rect x="32" y="17" width="1.7" height="2.2"/><rect x="32" y="22" width="1.7" height="2.2"/><rect x="50" y="16" width="1.7" height="2.2"/><rect x="50" y="21" width="1.7" height="2.2"/><rect x="50" y="26" width="1.7" height="2.2"/><rect x="50" y="31" width="1.7" height="2.2"/><rect x="50" y="36" width="1.7" height="2.2"/></g></g></g>
-<g transform="translate(342.176 238.8) scale(1.156)"><g clip-path="url(#slc)"><rect x="-50" y="-50" width="100" height="100" fill="url(#slg3)"/><g fill="#ff6a4d" opacity=".9"><path d="M-54,-22 h30 a5,5 0 0 1 0,10 h-34z"/><path d="M12,22 h44 v10 h-50 a5,5 0 0 1 6,-10z"/><rect x="24" y="-36" width="40" height="7" rx="3.5"/></g><g class="pl"><path d="M-60,40 C-34,38 -14,24 2,2" fill="none" stroke="#fff0d6" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="1 0"/><g transform="translate(8 -7) rotate(38)" fill="#1c0a20"><path d="M0,-21 C2.6,-19 3.2,-14 3.2,-9 L24,5 V9.6 L3,3.6 L2.3,14 L8.6,19 V22 L0,19.8 L-8.6,22 V19 L-2.3,14 L-3,3.6 L-24,9.6 V5 L-3.2,-9 C-3.2,-14 -2.6,-19 0,-21z"/></g></g></g></g>
+<path transform="translate(0 181) scale(1.156)" fill="#f6efe0" d="M27,57 H55 L76,100 H45z"/>
+<g transform="translate(203.4 84.75) scale(1.695)"><g clip-path="url(#slc)"><rect x="-50" y="-50" width="100" height="100" fill="url(#slg1)"/><g class="w1"><path fill="#a80f35" d="M-75,17 q4,-2.2 8,0 t8,0 q4,-2.2 8,0 t8,0 q4,-2.2 8,0 t8,0 q4,-2.2 8,0 t8,0 q4,-2.2 8,0 t8,0 q4,-2.2 8,0 t8,0 q4,-2.2 8,0 t8,0 q4,-2.2 8,0 t8,0 q4,-2.2 8,0 t8,0 q4,-2.2 8,0 t8,0 V60 H-75z"/></g><g fill="#ff8a4a"><rect x="4" y="21" width="26" height="1.8" rx=".9"/><rect x="-26" y="25.5" width="17" height="1.6" rx=".8"/><rect x="10" y="29" width="15" height="1.6" rx=".8"/></g><g class="w2"><path fill="#0e1b20" d="M-75,35 q4,-2.6 8,0 t8,0 q4,-2.6 8,0 t8,0 q4,-2.6 8,0 t8,0 q4,-2.6 8,0 t8,0 q4,-2.6 8,0 t8,0 q4,-2.6 8,0 t8,0 q4,-2.6 8,0 t8,0 q4,-2.6 8,0 t8,0 q4,-2.6 8,0 t8,0 q4,-2.6 8,0 t8,0 V60 H-75z"/></g><g transform="translate(-9 38) scale(1.12)" fill="#0e1b20" stroke="#0e1b20" stroke-linecap="round" stroke-linejoin="round"><path d="M-1,-21 L-1.4,-9 L-1,0 M-1,0 l4,.2 M3,-21 L7,-13 L.6,-10.5" fill="none" stroke-width="1.5"/><path d="M-19,-15.5 C-14,-19 -13,-28 -2,-31 C5,-32.5 9,-28 7,-23.5 C5,-19.5 -2,-19 -7,-18.6 C-11,-18.2 -14,-16.6 -19,-15.5z" stroke-width=".8"/><path d="M3.5,-28 C13,-33 9,-39 5.5,-43 C2,-47.5 3.4,-53 8.4,-53.4" fill="none" stroke-width="3.3"/><path d="M6.2,-55.4 C8.6,-56.6 11.4,-55.8 12.4,-54.2 L25,-50.6 L11.8,-51.4 C9.6,-50.8 7,-51.6 6.2,-55.4z" stroke-width=".5"/><path d="M7.5,-55 C3,-56.4 0,-55 -3.4,-52.6" fill="none" stroke-width="1"/></g></g></g>
+<g transform="translate(146.81199999999998 238.8) scale(1.156)"><g clip-path="url(#slc)"><rect x="-50" y="-50" width="100" height="100" fill="url(#slg2)"/><circle cx="9" cy="-14" r="24" fill="#ffb14a"/><g fill="#0e1b20"><rect x="-52" y="12" width="14.4" height="90"/><rect x="-39" y="1" width="9.4" height="90"/><rect x="-31" y="16" width="8.4" height="90"/><rect x="-24" y="-14" width="10.4" height="90"/><rect x="-15" y="6" width="9.4" height="90"/><rect x="-7" y="-4" width="7.4" height="90"/><rect x="-1" y="14" width="9.4" height="90"/><rect x="7" y="-24" width="9.4" height="90"/><rect x="15" y="2" width="8.4" height="90"/><rect x="22" y="11" width="9.4" height="90"/><rect x="30" y="-7" width="8.4" height="90"/><rect x="37" y="12" width="16.4" height="90"/><rect x="11" y="-34" width="1.4" height="12"/><rect x="-19.4" y="-22" width="1.2" height="9"/><path d="M-24,-14 l5,-5 5,5z"/></g><g fill="#ffcf6b"><rect x="-50" y="16" width="1.7" height="2.2"/><rect x="-50" y="21" width="1.7" height="2.2"/><rect x="-50" y="26" width="1.7" height="2.2"/><rect x="-50" y="31" width="1.7" height="2.2"/><rect x="-50" y="36" width="1.7" height="2.2"/><rect x="-33" y="5" width="1.7" height="2.2"/><rect x="-33" y="10" width="1.7" height="2.2"/><rect x="-33" y="15" width="1.7" height="2.2"/><rect x="-33" y="20" width="1.7" height="2.2"/><rect x="-33" y="25" width="1.7" height="2.2"/><rect x="-33" y="30" width="1.7" height="2.2"/><rect x="-5" y="0" width="1.7" height="2.2"/><rect x="-5" y="5" width="1.7" height="2.2"/><rect x="-5" y="10" width="1.7" height="2.2"/><rect x="-5" y="15" width="1.7" height="2.2"/><rect x="-5" y="20" width="1.7" height="2.2"/><rect x="-5" y="25" width="1.7" height="2.2"/><rect x="5" y="18" width="1.7" height="2.2"/><rect x="5" y="23" width="1.7" height="2.2"/><rect x="5" y="28" width="1.7" height="2.2"/><rect x="5" y="33" width="1.7" height="2.2"/><rect x="32" y="-3" width="1.7" height="2.2"/><rect x="32" y="2" width="1.7" height="2.2"/><rect x="32" y="7" width="1.7" height="2.2"/><rect x="32" y="12" width="1.7" height="2.2"/><rect x="32" y="17" width="1.7" height="2.2"/><rect x="32" y="22" width="1.7" height="2.2"/><rect x="50" y="16" width="1.7" height="2.2"/><rect x="50" y="21" width="1.7" height="2.2"/><rect x="50" y="26" width="1.7" height="2.2"/><rect x="50" y="31" width="1.7" height="2.2"/><rect x="50" y="36" width="1.7" height="2.2"/></g></g></g>
+<g transform="translate(342.176 238.8) scale(1.156)"><g clip-path="url(#slc)"><rect x="-50" y="-50" width="100" height="100" fill="url(#slg3)"/><g fill="#ff6a4d" opacity=".9"><path d="M-54,-22 h30 a5,5 0 0 1 0,10 h-34z"/><path d="M12,22 h44 v10 h-50 a5,5 0 0 1 6,-10z"/><rect x="24" y="-36" width="40" height="7" rx="3.5"/></g><g class="pl"><path d="M-60,40 C-34,38 -14,24 2,2" fill="none" stroke="#f6efe0" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="1 0"/><g transform="translate(8 -7) rotate(38)" fill="#0e1b20"><path d="M0,-21 C2.6,-19 3.2,-14 3.2,-9 L24,5 V9.6 L3,3.6 L2.3,14 L8.6,19 V22 L0,19.8 L-8.6,22 V19 L-2.3,14 L-3,3.6 L-24,9.6 V5 L-3.2,-9 C-3.2,-14 -2.6,-19 0,-21z"/></g></g></g></g>
 </svg><div class="city">Puerto Palmera</div></div>
-  <div class="box"><div id="load-track"><div id="load-bar"></div></div><div id="load-text">Cargando motor…</div></div>
+  <div class="box"><div id="load-track"><div class="fill"><div id="load-bar"></div></div><div class="n"><i>0</i><i>1</i><i>2</i><i>3</i><i>4</i><i>5</i><i>6</i><i>7</i></div></div><div id="load-text">Arrancando en frío…</div></div>
 </div>
 <script>
 // js/main.js only sets the width of #load-bar: the rising sun follows it
@@ -150,6 +163,8 @@ body[data-phase=cutscene] #touch-top [data-act=map]{display:none}
   <button data-act="sprint"><svg viewBox="0 0 24 24"><path d="M15 2.5a2 2 0 1 0 0 4 2 2 0 0 0 0-4M8 7l5-.5 3 3.5h4v2h-5l-1.5-1.5L11.5 14l3 2.5V22h-2.3v-4.3L8.5 14l-1 3.5H2v-2h4L8 9.2 5.5 9.8 4.3 12.5 2.5 11.7 4.2 8z"/></svg><span>CORRER</span></button>
   <button data-act="weaponNext"><svg viewBox="0 0 24 24"><path d="M7 4l-5 4.5L7 13v-3h11V7H7zM17 11v3H6v3h11v3l5-4.5z"/></svg><span>ARMA</span></button>
   <button data-act="interact"><svg viewBox="0 0 24 24"><path d="M9 11V4.5a1.5 1.5 0 0 1 3 0V10h.8V6a1.4 1.4 0 0 1 2.8 0v4h.7V7.5a1.35 1.35 0 0 1 2.7 0V15c0 4-2.5 7-6.5 7-3.5 0-5-1.7-6.5-4.5L3.5 13c-.8-1.6 1.3-2.7 2.4-1.4L8 14z"/></svg><span>USAR</span></button>
+  <button data-act="gearUp" aria-label="Subir marcha"><svg viewBox="0 0 24 24"><path d="M10 4h4v6h6v4h-6v6h-4v-6H4v-4h6z"/></svg><span>MARCHA</span></button>
+  <button data-act="gearDown" aria-label="Bajar marcha"><svg viewBox="0 0 24 24"><path d="M4 10h16v4H4z"/></svg><span>MARCHA</span></button>
   <button data-act="horn"><svg viewBox="0 0 24 24"><path d="M3 9v6h4l8 5V4L7 9zM17 8.5c2 1.5 2 5.5 0 7zM19 5.5c4 3 4 10 0 13l-.9-1.5c3-2.5 3-7.5 0-10z"/></svg><span>CLAXON</span></button>
   <button data-act="radio"><svg viewBox="0 0 24 24"><path d="M6 7L17 2l.8 1.7L10.5 7H20a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zm2 4a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7m6 0v2h6v-2zm0 4v2h6v-2z"/></svg><span>RADIO</span></button>
   <button data-act="camera"><svg viewBox="0 0 24 24"><path d="M3 6h11a2 2 0 0 1 2 2v2l5-3v10l-5-3v2a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z"/></svg><span>CÁMARA</span></button>

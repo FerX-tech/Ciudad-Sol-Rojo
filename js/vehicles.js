@@ -6,15 +6,18 @@ import * as THREE from 'three';
 import { clamp, lerp, damp, wrapAngle, smoothstep, levelGap, TAU } from './util.js';
 import {
   merged, makeDecalAtlas, makeEnvTexture, makePuffTexture, makeRadialTexture,
-  modelKeyFor, buildModel, MODEL_KEYS, buildWheelGeos, buildOccupantGeos, buildCabin, patchLights, DEFORM_GLSL,
+  modelKeyFor, buildModel, MODEL_KEYS, buildWheelGeos, buildOccupantGeos, buildCabin, patchLights, homeLights, buildAwning, DEFORM_GLSL,
 } from './carmodels.js';
+import { push, resist, rpmAt, autoGear } from './tuning.js';
+import { buildEngine, animateEngine, prepareEngine, tickEngines, engineWarm } from './engines.js';
+import { thinned } from './world.js';
 
 // ----------------------------------------------------------------------------- constants
 const GRAV = 9.81 * 1.2;
 const TYPE_CAP = 56;          // instances per model (far shapes)
 let NEAR_CAP = 9;           // near shapes on screen at once: the 8 closest cars + the player's own
 const NEAR_DIST = 48;         // metres; a near car keeps its detail up to 15 % further, so the shapes never flicker
-const GEAR_TOPS = [0.2, 0.36, 0.54, 0.76, 1.0]; // same gearbox as the engine sound (audio.js), so dials and ears agree
+const NO_ABS = new Set(['nomada', 'muscle', 'caracola', 'spider', 'truck', 'tortuga', 'bike']), NO_TCS = new Set(['nomada', 'muscle', 'caracola', 'spider', 'truck', 'van', 'pickup', 'bike', 'compact']); // drivers of these have to know how (only in 'sim')
 // traffic lives in a tight ring around the player (spawned out of sight: behind the camera or round a corner)
 const SPAWN_MIN = 45, SPAWN_MAX = 140, DESPAWN = 180, DESPAWN_HARD = 300;
 const PARK_IN = 165, PARK_OUT = 205;
@@ -24,7 +27,7 @@ const DRAW_DIST = 380;
 // physics / gameplay spec per type (metres, m/s, m/s²)
 const SPECS = {
   compact: { top: 45, accel: 7.0, brake: 12, grip: 9.0, latAcc: 15, steer: 0.62, mass: 1050, revTop: 9, oversteer: 0.25, names: ['Gato Compacto', 'Pulga Urbana'] },
-  sedan:   { top: 51, accel: 7.4, brake: 13, grip: 9.0, latAcc: 15, steer: 0.58, mass: 1400, revTop: 9, oversteer: 0.3, names: ['Corsario Sedán', 'Albatros LX'] },
+  sedan:   { top: 51, accel: 7.4, brake: 13, grip: 9.0, latAcc: 15, steer: 0.58, mass: 1400, revTop: 9, oversteer: 0.3, names: ['Corsario Sedán', 'Corsario LX'] },
   sports:  { top: 66, accel: 9.6, brake: 16, grip: 11, latAcc: 19, steer: 0.55, mass: 1300, revTop: 10, oversteer: 0.45, names: ['Relámpago GT', 'Mantarraya R'] },
   muscle:  { top: 60, accel: 9.2, brake: 13, grip: 8.0, latAcc: 16, steer: 0.55, mass: 1600, revTop: 10, oversteer: 0.9, names: ['Tronador V8', 'Vendaval 77'] },
   taxi:    { top: 49, accel: 7.0, brake: 13, grip: 9.0, latAcc: 15, steer: 0.58, mass: 1450, revTop: 9, oversteer: 0.3, names: ['Taxi Palmera'] },
@@ -36,8 +39,13 @@ const SPECS = {
   centella: { top: 74, accel: 12.5, brake: 17, grip: 11.6, latAcc: 20, steer: 0.55, mass: 1620, revTop: 10, oversteer: 0.3, names: ['Centella E'] },
   guisante: { top: 33, accel: 6.2, brake: 13, grip: 9.4, latAcc: 14, steer: 0.68, mass: 720, revTop: 8, oversteer: 0.05, names: ['Guisante'] },
   caracola: { top: 37, accel: 4.2, brake: 11, grip: 8.4, latAcc: 11.5, steer: 0.56, mass: 1750, revTop: 8, oversteer: 0.08, names: ['Caracola Surf'] },
+  nomada:  { top: 47, accel: 6.4, brake: 12, grip: 8.8, latAcc: 13.6, steer: 0.57, mass: 1560, revTop: 9, oversteer: 0.25, names: ['Nómada Familiar'] },
+  lince:   { top: 60, accel: 10.2, brake: 15.5, grip: 10.8, latAcc: 18.5, steer: 0.62, mass: 1180, revTop: 10, oversteer: 0.55, names: ['Lince Rally'] },
   spider:  { top: 58, accel: 8.8, brake: 15, grip: 10.5, latAcc: 18, steer: 0.58, mass: 1020, revTop: 9, oversteer: 0.5, names: ['Levante Spider'] },
   bike:    { top: 58, accel: 9.5, brake: 13, grip: 9.5, latAcc: 16, steer: 0.7, mass: 260, revTop: 4, oversteer: 0.4, names: ['Moto Colibrí'] },
+  albatros: { top: 36, accel: 3.9, brake: 10, grip: 7.4, latAcc: 9.5, steer: 0.54, mass: 3200, revTop: 7, oversteer: 0.03, names: ['Albatros 640'] },
+  tortuga: { top: 32, accel: 3.4, brake: 8.6, grip: 7.0, latAcc: 8.2, steer: 0.52, mass: 7200, revTop: 6, oversteer: 0.03, names: ['Gran Tortuga'] },
+  grillo:  { top: 30, accel: 0, brake: 9, grip: 8.0, latAcc: 10, steer: 0, mass: 680, revTop: 4, oversteer: 0, names: ['Grillo'] },   // towed: no engine, no seat
 };
 const TYPES = Object.keys(SPECS);
 
@@ -53,14 +61,17 @@ const PAINT_BY_TYPE = {
   centella: ['#e9ecef', '#2de2e6', '#ff3d81', '#15171a', '#7a5cff', '#c6f432'],
   guisante: ['#8fc93a', '#ffd166', '#ff8fab', '#7fd8d4', '#f4f1ea', '#f28f3b'],
   caracola: ['#2ea39a', '#f2704e', '#e8b53a', '#6f9fd8', '#d9678d'],
+  nomada: ['#7a2f2a', '#2f4a3c', '#d9c9a3', '#24405c', '#b9b3a4', '#6b4a2f'],
+  lince: ['#f4f2ec', '#1d3f73', '#f4f2ec', '#c8322b', '#1f2226', '#f2b632'],
   spider: ['#e8443a', '#f4efe2', '#7fc4b8', '#f2b632', '#2f4f7f', '#1f2226'],
+  albatros: ['#f3efe4', '#ece4d2', '#e6e9ea'], tortuga: ['#efe7d6', '#d9dde0', '#c9b79a'], grillo: ['#f2efe6', '#8fc7c0', '#f0b8a0', '#e9d27a'],
   suv: ['#1c1e21', '#e9e5da', '#24364d', '#8c959a', '#5a2a27', '#3a4f3a', '#c3c9cd'],
 };
 const SKIN = ['#f1c9a5', '#e0ac69', '#c68642', '#8d5524', '#5c3a1e', '#f5d5c0'];
 const SHIRT = ['#e74c3c', '#ecf0f1', '#2980b9', '#27ae60', '#f39c12', '#8e44ad', '#2c3e50', '#16a085', '#ff7eb6', '#34495e', '#d35400', '#f1c40f'];
 
-const TRAFFIC_WEIGHTS = [['sedan', 25], ['compact', 21], ['taxi', 10], ['van', 9], ['suv', 8], ['pickup', 7], ['spider', 5], ['centella', 2], ['guisante', 9], ['caracola', 5], ['muscle', 7], ['sports', 6], ['truck', 6], ['bike', 4]];
-const PARKED_WEIGHTS = [['sedan', 26], ['compact', 24], ['suv', 9], ['pickup', 9], ['spider', 7], ['centella', 3], ['guisante', 11], ['caracola', 7], ['van', 8], ['muscle', 9], ['sports', 7], ['taxi', 4], ['bike', 6]];
+const TRAFFIC_WEIGHTS = [['sedan', 25], ['compact', 21], ['taxi', 10], ['van', 9], ['suv', 8], ['pickup', 7], ['spider', 5], ['nomada', 9], ['lince', 4], ['centella', 2], ['guisante', 9], ['caracola', 5], ['muscle', 7], ['sports', 6], ['truck', 6], ['bike', 4], ['albatros', 1.4], ['tortuga', 0.5]];
+const PARKED_WEIGHTS = [['sedan', 26], ['compact', 24], ['suv', 9], ['pickup', 9], ['spider', 7], ['nomada', 10], ['lince', 5], ['centella', 3], ['guisante', 11], ['caracola', 7], ['van', 8], ['muscle', 9], ['sports', 7], ['taxi', 4], ['bike', 6]];
 
 // ----------------------------------------------------------------------------- scratch objects
 const _c = new THREE.Color(), _c2m = new THREE.Color();
@@ -108,6 +119,10 @@ function pickWeighted(list, r) {
 // mode: 'add' (sparks / embers, glow), 'flame' (premultiplied: glows without washing to white),
 // 'smoke' (normal blending, lit by the scene's sun / sky so it is dark at night)
 // Live particles are kept compact at the front of the arrays (swap-remove) and drawn with a draw range.
+/** A key or a named action pressed on this step (the action only where input.js has it). */
+// marks the first n entries of an instance buffer to be sent to the card, not its whole length
+const sent = (a, n) => { a.clearUpdateRanges(); a.addUpdateRange(0, n * a.itemSize); a.needsUpdate = true; };
+function inpHit(G, code, action) { const I = G.input; return !!(I?.actions?.[action] ? I.action(action) : I?.pressed?.(code)); }
 class Particles {
   constructor(scene, cap, mode, tex) {
     this.cap = cap; this.mode = mode;
@@ -261,11 +276,15 @@ class Skids {
 }
 
 // ----------------------------------------------------------------------------- Vehicles
+// what stands in for a type whose model is missing, and the cars that take a tow bar when the models do not say
+const LEFT_AS = ['name', 'model', 'health', 'fuel', 'trip', 'hot', 'dmgZ', 'dents', 'dentList', 'bent', 'flat', 'pull', 'off', 'headBroken', 'tailBroken', 'glassBroken'];
+const HEAVY = new Set(['truck', 'tortuga']), TOWERS = new Set(['sedan', 'nomada', 'suv', 'pickup', 'van', 'caracola', 'albatros', 'taxi']);
 // springs per type: k stiffness, c damping, soft = how much the body leans (weight transfer)
 const SUSP = {
   sedan: { k: 120, c: 9, soft: 1.3 }, compact: { k: 135, c: 9, soft: 1.35 }, sports: { k: 210, c: 17, soft: 0.8 }, muscle: { k: 105, c: 7.5, soft: 1.6 }, taxi: { k: 100, c: 7.5, soft: 1.5 },
-  pickup: { k: 88, c: 6.5, soft: 1.7 }, spider: { k: 170, c: 13, soft: 1.0 }, centella: { k: 230, c: 19, soft: 0.7 }, guisante: { k: 150, c: 10, soft: 1.2 }, caracola: { k: 80, c: 6, soft: 1.8 },
+  pickup: { k: 88, c: 6.5, soft: 1.7 }, spider: { k: 170, c: 13, soft: 1.0 }, nomada: { k: 100, c: 7.5, soft: 1.55 }, lince: { k: 165, c: 14, soft: 1.15 }, centella: { k: 230, c: 19, soft: 0.7 }, guisante: { k: 150, c: 10, soft: 1.2 }, caracola: { k: 80, c: 6, soft: 1.8 },
   police: { k: 150, c: 12, soft: 1.1 }, suv: { k: 92, c: 7, soft: 1.8 }, van: { k: 95, c: 7, soft: 1.7 }, truck: { k: 80, c: 7.5, soft: 1.2 }, bike: { k: 130, c: 10, soft: 1.4 },
+  albatros: { k: 74, c: 6, soft: 2.0 }, tortuga: { k: 66, c: 6.5, soft: 1.5 }, grillo: { k: 90, c: 6, soft: 1.4 },
 };
 export class Vehicles {
   constructor(G) {
@@ -276,7 +295,7 @@ export class Vehicles {
     this.models = {};      // key -> model meta
     this.groups = {};      // key -> { parts: [{key, mesh}], count }: far shapes
     this.groupsN = {};     // same, near shapes (carmodels lod.near)
-    this.cabin = null;     // detailed cabin of the car Telmo is in: { api, key, v, ... } (see _cabinFor)
+    this.cabin = null;     // detailed cabin of the car the player is in: { api, key, v, ... } (see _cabinFor)
     this._cabins = new Map(); // cabins already built, by model (the last few are kept)
     this.night = 0;
     this._frustum = new THREE.Frustum();
@@ -367,25 +386,26 @@ export class Vehicles {
 
     // build models + instanced groups: near shapes for the closest cars, far shapes for the rest
     const makeGroup = (key, meta, P, cap, near) => {
-      const parts = [];
+      // what is the same for every part of a car (place, dents, paint) is one buffer for all of them: written and sent once
+      const parts = [], buf = (n) => new THREE.InstancedBufferAttribute(new Float32Array(cap * n), n).setUsage(THREE.DynamicDrawUsage), at = buf(16), dmg = buf(4), dentA = buf(4), dentB = buf(4), paint = buf(3), plain = buf(3);
       for (const pk of Object.keys(P)) {
         if (!P[pk].length) continue;
         const geo = merged(P[pk]);
-        const mesh = this._inst(geo, this.mats[pk === 'inner' ? 'trim' : pk], cap, true);
-        mesh.userData.dmg = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4).setUsage(THREE.DynamicDrawUsage);
-        geo.setAttribute('aDmg', mesh.userData.dmg);
-        for (const k of ['A', 'B']) geo.setAttribute('aDent' + k, mesh.userData['dent' + k] = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4).setUsage(THREE.DynamicDrawUsage));
+        const mesh = this._inst(geo, this.mats[pk === 'inner' ? 'trim' : pk === 'hood' ? 'body' : pk], cap, true);
+        geo.setAttribute('aDmg', dmg); geo.setAttribute('aDentA', dentA); geo.setAttribute('aDentB', dentB);
+        const own = pk !== 'body' && pk !== 'trim' && pk !== 'lights'; if (!own) mesh.instanceMatrix = at; // the rest may be hidden one by one
+        if (pk === 'body' || pk === 'hood') mesh.instanceColor = paint; else if (pk !== 'lights' && pk !== 'sign') mesh.instanceColor = plain; else mesh.instanceColor.array.fill(1);
         if (pk === 'lights') {
           const A = mesh.userData.litA = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4).setUsage(THREE.DynamicDrawUsage);
           const B = mesh.userData.litB = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3).setUsage(THREE.DynamicDrawUsage);
           geo.setAttribute('aLitA', A); geo.setAttribute('aLitB', B);
         }
-        mesh.castShadow = pk === 'body' || (pk === 'trim' && !near);
-        mesh.receiveShadow = pk === 'body' || (near && (pk === 'trim' || pk === 'inner'));
+        mesh.castShadow = false; // see _shadowShape
+        mesh.receiveShadow = pk === 'body' || pk === 'hood' || (near && (pk === 'trim' || pk === 'inner'));
         mesh.visible = false;
         mesh.name = 'veh_' + key + '_' + pk + (near ? '_n' : '');
         if (pk === 'glass') mesh.renderOrder = 3;
-        parts.push({ key: pk, mesh });
+        parts.push({ key: pk, mesh, own });
       }
       // normalised position inside the model's footprint (zone weights for the deformation shader)
       const bb = new THREE.Box3();
@@ -396,13 +416,15 @@ export class Vehicles {
         for (let i = 0; i < pos.count; i++) { zn[i * 2] = (pos.getZ(i) - cz) / hz; zn[i * 2 + 1] = (pos.getX(i) - cx) / hx; }
         p.mesh.geometry.setAttribute('aZone', new THREE.BufferAttribute(zn, 2));
       }
-      return { parts, count: 0, cap };
+      return { parts, count: 0, cap, at, dmg, dentA, dentB, paint, plain };
     };
     for (const key of MODEL_KEYS) {
-      const meta = buildModel(key);
+      const meta = buildModel(key), H = meta.hood;
+      if (H?.mesh) this._hoodPart(meta, H);
+      this._shadowShape(key, meta);
       this.groups[key] = makeGroup(key, meta, meta.lod.far, TYPE_CAP, false);
       this.groupsN[key] = makeGroup(key, meta, meta.lod.near, NEAR_CAP, true);
-      meta.hood = this._hoodPose(key, meta);
+      meta.hood = Object.assign(H || {}, this._hoodPose(key, meta)); // x, y, z = eye of the bonnet camera; the rest is the bonnet itself
       // seats for rideAs / seatPed: 0 next to the driver, 1 and 2 on the back seat where there is one
       if (meta.pass) { const r = meta.rearPass; meta.seats = [meta.pass, ...(r ? [r, { x: -r.x, y: r.y, z: r.z }] : [])]; }
       meta.parts = null; meta.lod = null;
@@ -411,7 +433,7 @@ export class Vehicles {
     this._groupList = [...Object.values(this.groups), ...Object.values(this.groupsN)];
     const wg = buildWheelGeos();
     const NW = NEAR_CAP * 6;
-    this.tyres = this._inst(wg.tyre, this.mats.tyre, NW, true); this.tyres.castShadow = true;
+    this.tyres = this._inst(wg.tyre, this.mats.tyre, NW, true);
     this.mats.caliper = new Std({ color: 0xffffff, vertexColors: true, roughness: 0.5, metalness: 0.2 });
     this.calipers = this._inst(wg.caliper, this.mats.caliper, NW, true);
     this.rims = {}; // near rims, one draw per wheel design in view
@@ -441,6 +463,11 @@ export class Vehicles {
     scene.add(this.flash);
     this.flashT = 0;
 
+    // what only appears later (engine under a bonnet, the open bonnet itself, its steam) is compiled with the rest while the game loads
+    { const w = this._warm = engineWarm(this.env), g = w.children[0].geometry, add = (m) => { const o = new THREE.Mesh(g, m); w.add(o); return o; }, H = Object.values(this.models).map((M) => M.hood).filter((h) => h?.geo), sk = H.find((h) => h.skin); let n = 0;
+      add(this._leafMat(new THREE.Color('#fff'), true)); if (sk) { const m = this._leafMat(new THREE.Color('#fff'), !!sk.geo.attributes.color); sk.skin(m); add(m); } add(this._rodMat = new THREE.MeshStandardMaterial({ color: '#b9bdc0', metalness: 0.7, roughness: 0.4 }));
+      for (const o of w.children) { o.visible = true; o.frustumCulled = false; o.castShadow = o.receiveShadow = !!o.isMesh; } w.children[w.children.length - 1].onAfterRender = () => { if (++n > 40) w.visible = false; }; this.root.add(w); } // triangles without area, in the first pictures (their shadows too), then never again
+
     // road graph helpers
     this._buildGraph();
     this.spots = (G.world?.parkingSpots || []).map((s, i) => ({ x: s.x, z: s.z, heading: s.heading, i, r: hash01(i + 77), v: null, gone: false }));
@@ -450,7 +477,7 @@ export class Vehicles {
     ev?.on?.('shot', (p) => this._panicAt(p?.position, 55, p?.shooter));
     ev?.on?.('explosion', (p) => { this._panicAt(p?.position, 80); this._blast(p?.position, p?.radius || 8, p?.source, false); });
     ev?.on?.('player:enteredVehicle', (e) => this._onPlayerEnter(e?.v));
-    ev?.on?.('player:exitedVehicle', (e) => { const v = e?.v; if (v) { v.lastPlayerT = this.t; v.sleep = false; } });
+    ev?.on?.('player:exitedVehicle', (e) => { const v = e?.v; if (v) { v.lastPlayerT = this.t; v.sleep = false; v.holdOn = false; if (!v.ext && !v.dry && !v.wrecked && !(v.stallT > 0)) this.startEngine(v, true, 14); } });
     // a knocked-over hydrant sprays a water jet for a few seconds
     // blasts knock nearby street props over (thrown away from the centre)
     ev?.on?.('explosion', (p) => {
@@ -474,6 +501,16 @@ export class Vehicles {
     this._render(0);
   }
 
+  // one light closed shape per model for the shadow map, whatever detail the car is drawn with: body, trim and round wheels, points closer than
+  // a shadow texel glued together. Also for the cars just outside the picture, whose shadow may reach into it
+  _shadowShape(key, M) {
+    const W = this.G.world; if (this.low || !W?.shadowOnly || !(this.G.q?.shadows ?? 1)) return; const S = this._shapes || (this._shapes = {}), pos = [], idx = [];
+    const take = (g, cell) => { const t = thinned(g, cell), P = t.attributes.position, I = t.index, at = new Map(); for (let i = 0; i < I.count; i++) { const v = I.getX(i); let k = at.get(v); if (k === undefined) { at.set(v, k = pos.length / 3); pos.push(P.getX(v), P.getY(v), P.getZ(v)); } idx.push(k); } };
+    for (const pk of ['body', 'hood', 'trim']) if (M.lod.far[pk]?.length) take(merged(M.lod.far[pk]), M.bike ? 0.05 : pk === 'trim' ? 0.12 : 0.1);
+    for (const w of M.wheels) take(new THREE.CylinderGeometry(w.r, w.r, w.w, 9).rotateZ(Math.PI / 2).translate(w.x, w.r, w.z), 0.01);
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); const m = this._inst(g, this._shMat || (this._shMat = new THREE.MeshBasicMaterial()), TYPE_CAP + NEAR_CAP, false);
+    m.name = 'veh_' + key + '_sh'; m.castShadow = true; m.visible = false; S[key] = { mesh: m, on: false, n: 0 }; W.shadowOnly.push(S[key]);
+  }
   _inst(geo, mat, cap, withColor) {
     const m = new THREE.InstancedMesh(geo, mat, cap);
     m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -519,10 +556,10 @@ export class Vehicles {
     if (!ext && !SPECS[type]) type = 'sedan';
     const r = opts.variant ?? Math.random();
     const isPolice = !!opts.isPolice || type === 'police';
-    const key = ext ? 'ext:' + type : opts.modelKey && this.models[opts.modelKey] ? opts.modelKey : modelKeyFor(type, { isPolice }, r);
+    const key = ext ? 'ext:' + type : opts.modelKey && this.models[opts.modelKey] ? opts.modelKey : this._keyFor(type, isPolice, r);
     const M = ext ? ext.meta : this.models[key];
     const S = ext ? ext.spec : SPECS[type];
-    const y0 = opts.y || 0;
+    const y0 = opts.y || (ext ? 0 : this._land(x, z));
     const object = new THREE.Group();
     object.name = 'vehicle';
     object.rotation.order = 'YXZ';
@@ -543,7 +580,7 @@ export class Vehicles {
       speed: 0, velocity: new THREE.Vector3(), yawRate: 0,
       radius: Math.max(M.L, M.W) / 2, length: M.L, width: M.W, height: M.H,
       mass: S.mass, inertia: S.mass * (M.L * M.L + M.W * M.W) / 12,
-      health: 1000, driver: opts.driver ?? null, isPolice, sirenOn: false, lightsOn: false, wrecked: false, exploded: false,
+      health: 1000, driver: opts.driver ?? null, isPolice, sirenOn: false, lightsOn: false, wrecked: false, exploded: false, rpm: 0, gIdx: 0, wheelspin: 0, boost: 0,
       color, model: name, name, spec: S, meta: M,
       seat: { x: M.seat.x, y: M.seat.y, z: M.seat.z },
       ai: { mode: opts.aiMode || (opts.parked ? 'park' : 'traffic'), target: null },
@@ -568,19 +605,25 @@ export class Vehicles {
     v.ai.aggr = 0.85 + Math.random() * 0.3;
     if (opts.speed) { v.velocity.set(Math.sin(heading) * opts.speed, 0, Math.cos(heading) * opts.speed); v.speed = opts.speed; }
     if (v.driver === 'player') v.playerUsed = true;
+    if (M.hitch && !ext) { v.driver = 'script'; v.persistent = opts.persistent ?? true; v.parked = false; v.sleep = false; } // a caravan: nobody gets in to drive it
     if (ext) {
       v.ext = ext; v.air = ext.air ? ext.air(opts) : null; v.sleep = false;
       try { ext.build?.(v, opts); } catch (e) { console.error(`[vehicles build ${type}]`, e); }
     }
+    if (!ext && !opts.y && y0) { v.hilly = true; this._lie(v, x, z, 9); v.airPitch = -Math.atan(v.gradF); } // parked on a slope: it lies with the land
     this.list.push(v);
     this.G.events?.emit?.('vehicle:spawned', { v });
     return v;
   }
 
+  _keyFor(type, isPolice, r) { const k = modelKeyFor(type, { isPolice }, r); return this.models[k] ? k : 'compact'; }
   remove(v) {
     const i = this.list.indexOf(v);
     if (i < 0) return;
     if (this.G.player?.vehicle === v) return; // never yank the car from under the player
+    if (v.hood > 0) this._shutHood(v);
+    if (v.trailer) { const t = v.trailer; this.unhitch(v, true); if (!t.persistent && !v.persistent) this.remove(t); } else if (v.towedBy) this.unhitch(v.towedBy, true);
+    if (i >= this.list.length || this.list[i] !== v) return this.remove(v);
     this.list.splice(i, 1);
     // keep any child the player module parented to us
     v.object.parent?.remove(v.object);
@@ -670,11 +713,12 @@ export class Vehicles {
 
   repair(v) {
     if (!v || v.exploded) return;
-    v.health = 1000; v.fuse = -1; v.wrecked = false; v.bailed = false;
+    v.health = 1000; v.fuse = -1; v.wrecked = false; v.bailed = false; this.G.averia?.heal?.(v);
+    if (v.build) { v.build.temp = Math.min(v.build.temp, 0.5); } v.brakeT = 0; v.stallT = 0;
     v.dmgZ = null; v.dents = null; v.dentList = null; v.bent = null; v.flat = null; v.pull = 0; v.off = null; v.headBroken = false; v.tailBroken = false; v.glassBroken = false;
     if (v.flipped && !v.airborne) { v.flipped = false; v.tiltZ = 0; v.tiltX = 0; }
   }
-  respray(v, color) { if (v && !v.exploded) v.color.set(color || PAINT[Math.floor(Math.random() * PAINT.length)]); }
+  respray(v, color) { if (v && !v.exploded) { v.color.set(color || PAINT[Math.floor(Math.random() * PAINT.length)]); v.hot = 0; v._hotT = 0; } } // a new colour: nobody is looking for this car any more
   setSiren(v, on) { if (v) v.sirenOn = !!on; }
 
   // Steering / throttle toward a world point (used by police chase & ram, also by our own chase mode)
@@ -692,7 +736,7 @@ export class Vehicles {
       ai.losT = 0.4 + Math.random() * 0.2;
       let blocked = false;
       if (W?.raycast && dist > 6) {
-        _v2.set(px, 1.0, pz); _v3.set(x - px, 0, z - pz).normalize();
+        _v2.set(px, v.y + 1, pz); _v3.set(x - px, 0, z - pz).normalize();
         const hit = W.raycast(_v2, _v3, Math.min(dist, 160));
         blocked = !!hit && hit.dist < dist - 3;
       }
@@ -723,7 +767,7 @@ export class Vehicles {
     if (ai.probeT <= 0 && W?.raycast && Math.abs(v.speed) > 3) {
       ai.probeT = 0.2;
       const look = 6 + Math.abs(v.speed) * 0.55;
-      _v2.set(px, 0.8, pz);
+      _v2.set(px, v.y + 0.8, pz);
       let avoid = 0;
       for (const off of [0.4, -0.4]) {
         const a = h + off;
@@ -795,6 +839,7 @@ export class Vehicles {
     const nf = G.world?.nightFactor;
     this.night = typeof nf === 'number' ? nf : (G.world?.isNight?.() ? 1 : 0);
     const lightsOn = this.night > 0.3;
+    homeLights(smoothstep(0.2, 0.7, this.night)); // curtains lit in motorhomes and caravans
     const c = this._center();
 
     // camera frustum (from last frame's camera; good enough for spawn tests and culling)
@@ -813,7 +858,7 @@ export class Vehicles {
     const list = this.list;
     for (let i = 0; i < list.length; i++) {
       const v = list[i];
-      v.lightsOn = lightsOn && !v.wrecked && (v.driver !== null || v.lastPlayerT > this.t - 8);
+      v.lightsOn = lightsOn && !v.wrecked && !v.shop && !(v.meta.hitch && !v.towedBy) && (v.driver !== null || v.lastPlayerT > this.t - 8);
       v.distP = Math.hypot(v.position.x - c.x, v.position.z - c.z);
       if (v.ext) continue;
       if (v.wrecked) { this._ctrlIdle(v, 1); continue; }
@@ -831,9 +876,11 @@ export class Vehicles {
         v.position.y = v.y;
         continue;
       }
-      if (v.sleep) { v.speed = 0; continue; }
+      if (v.towedBy) continue;
+      if (v.sleep) { v.speed = 0; if (v.trailer) this._towed(v.trailer, v, dt); continue; }
       const sub = v.driver === 'player' && Math.abs(v.speed) > 22 ? 2 : 1;
       for (let s = 0; s < sub; s++) this._physics(v, dt / sub);
+      if (v.trailer) this._towed(v.trailer, v, dt);
     }
     this._carCollisions();
     this._pedHits(dt);
@@ -842,7 +889,8 @@ export class Vehicles {
     for (const v of list) if (v.alarmT > 0) { v.alarmT -= dt; const on = Math.sin(this.t * 7) > 0; v.hazard = true; v.indicator = 0; if (on && !v._alOn && v.distP < 120) G.audio?.play?.('horn', { position: v.position, volume: 0.5, pitch: 1.25 }); v._alOn = on; if (v.alarmT <= 0) v.hazard = false; }
     if (this._jets?.length) this._hydrantJets(dt);
     const own = G.player?.vehicle; if (own && !own.ext) this._gauges(own, dt);
-    this._render(dt);
+    this._engines(dt); this._enginesAhead(dt); this._handsOn();
+    this._awnings(dt); this._render(dt); this._hoods(dt); this._awningsDraw();
     if (own && !own.ext) G.player.poseInVehicle?.(own, dt); // hands on the wheel, after the body has moved
     this.smoke.update(dt, cam, G.renderer, G);
     this.flame.update(dt, cam, G.renderer, G);
@@ -870,6 +918,10 @@ export class Vehicles {
     else if (t < -0.05) { if (vF > 0.6) c.brake = -t; else c.reverse = -t; }
     c.handbrake = hb;
     const sp = Math.abs(vF);
+    // gearbox: by itself, or X up / Z down. The car holds itself on a slope with nobody on the pedals (not with a manual one in 'sim')
+    const man = v.manual = G.settings.gearbox === 'manual' && !(v.meta.wheels.length && this._power(v)?.gears < 2);
+    if (man) { if (inpHit(G, 'KeyX', 'gearUp')) this.shift(v, 1); if (inpHit(G, 'KeyZ', 'gearDown')) this.shift(v, -1); }
+    v.holdOn = !(man && G.settings.driving !== 'arcade') && Math.abs(t) <= 0.05 && sp < 0.8;
     let f = lerp(1, 0.3, smoothstep(4, 48, sp));
     if (v.drifting) f = Math.max(f, 0.65);
     c.steer = -(inp.steer || 0) * S.steer * f;
@@ -926,27 +978,28 @@ export class Vehicles {
   // narrow 12 m streets: hug the centre line a little so wide cars clear the kerb-parked ones
   _laneOff(v, road) { const lo = this.G.world?.laneOffset ?? 3; return road && road.width >= 20 ? lo + (v.ai.lane ? 3.4 : 0) : road && road.width < 14 ? lo - 0.35 : lo; }
   _nodeHalf(n, axis) { return axis === 'z' ? (n.wz || 12) / 2 : (n.wx || 12) / 2; }
-  _chooseNext(from, to) {
+  _chooseNext(from, to, big = false) {
     const nodes = this.G.world.nodes, T = nodes[to];
-    const opts = T.links.filter((l) => l !== from);
+    let opts = T.links.filter((l) => l !== from); if (big && T.x < 400) { const city = opts.filter((l) => nodes[l].x < 400); if (city.length) opts = city; } // no lorries over the bridge: the bends of the island are too tight
     if (!opts.length) return from;
     const F = nodes[from];
-    const dx = Math.sign(T.x - F.x), dz = Math.sign(T.z - F.z);
-    let straight = null;
-    for (const l of opts) { const N = nodes[l]; if (Math.sign(N.x - T.x) === dx && Math.sign(N.z - T.z) === dz) straight = l; }
+    const dx = T.x - F.x, dz = T.z - F.z, dl = Math.hypot(dx, dz) || 1;
+    let straight = null, bs = 0.75;
+    for (const l of opts) { const N = nodes[l], x = N.x - T.x, z = N.z - T.z, k = (x * dx + z * dz) / (dl * (Math.hypot(x, z) || 1)); if (k > bs) { bs = k; straight = l; } }
     if (straight !== null && Math.random() < 0.55) return straight;
     return opts[Math.floor(Math.random() * opts.length)];
   }
   _buildPath(v) {
     const ai = v.ai, W = this.G.world, nodes = W.nodes;
     const A = nodes[ai.from], B = nodes[ai.to];
-    if (ai.next === undefined || ai.next === null) ai.next = this._chooseNext(ai.from, ai.to);
+    if (ai.next === undefined || ai.next === null) ai.next = this._chooseNext(ai.from, ai.to, HEAVY.has(v.type));
     const C = nodes[ai.next];
     const r1 = this._edge(ai.from, ai.to), r2 = this._edge(ai.to, ai.next);
     const ax1 = r1?.axis || (Math.abs(B.x - A.x) > Math.abs(B.z - A.z) ? 'x' : 'z');
     const ax2 = r2?.axis || (Math.abs(C.x - B.x) > Math.abs(C.z - B.z) ? 'x' : 'z');
-    const d1x = Math.sign(B.x - A.x), d1z = Math.sign(B.z - A.z);
-    const d2x = Math.sign(C.x - B.x), d2z = Math.sign(C.z - B.z);
+    // real directions: the roads of the island bend and run at any angle
+    const l1 = Math.hypot(B.x - A.x, B.z - A.z) || 1, l2 = Math.hypot(C.x - B.x, C.z - B.z) || 1;
+    const d1x = (B.x - A.x) / l1, d1z = (B.z - A.z) / l1, d2x = (C.x - B.x) / l2, d2z = (C.z - B.z) / l2;
     const o1 = this._laneOff(v, r1), o2 = this._laneOff(v, r2);
     const R1x = -d1z, R1z = d1x, R2x = -d2z, R2z = d2x; // right vectors
     const hA = this._nodeHalf(A, ax1), hB1 = this._nodeHalf(B, ax1), hB2 = this._nodeHalf(B, ax2), hC = this._nodeHalf(C, ax2);
@@ -955,16 +1008,19 @@ export class Vehicles {
     pts.length = 0;
     const P = (x, z) => pts.push({ x, z });
     P(A.x + d1x * hA + R1x * o1, A.z + d1z * hA + R1z * o1);                    // S
-    P(B.x - d1x * (hB1 + zebB) + R1x * o1, B.z - d1z * (hB1 + zebB) + R1z * o1); // E (stop line)
+    const dot = d1x * d2x + d1z * d2z, crs = d1x * d2z - d1z * d2x;
+    const inner = dot > -0.5 && crs > 0 ? o1 * crs / (1 + dot) + 0.4 : 0;       // on the inside of a bend the two lanes meet before the node
+    const bE = Math.min(Math.max(hB1 + zebB, inner), l1 * 0.6), bS = Math.min(Math.max(hB2 + 0.5, inner), l2 * 0.6);
+    P(B.x - d1x * bE + R1x * o1, B.z - d1z * bE + R1z * o1);                    // E (stop line)
     const E = pts[1];
-    const S2x = B.x + d2x * (hB2 + 0.5) + R2x * o2, S2z = B.z + d2z * (hB2 + 0.5) + R2z * o2;
-    const dot = d1x * d2x + d1z * d2z;
-    ai.turn = dot > 0.5 ? 0 : dot < -0.5 ? 2 : ((d1x * d2z - d1z * d2x) > 0 ? -1 : 1); // 1 = left, -1 = right (heading convention)
+    const S2x = B.x + d2x * bS + R2x * o2, S2z = B.z + d2z * bS + R2z * o2;
+    ai.turn = dot > 0.5 ? 0 : dot < -0.5 ? 2 : (crs > 0 ? -1 : 1); // 1 = left, -1 = right (heading convention)
+    ai.vBend = ai.turn === 0 && Math.abs(crs) > 0.06 ? Math.max(5, Math.sqrt(4.2 * (Math.min(l1, 24) + Math.min(l2, 24)) / 2 / Math.asin(Math.min(1, Math.abs(crs))))) : 99; // what a bend between two stretches lets through
     if (dot < -0.5) { // U-turn
       P(B.x + R1x * o1 * 0.4, B.z + R1z * o1 * 0.4);
       P(B.x - R1x * o1 * 0.4, B.z - R1z * o1 * 0.4);
     } else if (dot < 0.5) { // corner
-      const Kx = ax1 === 'z' ? E.x : S2x, Kz = ax1 === 'z' ? S2z : E.z;
+      const kt = ((S2x - E.x) * d2z - (S2z - E.z) * d2x) / crs, Kx = E.x + d1x * kt, Kz = E.z + d1z * kt; // where the two lanes cross
       const mx = (E.x + Kx) / 2, mz = (E.z + Kz) / 2, nx = (Kx + S2x) / 2, nz = (Kz + S2z) / 2;
       const wb = v.meta.wb || 2.6;
       if (wb > 3.0) {
@@ -986,10 +1042,10 @@ export class Vehicles {
     P(C.x - d2x * (hC + zebC) + R2x * o2, C.z - d2z * (hC + zebC) + R2z * o2);   // E2
     ai.seg = 0;
     ai.axis = ax1;
-    ai.road = r1;
+    ai.road = r1; ai.winding = Math.max(A.x, B.x) > 690 || r1.width < 14 && Math.min(A.x, B.x, A.z + 40, B.z + 40) < -600; // the lanes of the island and of the country
     ai.yellowGo = false;
     const w = Math.max(r1?.width || 12, 12);
-    ai.cruise = (w >= 20 ? 21 : w >= 18 ? 15 : 12.5) * ai.aggr;
+    ai.cruise = (w >= 20 ? (A.campo && B.campo ? 27 : 21) : w >= 18 ? 15 : 12.5) * ai.aggr;
   }
   _advancePath(v) {
     const ai = v.ai;
@@ -1087,7 +1143,7 @@ export class Vehicles {
     c.steer = clamp(steer, -S.steer, S.steer);
 
     // target speed
-    let vt = ai.cruise * (panic ? 1.65 : 1);
+    let vt = Math.min(ai.cruise, ai.vBend) * (panic ? 1.65 : 1);
     const inStop = ai.seg === 0;
     const E = pts[1];
     const distStop = inStop ? Math.hypot(E.x - projX, E.z - projZ) : Infinity;
@@ -1144,8 +1200,10 @@ export class Vehicles {
       const vo = Math.max(0, obSpeed);
       const lim = Math.max(0, (obGap - minGap) * 0.9 + vo * 0.85);
       if (lim < vt) { vt = lim; blockedBy = obWhat; }
+      ai.heldBy = blockedBy === 'car' ? obj : null;
       if (obGap < minGap) vt = 0;
-    }
+      if (ai.heldBy && ai.stuckT > 2.2 && obj.ai?.heldBy === v && v.id < obj.id) { vt = 3; blockedBy = null; } // each waiting for the other: one of them goes
+    } else ai.heldBy = null;
     if (ign) {
       const bx = ign.position.x - px, bz = ign.position.z - pz;
       const al = bx * sh + bz * ch, la = bx * ch - bz * sh;
@@ -1200,8 +1258,9 @@ export class Vehicles {
     const deadBlock = blockedBy === 'static' || (blockedBy === 'player' && !blkQueued) || (blockedBy === 'car' && ai.slowBlockT > 4) || (blockedBy === 'ped' && ai.stuckT > 7);
     // with a red light just past the obstacle, wait for green (no overtaking into a junction that is about to stop us)
     const roomBeforeLight = !redStop || obGap + v.length + 12 < distStop;
+    const mayPass = !ai.winding || ai.vBend > 11 && !(blockedBy === 'car' && obj?.driver === 'ai'); // on the winding roads nobody pulls out round a queue
     const wait = blockedBy === 'ped' ? 7 : blockedBy === 'player' ? 3 : 2.5;
-    if (deadBlock && !waitLight && roomBeforeLight && ai.stuckT > wait && !(ai.overtake > 0) && !(ai.revT > 0)) {
+    if (deadBlock && mayPass && !waitLight && roomBeforeLight && ai.stuckT > wait && !(ai.overtake > 0) && !(ai.revT > 0)) {
       // wide avenue: hop into the other lane of our own direction; narrow street: borrow the oncoming lane
       const wide = (ai.road?.width || 12) >= 20;
       const off = wide ? (ai.lane ? 3.4 : -3.4) : this._laneOff(v, ai.road) * 2;
@@ -1220,9 +1279,9 @@ export class Vehicles {
   _mustYield(v, B, distStop) {
     const ai = v.ai, nodes = this.G.world.nodes, A = nodes[ai.from];
     if (!A) return false;
-    const d1x = Math.sign(B.x - A.x), d1z = Math.sign(B.z - A.z);
+    const dl = Math.hypot(B.x - A.x, B.z - A.z) || 1, d1x = (B.x - A.x) / dl, d1z = (B.z - A.z) / dl, alongX = Math.abs(d1x) > Math.abs(d1z);
     const hx = (B.wx || 12) / 2 + 0.8, hz = (B.wz || 12) / 2 + 0.8;
-    const halfOwn = d1x !== 0 ? hx : hz, halfCross = d1x !== 0 ? hz : hx;
+    const halfOwn = alongX ? hx : hz, halfCross = alongX ? hz : hx;
     const left = ai.turn === 1;
     const myTTA = distStop / Math.max(1, v.speed);
     for (const o of this.list) {
@@ -1286,15 +1345,20 @@ export class Vehicles {
     out.gap = Infinity; out.speed = 0; out.what = null; out.obj = null;
     const rx = -dz, rz = dx; // corridor "right" (unit, perpendicular)
     const px = v.position.x + dz * lat, pz = v.position.z - dx * lat; // left of (dx,dz) is (dz,-dx)
-    const hw = v.width / 2, hl = v.length / 2;
+    const hw = v.width / 2, hl = v.length / 2, bends = !lat && !!v.ai?.winding && v.ai.path?.length > 1;
     for (const o of this.list) {
-      if (o === v || o === ignore || (movingOnly && (o.sleep || Math.abs(o.speed) < 0.5))) continue;
+      if (o === v || o === ignore || o.towedBy === v || (movingOnly && (o.sleep || Math.abs(o.speed) < 0.5))) continue;
       const ox = o.position.x - px, oz = o.position.z - pz;
       if (Math.abs(ox) > range + 8 || Math.abs(oz) > range + 8) continue;
       const ofx = Math.sin(o.heading), ofz = Math.cos(o.heading);
       const ohl = o.length / 2, ohw = o.width / 2;
       const alongExt = Math.abs(ofx * dx + ofz * dz) * ohl + Math.abs(-ofz * dx + ofx * dz) * ohw;
       const latExt = Math.abs(ofx * rx + ofz * rz) * ohl + Math.abs(-ofz * rx + ofx * rz) * ohw;
+      if (bends) { // winding road: what counts is my lane, not what lies straight ahead
+        const off = this._onPath(v, o.position), sg = this._pathAt;
+        if (off < hw + ohw + 0.25) { const g = sg - hl - ohl; if (sg > 0.5 && (ox * dx + oz * dz > 0 || sg > 9) && g < out.gap && g < range) { out.gap = g; out.obj = o; out.speed = o.velocity.x * dx + o.velocity.z * dz; out.what = o.sleep || o.wrecked || o.driver === null ? 'static' : o.driver === 'player' ? 'player' : 'car'; } continue; }
+        if (sg < this._pathLen - 0.5 || ofx * dx + ofz * dz < 0.3) continue;
+      }
       const along = ox * dx + oz * dz;
       if (along + alongExt < 0 || along - alongExt > range) continue;
       const stat = o.sleep || o.wrecked || o.driver === null;
@@ -1323,6 +1387,16 @@ export class Vehicles {
       }
     }
     return out;
+  }
+
+  /** How far p lies from the rest of the lane a car is following; this._pathAt = metres along it, this._pathLen = what is left of it. */
+  _onPath(v, p) {
+    const P = v.ai.path; let ax = v.position.x, az = v.position.z, d = 0, best = 1e9, at = 0;
+    for (let i = v.ai.seg + 1; i < P.length; i++) {
+      const b = P[i], x = b.x - ax, z = b.z - az, L = Math.hypot(x, z); if (L < 0.05) continue; const t = clamp(((p.x - ax) * x + (p.z - az) * z) / (L * L), 0, 1), q = Math.hypot(ax + x * t - p.x, az + z * t - p.z);
+      if (q < best) { best = q; at = d + L * t; } d += L; ax = b.x; az = b.z;
+    }
+    this._pathAt = at; this._pathLen = d; return best;
   }
 
   _honkNear(v) {
@@ -1368,6 +1442,9 @@ export class Vehicles {
   _onPlayerEnter(v) {
     if (!v) return;
     const G = this.G;
+    const cold = !v.ext && !v.meta.hitch && !v.engineOn && (v.parked || this.t - v.lastPlayerT > 5) && !v.dry, flat = cold && G.tuning?.build?.(v).wear.battery > 0.8;
+    v.offT = 0; v.engineOn = false; v.brakeT = 0; v.stallT = flat ? 1.5 : 0; v.gIdx = 0; if (cold) G.events?.emit?.(flat ? 'engine:crank' : 'engine:start', { v }); if (flat) G.hud?.notify?.('Le cuesta arrancar: la batería está en las últimas', 2600);
+    v.tripT = this.t; v.trip = 0; if (v.hood > 0) this.toggleHood(v, false);
     v.playerUsed = true; v.missionLock = false; v.sleep = false; v.stopRequested = false;
     if (v.ai) v.ai.mode = v.ai.mode === 'park' ? 'traffic' : v.ai.mode;
     if (v.parked) {
@@ -1379,8 +1456,8 @@ export class Vehicles {
     }
   }
 
-  // somebody else's parked car, never driven by Telmo: it has to be opened first
-  shut(v) { return !!v && !v.ext && (v.parked && !v.persistent || v.missionLock) && !v.playerUsed && !v.homeCar && v.driver === null && !v.wrecked; }
+  // somebody else's parked car, never driven by the player: it has to be opened first
+  shut(v) { return !!v && !v.ext && (v.parked && (!v.persistent || v.holiday) || v.missionLock) && !v.playerUsed && !v.homeCar && v.driver === null && !v.wrecked; }
   // the side window goes: glass on the pavement, the alarm on, and somebody picks up the phone
   smashWindow(v, x, z) {
     const G = this.G; v.glassBroken = true; v.alarmT = 16; v.hot = this.t + 300; G.audio?.play?.('glass', { position: { x, y: 1.1, z }, volume: 1 }); G.cameraRig?.shake?.(0.16, 0.18);
@@ -1404,10 +1481,52 @@ export class Vehicles {
   }
 
   // --------------------------------------------------------------------------- physics
+  /** Height of the land: 0 on the streets of the city, the hills of the island beyond the bridge. Never below the surf. */
+  _land(x, z) { const W = this.G.world; if (x < 560 && x > -600 && z > -600 || !W?.terrainHeight) { this._isl = false; return 0; } const h = W.terrainHeight(x, z); this._isl = h > 0.02 || h < -0.02; return h > -0.5 ? h : -0.5; }
+  /** Slope under a car on the hills: v.gradF along it (+ = uphill), and it leans with the land. */
+  _lie(v, x, z, dt) {
+    const s = Math.sin(v.heading), c = Math.cos(v.heading), a = (v.meta.wb || 2.6) / 2, b = v.width / 2;
+    const gF = (this._land(x + s * a, z + c * a) - this._land(x - s * a, z - c * a)) / (2 * a), gL = (this._land(x + c * b, z - s * b) - this._land(x - c * b, z + s * b)) / (2 * b);
+    v.gradF = damp(v.gradF || 0, clamp(gF, -1.2, 1.2), 18, dt); if (!v.airborne) v.airRoll = damp(v.airRoll, Math.atan(clamp(gL, -1, 1)) * (v.meta.bike ? 0.15 : 1), 12, dt);
+  }
+  _power(v) { const T = this.G.tuning; return v.meta?.wheels?.length && !v.meta.hitch && T?.power ? T.power(v) : null; }
+  /** Water between tyre and road: worn or slick tyres cut through it worse, and over 90 km/h in heavy rain the car floats (much less on 'arcade'). */
+  _film(v, p, sp) { const wet = this.G.world?.U?.uWet?.value || 0; if (wet < 0.05) { v.aqua = 0; return 1; } const k = v.aqua = smoothstep(24, 44, sp) * smoothstep(0.45, 0.9, wet) * (2 - p.wet); return (1 - (1 - p.wet) * wet) * (1 - k * (this.G.settings.driving === 'arcade' ? 0.1 : 0.38)); }
+  /** One gear up (+1) or down (-1) on the player's manual gearbox. */
+  shift(v, d) {
+    const p = this._power(v); if (!p || v.shT > 0 || v.speed < -0.6) return false; const g = clamp((v.gIdx || 0) + d, 0, p.gears - 1); if (g === v.gIdx) return false;
+    if (d < 0 && Math.abs(v.speed) * p.ratio[g] > p.redline * 1.12) { this.G.hud?.notify?.('Esa marcha no entra a esta velocidad', 1100); return false; }
+    v.gIdx = g; v.shT = v.shiftT = p.shift; v.shifts = (v.shifts || 0) + 1; this.G.events?.emit?.('gear', { v, gear: g + 1 }); return true;
+  }
+  /** Engine, clutch and gearbox of the player's car: push in m/s² (tuning.js has the formulas; stats() runs the same ones). */
+  _drive(v, p, vF, tyre, healthK, sim, dt) {
+    const c = v.ctrl, G = this.G, sp = Math.abs(vF), hot = v.hotK ?? 1; let g = Math.min(v.gIdx || 0, p.gears - 1), thr = c.accel; v.wheelspin = 0; v.tcsOn = false;
+    if (v.shT > 0) v.shT -= dt;
+    else if (!v.manual || c.reverse > 0 || vF < -0.6) {
+      const n = c.reverse > 0 || vF < -0.6 ? 0 : autoGear(p, g, sp, Math.max(thr, c.brake * 0.45));
+      if (n !== g && !(v.drifting && n > g && thr < 0.95) && (this.t - (v._gT ?? -9) > 0.35 || n < g && thr > 0.9)) { v.shifts = (v.shifts || 0) + 1; v.shT = v.shiftT = p.shift; v._gT = this.t; g = n; G.events?.emit?.('gear', { v, gear: g + 1 }); }
+    } else if (!sim && g > 0 && sp * p.ratio[g] < p.idle * 0.8) { g--; v.shT = p.shift; }                                   // arcade never leaves you in the wrong gear
+    v.gIdx = g;
+    // a real clutch: in 'sim' with a manual box, a high gear at walking pace kills the engine
+    if (v.stallT > 0) { v.stallT -= dt; if (v.stallT <= 0) { if (thr > 0.05 || c.reverse > 0.05) { v.gIdx = 0; G.events?.emit?.('engine:start', { v }); } else v.stallT = 0.01; } v.rpm = damp(v.rpm || 0, 0, 8, dt); return 0; }
+    const lug = p.electric ? 1 : sp * p.ratio[g] / p.idle;
+    if (sim && v.manual && g > 1 && lug < 0.62 && !(v.shT > 0) && vF > -0.3 && !v.dry) { v.lugT = (v.lugT || 0) + dt; if (v.lugT > 0.5) { v.lugT = 0; v.stallT = 0.9; G.audio?.play?.('empty', { volume: 0.6 }); G.events?.emit?.('engine:stall', { v }); G.hud?.notify?.('Se ha calado. Reduce con {Z} y acelera', 2200); return 0; } } else v.lugT = 0;
+    const rpm = healthK > 0 ? c.reverse > 0 || vF < -0.6 ? Math.max(p.idle, Math.min(p.redline, p.idle + sp / v.spec.revTop * p.redline * 0.7)) : rpmAt(p, g, sp, thr) : p.electric ? 0 : sp * p.ratio[g] * 0.6;
+    let a = 0;
+    if (thr > 0 && vF > -0.6) {
+      // boost takes a moment to build; the figures of the data sheet are with it built
+      v.boost = damp(v.boost || 0, p.bar ? p.bar * thr * smoothstep(p.spool - 0.18, p.spool + 0.14, rpm / p.e.redline) : 0, thr > 0.1 ? 4.5 : 9, dt);
+      a = push(p, g, sp) * thr * healthK * hot * (v.shT > 0 ? p.gap : 1) * (sim && lug < 1 && g > 0 ? 0.35 + 0.65 * lug : 1);
+      const hold = p.trac * tyre;
+      if (a > hold) { const over = Math.min(1, (a - hold) / 5); v.wheelspin = over; if (sim && NO_TCS.has(v.type)) a = hold * 0.96; else { a = hold; v.tcsOn = sp > 2; v.wheelspin *= sim ? 0.5 : 0.8; } }
+    } else v.boost = damp(v.boost || 0, 0, 7, dt);
+    v.rpm = damp(v.rpm || p.idle, Math.min(p.cut, rpm * (1 + 0.3 * v.wheelspin * (g === 0 ? 1 : 0.4)) + (c.handbrake && thr > 0 ? thr * p.redline * 0.25 : 0)), v.shT > 0 ? 16 : 22, dt);
+    return a;
+  }
   // ground for a car whose wheels are at height y: street, stunt ramp, or (off the street) the roof under it
   _groundAt(x, z, y = 0) {
     const ramps = this.G.world?.ramps;
-    let gy = 0, slope = 0, rh = 0;
+    let gy = this._land(x, z), slope = 0, rh = 0; this._gTerr = this._isl;
     if (ramps) for (const r of ramps) {
       const dx = x - r.x, dz = z - r.z;
       if (Math.abs(dx) > r.length + 3 || Math.abs(dz) > r.length + 3) continue;
@@ -1450,26 +1569,29 @@ export class Vehicles {
       if (Math.hypot(vF, vL) > 3 && Math.random() < 0.4 && v.distP < 60) this._sparks(v.position.x, 0.2, v.position.z, 1);
     } else if (!v.airborne) {
       let a = 0;
-      const healthK = (v.health < 150 ? 0.45 : v.health < 350 ? 0.8 : 1) * (v.dry ? 0 : 1);
+      const healthK = (v.health < 150 ? 0.45 : v.health < 350 ? 0.8 : 1) * (v.dry ? 0 : 1) * (v.eng === undefined ? 1 : this.G.averia.k(v)), p = v.driver === 'player' ? this._power(v) : null, tow = v.trailer ? v.mass / (v.mass + v.trailer.mass * 0.75) : 1;
+      const GRIP = p ? p.grip : S.grip, CORNER = p ? p.corner : S.latAcc;
       // grip of the ground under the car (mu 1 = dry asphalt), of its tyres, and the load that braking and accelerating move
-      const sim = v.driver === 'player' && G.settings.driving !== 'arcade', mu = this._mu(v), flat = v.flat ? v.flat.reduce((q, w) => q + w, 0) / v.flat.length : 0, tyre = mu * (1 - flat * 0.55), load = sim ? clamp((v._la || 0) * 0.011, -0.16, 0.14) : 0;
+      const sim = v.driver === 'player' && G.settings.driving !== 'arcade', mu = this._mu(v) * (p ? this._film(v, p, absF) : 1), flat = v.flat ? v.flat.reduce((q, w) => q + w, 0) / v.flat.length : 0, tyre = mu * (1 - flat * 0.55), load = sim ? clamp((v._la || 0) * 0.011, -0.16, 0.14) : 0;
       v.mu = tyre;
-      if (c.accel > 0 && vF > -0.6) {
+      if (p) a = this._drive(v, p, vF, tyre, healthK, sim, dt) * tow;
+      else if (c.accel > 0 && vF > -0.6) {
         const x = Math.max(0, vF) / S.top;
         a += S.accel * c.accel * Math.max(0, 1 - Math.pow(x, 1.6)) * healthK * (1 + 0.25 * (1 - Math.min(1, absF / 8)));
         // the driven wheels can only push as hard as they hold: on sand, grass or in the wet they spin first
         const hold = 10.5 * tyre; v.wheelspin = a > hold ? Math.min(1, (a - hold) / 4) : 0; if (a > hold) a = hold * 0.9;
       }
-      if (c.reverse > 0 && vF > -S.revTop) a -= S.accel * 0.55 * c.reverse;
+      if (c.reverse > 0 && vF > -S.revTop) a -= S.accel * 0.55 * c.reverse * (p ? healthK * (v.stallT > 0 ? 0 : 1) : 1);
       // in a slide much of the drive turns into wheelspin (handbrake locks the rear: almost none)
       if (a > 0) a *= lerp(1, c.handbrake ? 0.2 : 0.5, v.driftK || 0);
-      vF += a * dt;
+      const hill = v.hilly ? -GRAV * v.gradF / Math.sqrt(1 + v.gradF * v.gradF) : 0;   // gravity along the road, only where there are hills
+      vF += (a + hill) * dt;
       // drift state (with hysteresis): handbrake, power oversteer or a big slip angle
       const spd0 = Math.hypot(vF, vL);
       const slip0 = Math.abs(Math.atan2(vL, Math.max(Math.abs(vF), 2.5)));
       if (c.handbrake && spd0 > 7) v.driftT = 0.45;
       // power oversteer: rear-heavy cars break loose with full throttle at full lock from low speed
-      if (v.driver === 'player' && S.oversteer >= 0.4 && c.accel > 0.9 && vF > 5 && vF < 21 && Math.abs(c.steer) > S.steer * 0.72) {
+      if (v.driver === 'player' && (S.oversteer >= 0.4 || sim && p.drive === 'RWD' && v.wheelspin > 0.3) && c.accel > 0.9 && vF > 5 && vF < 21 && Math.abs(c.steer) > S.steer * 0.72) {
         if (!v.drifting) v.yawRate += Math.sign(c.steer) * S.oversteer * 0.45;
         v.driftT = Math.max(v.driftT, 0.25);
       }
@@ -1479,23 +1601,32 @@ export class Vehicles {
       v.driftK = damp(v.driftK || 0, drifting ? 1 : 0, drifting ? 10 : 4, dt);
       const dk = v.driftK;
       // rolling + aero losses, slide scrub, engine braking when lifting off
-      let dec = 0.32 + 0.018 * absF + Math.abs(vL) * 0.04 * dk;
-      if (c.accel < 0.05 && c.brake === 0 && c.reverse === 0 && !c.handbrake) dec += (1.1 + 0.03 * absF) * (S.mass > 4000 ? 1.3 : v.meta.bike ? 0.8 : 1);
-      let bd = 0;
-      if (c.brake > 0) { const hold = 15.5 * tyre * (sim && !v.air ? 1 : 1.05); bd += Math.min(S.brake * c.brake, hold); if (S.brake * c.brake > hold && absF > 6) v.lockT = this.t; }
+      let dec = (p ? resist(p, vF) * (v.draft ? 1 - 0.34 * v.draft : 1) : 0.32 + 0.018 * absF) + Math.abs(vL) * 0.04 * dk;
+      if (c.accel < 0.05 && c.brake === 0 && c.reverse === 0 && !c.handbrake) dec += (p ? (p.electric ? 2.2 * Math.min(1, absF / 6) : 0.55 + 2.3 * Math.min(1, (v.rpm || 0) / p.redline) * (sim ? 1.2 : 1)) : 1.1 + 0.03 * absF) * (S.mass > 4000 ? 1.3 : v.meta.bike ? 0.8 : 1);
+      let bd = 0; v.absOn = false;
+      if (c.brake > 0) {
+        const hold = 15.5 * tyre * (sim && !v.air ? 1 : 1.05) * (p ? p.tyre : 1); let B = (p ? p.brake : S.brake) * c.brake * (v.trailer ? Math.max(tow, 0.8) : 1);
+        // discs get hot: long hard braking bites less and less until they cool down
+        if (p) { v.brakeT = Math.min(1.5, (v.brakeT || 0) + c.brake * absF * dt * 0.0095 * Math.sqrt(p.massK)); if (sim) B *= 1 - 0.3 * p.fade * smoothstep(0.75, 1.4, v.brakeT); }
+        if (B > hold) { B = hold; if (absF > 6) { if (p && !(sim && NO_ABS.has(v.type))) { v.absOn = true; if (!sim) v.lockT = this.t; } else { v.lockT = this.t; if (sim) B *= 0.88; } } }
+        bd += B;
+      }
+      if (v.brakeT > 0) v.brakeT = Math.max(0, v.brakeT - dt * (0.05 + absF * 0.0022));
+      if (v.holdOn && v.driver === 'player') bd = Math.max(bd, 7);
+      v.rough = 0;
       if (c.handbrake) bd += 2.0 + 3.0 * (1 - smoothstep(0.1, 0.35, slip0)); // locked rear: stops well in a straight line, slides freely when sideways
       // being shoved by another car (the player pushing a stopped car): locked tyres skid, it gets pushed along
       const shoved = this.t - (v.shoveT ?? -9) < 0.3;
       if (shoved) bd = Math.min(bd, 6);
       dec += bd + flat * (1.2 + absF * 0.05);
-      if (W?.isRoad && v.distP < 200 && !this._paved(v.position.x, v.position.z)) dec += 0.9 + absF * 0.02; // grass / sand
+      if (W?.isRoad && v.distP < 200 && !this._paved(v.position.x, v.position.z)) { dec += 0.9 + absF * 0.02; v.rough = 1; } // grass / sand
       const dv = dec * dt;
       if (Math.abs(vF) <= dv) vF = 0; else vF -= Math.sign(vF) * dv;
       // lateral grip: blends from full grip to a looser slide; part of the scrubbed lateral speed is
       // redirected along the heading (tyres push the car along its path) so slides keep their momentum
       const ovK = Math.min(1, S.oversteer * 1.6);
-      const gripK = tyre * (1 - Math.max(0, load) * 0.5), driftLat = S.grip * gripK * (c.handbrake ? 0.22 : lerp(0.5, 0.3, c.accel * ovK));
-      let latK = lerp(S.grip * gripK, driftLat, dk);
+      const gripK = tyre * (1 - Math.max(0, load) * 0.5), driftLat = GRIP * gripK * (c.handbrake ? 0.22 : lerp(0.5, 0.3, c.accel * ovK));
+      let latK = lerp(GRIP * gripK, driftLat, dk);
       if (spd0 < 4) latK = Math.max(latK, 10);
       if (shoved) latK = Math.min(latK, 2.5);
       const sBefore = Math.hypot(vF, vL);
@@ -1516,7 +1647,7 @@ export class Vehicles {
         if (intent) vYaw = Math.sign(intent) * Math.max(Math.abs(vF), 3 * Math.abs(intent));
       }
       let rT = vYaw * Math.tan(v.steer) / v.meta.wb;
-      const latMax = S.latAcc * tyre * (1 + 0.7 * dk) * (1 - load); // weight on the nose helps it turn in, full throttle makes it run wide
+      const lock = sim && this.t - (v.lockT ?? -9) < 0.08 ? 0.45 : 1, latMax = CORNER * tyre * (1 + 0.7 * dk) * (1 - load) * lock * (p?.drive === 'FWD' ? 1 - 0.18 * v.wheelspin : 1); // weight on the nose helps it turn in, full throttle makes it run wide
       const rMax = latMax / Math.max(spd, 1.5);
       rT = clamp(rT, -rMax, rMax);
       if (v.assistYaw && v.driver === 'player') rT += v.assistYaw * (1 - dk);
@@ -1532,7 +1663,7 @@ export class Vehicles {
       const yawK = drifting ? 4.0 : spd < 3 ? 14 : 7.5;
       v.yawRate = damp(v.yawRate, rT, yawK, dt);
       longAcc = (vF - prevF) / dt; v._la = damp(v._la || 0, clamp(longAcc, -16, 12), 6, dt);
-      v.braking = c.brake > 0.05 || (c.handbrake && absF > 1) || (v.driver !== null && absF < 0.3 && c.brake > 0);
+      v.braking = c.brake > 0.05 || (c.handbrake && absF > 1) || (v.driver !== null && absF < 0.3 && c.brake > 0) || !!v.holdOn && v.driver === 'player';
       v.reversing = vF < -0.3 && c.reverse > 0;
     } else {
       vF *= Math.exp(-0.05 * dt);
@@ -1549,17 +1680,21 @@ export class Vehicles {
     // vertical: ramps, air, landing
     const gy = this._groundAt(nx, nz, v.y);
     v.onRoof = this._gRoof && !v.airborne;
-    if (!v.airborne) {
-      if (gy > v.y + 0.75) { // ramp side / back = wall
+    const hilly = v.hilly = this._gTerr && !v.onRoof && this._gSlope === 0;
+    if (hilly) this._lie(v, nx, nz, dt); else { v.gradF = 0; if (v.airRoll && !v.airborne) v.airRoll = Math.abs(v.airRoll) < 1e-3 ? 0 : damp(v.airRoll, 0, 10, dt); }
+    if (!v.airborne && !v.sinking) {
+      if (v.waterT > 0 && gy < 0) v.vy = 0; // afloat: the block below sets the height
+      else if (gy > v.y + 0.75) { // ramp side / back = wall
         nx = v.position.x; nz = v.position.z; vx *= -0.3; vz *= -0.3;
         this._impact(v, Math.hypot(vF, vL) * 0.8, nx, nz);
-      } else if (gy < v.y - 0.12) {
-        v.airborne = true; // launched off the lip; keep vy
+      } else if (gy < v.y - (hilly ? 0.3 : 0.12) || hilly && Math.hypot(vx, vz) > 14 && (gy - v.y) / dt < v.vy - GRAV * dt - 2.4) {
+        v.airborne = true; // launched off the lip or over the brow of a hill; keep vy
       } else {
         const ny = gy;
         v.vy = (ny - v.y) / dt;
         v.y = ny;
-        if (this._gSlope > 0) {
+        if (hilly) v.airPitch = damp(v.airPitch, -Math.atan(v.gradF), 14, dt);
+        else if (this._gSlope > 0) {
           const along = Math.cos(v.heading - this._gHead);
           v.airPitch = damp(v.airPitch, -Math.atan(this._gSlope) * along, 12, dt);
         } else v.airPitch = damp(v.airPitch, 0, 10, dt);
@@ -1607,7 +1742,7 @@ export class Vehicles {
       // two passes so a corner pinned between two boxes settles without jitter.
       const n = v.nC, r = v.colR, hl = Math.max(0, v.length / 2 - r * 0.9);
       const h1 = v.heading, s1 = Math.sin(h1), c1 = Math.cos(h1);
-      const maxH = v.airborne ? v.y + 0.2 : v.onRoof ? v.y + 0.35 : Infinity;
+      const maxH = v.airborne ? v.y + 0.2 : v.onRoof ? v.y + 0.35 : hilly || v.y > 0.6 ? v.y + 0.3 : Infinity;
       const iM = 1 / v.mass, iI = 1 / v.inertia;
       let wv = v.yawRate, bestImp = 0, bx = 0, bz = 0, bThin = false, scrape = 0, sx = 0, sz = 0;
       for (let pass = 0; pass < 2; pass++) {
@@ -1668,20 +1803,20 @@ export class Vehicles {
     // reverse out); deeper in, or after ~1.6 s, it goes under
     if (!v.sinking && !v.airborne && !v.onRoof && W?.isWater && W.isWater(nx, nz)) {
       if (!(v.waterT > 0)) {
-        v.waterDist = 0;
+        v.waterDist = 0; v.waterY = clamp(-v.y, 0, 0.5); // off a quay it is already at the level of the sea
         G.audio?.play?.('splash', { position: v.position, volume: clamp(Math.hypot(vx, vz) / 14, 0.35, 1) });
         this._splash(nx, nz, Math.hypot(vx, vz));
       }
       v.waterT = (v.waterT || 0) + dt;
       v.waterDist += Math.hypot(vx, vz) * dt;
       const k = Math.exp(-1.5 * dt); vx *= k; vz *= k; v.yawRate *= k;
-      v.y = -Math.min(0.42, v.waterT * 0.3) + Math.sin(this.t * 3.1 + v.id) * 0.04;
+      v.y = -Math.max(v.waterY, Math.min(0.42, v.waterT * 0.3)) + Math.sin(this.t * 3.1 + v.id) * 0.04;
       if (Math.hypot(vx, vz) > 2 && Math.random() < 0.5 && v.distP < 90) {
         const a = Math.random() * TAU;
         this.smoke.spawn(nx + Math.cos(a) * v.width * 0.6, 0.1, nz + Math.sin(a) * v.width * 0.6, vx * 0.3 + Math.cos(a), 1.5 + Math.random() * 2, vz * 0.3 + Math.sin(a), 0.8, 0.5, 1.4, 0.85, 0.9, 0.95, 0.6, 0.8, 0.88, 0.95, 6, 0.8);
       }
       if (v.waterT > 1.6 || v.waterDist > 7) this._startSink(v);
-    } else if (!v.sinking && v.waterT > 0) { v.waterT = 0; v.waterDist = 0; }
+    } else if (!v.sinking && v.waterT > 0 && !(W?.isWater && W.isWater(nx, nz))) { v.waterT = 0; v.waterDist = 0; }
     if (v.sinking) {
       v.sinkT += dt; v.y = Math.max(-2.7, v.y - dt * (v.y > -0.5 ? 1.6 : 0.3 + v.sinkT * 0.12));
       if (v.y < -1.3 && !v.wrecked) { v.wrecked = true; G.events?.emit?.('vehicle:sunk', { v }); }
@@ -1694,8 +1829,8 @@ export class Vehicles {
 
     // body motion: weight transfer & suspension (spring-dampers)
     const latAcc = v.speed * v.yawRate;
-    const U = SUSP[v.type] || SUSP.sedan, worn = v.health < 400 ? 0.55 : 1; // tired dampers after a lot of abuse: it keeps rocking
-    let pitchT = clamp(-longAcc * 0.0065 * U.soft, -0.09, 0.09), rollT = clamp(latAcc * 0.0042 * U.soft, -0.1, 0.1) * (v.meta.bike ? 0 : 1), heaveT = 0;
+    const U = SUSP[v.type] || SUSP.sedan, soft = U.soft * (v.driver === 'player' && v._pow ? v._pow.roll : 1), worn = v.health < 400 ? 0.55 : 1; // tired dampers after a lot of abuse: it keeps rocking
+    let pitchT = clamp(-longAcc * 0.0065 * soft, -0.09, 0.09), rollT = clamp(latAcc * 0.0042 * soft, -0.1, 0.1) * (v.meta.bike ? 0 : 1), heaveT = 0;
     if (v.distP < 110 && !v.sinking) {
       const sp = this._suspension(v, nx, nz, dt);
       pitchT += sp.pitch; rollT += sp.roll; heaveT = sp.heave;
@@ -1732,7 +1867,7 @@ export class Vehicles {
   }
   _suspension(v, x, z, dt) {
     const W = v.meta.wheels, n = W.length, s = Math.sin(v.heading), c = Math.cos(v.heading), S = v.sus || (v.sus = new Float32Array(n)), o = this._so || (this._so = { pitch: 0, roll: 0, heave: 0 });
-    const flat = v.airborne ? -0.11 : v.onRoof || v.y > 0.02 || v.flipped ? 0 : null, k = 1 - Math.exp(-(v.airborne ? 9 : 34) * dt), sp = Math.abs(v.speed);
+    const flat = v.airborne ? -0.11 : v.onRoof || v.y > 0.02 && !v.hilly || v.flipped ? 0 : null, k = 1 - Math.exp(-(v.airborne ? 9 : 34) * dt), sp = Math.abs(v.speed);
     let f = 0, r = 0, L = 0, R = 0, nf = 0, nr = 0, nl = 0, ng = 0, zf = 0, zr = 0, m = 0;
     for (let i = 0; i < n; i++) {
       const w = W[i], g = flat ?? this._wheelGround(x + w.x * c + w.z * s, z - w.x * s + w.z * c, sp);
@@ -1749,7 +1884,7 @@ export class Vehicles {
 
   // surface under the car: asphalt 1, wet asphalt less, pavement, grass, sand
   _mu(v) {
-    const W = this.G.world, x = v.position.x, z = v.position.z; if (v.distP > 150) return 1; const k = W._rast ? W._rast(x, z) : 1, wet = W.U?.uWet?.value || 0, soft = v.type === 'suv' || v.type === 'pickup' ? 0.13 : 0;
+    const W = this.G.world, x = v.position.x, z = v.position.z; if (v.distP > 150) return 1; const k = W._rast ? W._rast(x, z) : 1, wet = W.U?.uWet?.value || 0, soft = v.type === 'suv' || v.type === 'pickup' ? 0.13 : v.type === 'lince' ? 0.16 : 0;
     if (v.onRoof) return 0.95; if (k === 1 || k === 8) return 1 - 0.3 * wet; if (k === 2 || k === 7) return 0.96 - 0.3 * wet; if (k === 3) return 0.6 + soft; return 0.74 + soft - 0.16 * wet;
   }
   _align(v) { const W = v.meta.wheels; let p = 0; for (let i = 0; i < W.length; i++) { const k = (v.bent?.[i] || 0) * 0.5 + (v.flat?.[i] || 0) * 0.09; if (k && (W[i].steer || v.flat?.[i])) p += Math.sign(W[i].x || 0) * k; } v.pull = clamp(p, -0.16, 0.16); }
@@ -1953,9 +2088,9 @@ export class Vehicles {
       if (!prev) { v.skidPrev[k] = { x, z }; continue; }
       const d = Math.hypot(x - prev.x, z - prev.z);
       if (d > 0.45) {
-        if (d < 4) this.skids.add(prev.x, prev.z, x, z, w.w * 0.9, v.drifting ? 0.55 : 0.4);
+        if (d < 4) this.skids.add(prev.x, prev.z, x, z, w.w * 0.9, v.drifting ? 0.55 : 0.4, 0.045 + (v.hilly || v.onRoof ? v.y : 0));
         prev.x = x; prev.z = z;
-        if (Math.random() < 0.7) this.smoke.spawn(x, 0.25, z, (Math.random() - 0.5) * 1.2 + v.velocity.x * 0.1, 0.6 + Math.random() * 0.6, (Math.random() - 0.5) * 1.2 + v.velocity.z * 0.1, 1.4 + Math.random(), 0.6, 2.6, 0.82, 0.82, 0.84, 0.3, 0.9, 0.9, 0.92, -0.25, 1.4);
+        if (Math.random() < 0.7) this.smoke.spawn(x, v.y + 0.25, z, (Math.random() - 0.5) * 1.2 + v.velocity.x * 0.1, 0.6 + Math.random() * 0.6, (Math.random() - 0.5) * 1.2 + v.velocity.z * 0.1, 1.4 + Math.random(), 0.6, 2.6, 0.82, 0.82, 0.84, 0.3, 0.9, 0.9, 0.92, -0.25, 1.4);
       }
     }
   }
@@ -1967,7 +2102,7 @@ export class Vehicles {
       const A = L[i];
       for (let j = i + 1; j < n; j++) {
         const B = L[j];
-        if (A.sleep && B.sleep) continue;
+        if (A.sleep && B.sleep || A.towedBy === B || B.towedBy === A) continue;
         const dx = A.position.x - B.position.x, dz = A.position.z - B.position.z;
         const lim = (A.length + B.length) / 2 + 0.3;
         if (dx * dx + dz * dz > lim * lim) continue;
@@ -2073,11 +2208,15 @@ export class Vehicles {
   _fx(v, dt) {
     const G = this.G;
     const hx = Math.sin(v.heading), hz = Math.cos(v.heading);
-    const eng = v.meta.engine;
-    const ex = v.position.x + hx * eng.z, ez = v.position.z + hz * eng.z, ey = v.position.y + eng.y + 0.1;
+    const eng = v.meta.engine, bay = v.hood > 0.25 ? v.meta.bay?.pos : null, ed = bay ? bay[2] : eng.z;   // out of the open bay, or through the gaps
+    const ex = v.position.x + hx * ed, ez = v.position.z + hz * ed, ey = v.position.y + (bay ? bay[1] + 0.3 : eng.y + 0.1);
     const near = v.distP < 170;
     if (v.flipped && !v.air && !v.airborne && !v.exploded && !v.sinking) this._flipped(v, dt);
     if (!v.exploded && !v.sinking) {
+      if (v.build?.temp > 1.02 && near && v.health >= 350 && (v.driver === 'player' || v.hood > 0)) { // boiling over: white steam
+        v.smokeAcc += dt * (4 + (v.build.temp - 1) * 60);
+        while (v.smokeAcc > 1) { v.smokeAcc -= 1; this.smoke.spawn(ex + (Math.random() - 0.5) * 0.7, ey, ez + (Math.random() - 0.5) * 0.4, v.velocity.x * 0.3 + (Math.random() - 0.5) * 0.4, 1.3 + Math.random(), v.velocity.z * 0.3 + (Math.random() - 0.5) * 0.4, 1.1 + Math.random() * 0.6, 0.4, 1.9, 0.9, 0.92, 0.94, 0.38, 0.95, 0.96, 0.97, -0.7, 0.9); }
+      }
       if (v.health < 350 && near) {
         const k = 1 - v.health / 350;
         v.smokeAcc += dt * (5 + k * 22);
@@ -2123,7 +2262,7 @@ export class Vehicles {
       }
     }
     // despawn rules
-    if (this.G.player?.vehicle === v) return;
+    if (this.G.player?.vehicle === v || v.towedBy) return;
     const d = v.distP;
     let kill = !!v.despawnMe;
     if (v.persistent) kill = kill && false;
@@ -2259,7 +2398,7 @@ export class Vehicles {
       if (NT && NT.links.length >= 3 && Math.hypot(NT.x - p.laneX, NT.z - p.laneZ) < Math.max(NT.wx || 12, NT.wz || 12) / 2 + 26) continue;
       if (W.isWater?.(p.laneX, p.laneZ)) continue;
       if (this._occupied(p.laneX, p.laneZ, 10)) continue;
-      const type = pickWeighted(TRAFFIC_WEIGHTS, Math.random());
+      let type = pickWeighted(TRAFFIC_WEIGHTS, Math.random()); if (HEAVY.has(type) && p.laneX > 380) type = 'albatros';
       const v = this.spawn(type, p.laneX, p.laneZ, p.heading, { driver: 'ai' });
       v.ai.from = p.from; v.ai.to = p.to; v.ai.next = null;
       const road = this._edge(p.from, p.to);
@@ -2271,13 +2410,33 @@ export class Vehicles {
       const sp = v.ai.cruise * 0.8;
       v.velocity.set(Math.sin(p.heading) * sp, 0, Math.cos(p.heading) * sp); v.speed = sp;
       this.debug.spawned++;
+      // now and then somebody is off on holiday with the caravan
+      if (this._ball(v) && v.type !== 'taxi' && !this._vans && Math.random() < 0.09) { const t = this.spawn('grillo', v.position.x, v.position.z, v.heading, { persistent: false }); this._vans = t; this.hitch(v, t); }
+      if (this._vans?.removed) this._vans = null;
       return v;
     }
     return null;
   }
+  /** Motorhomes and caravans where they belong: the camp site of the island and quiet corners of Las Salinas. places.camping.pitches = [{ x, z, h }] if the map gives them. */
+  _campSpots() {
+    const W = this.G.world, C = W?.places?.camping, out = [], add = (x, z, h, type, i) => out.push({ x, z, heading: h, type, i: 9000 + i, v: null });
+    if (C) { const P = C.pitches || C.spots; if (P?.length) P.forEach((p, i) => { const k = hash01(i * 11 + 5); if (k < 0.72) add(p.x, p.z, p.h ?? p.heading ?? 0, k < 0.26 ? 'albatros' : k < 0.4 ? 'tortuga' : 'grillo', i); }); }
+    let n = 0; if (W?.districtName) for (const p of this.spots) {
+      if (n > 3) break; if (hash01(p.i * 5 + 2) > 0.12 || W.districtName(p.x, p.z) !== 'Las Salinas' || W.isRoad(p.x + Math.sin(p.heading) * 4.2, p.z + Math.cos(p.heading) * 4.2) !== W.isRoad(p.x - Math.sin(p.heading) * 4.2, p.z - Math.cos(p.heading) * 4.2)) continue;
+      for (const q of this.spots) if (Math.hypot(q.x - p.x, q.z - p.z) < 7.6) q.r = 1;                                      // they take two places
+      add(p.x, p.z, p.heading, n % 2 ? 'grillo' : 'albatros', 40 + n++);
+    }
+    return out;
+  }
   _streamParked(c, initial) {
     const hideD = (this.G.scene.fog?.near ?? 200) + 30;
-    let rays = 8;
+    let rays = 8; this._homeBack(c, initial);
+    const camp = this._camp || (this._camp = this._campSpots()); for (const s of camp) {
+      const d = Math.hypot(s.x - c.x, s.z - c.z); if (s.v?.removed) s.v = null;
+      if (s.v) { if (d > PARK_OUT + 25 && !s.v.playerUsed && !s.v.towedBy && Math.hypot(s.v.position.x - s.x, s.v.position.z - s.z) < 2) this.remove(s.v); continue; }
+      if (d > PARK_IN || !this.models[s.type] || !initial && d < hideD && this._isVisible(s.x, s.z, 5) && !this._occluded(s.x, s.z) || this._occupied(s.x, s.z, 3.4)) continue;
+      const pal = PAINT_BY_TYPE[s.type]; s.v = this.spawn(s.type, s.x, s.z, s.heading, { parked: true, persistent: true, color: pal[Math.floor(hash01(s.i) * pal.length)] }); s.v.holiday = true;
+    }
     for (const s of this.spots) {
       const d = Math.hypot(s.x - c.x, s.z - c.z);
       if (s.v) { if (s.v.removed) s.v = null; continue; }
@@ -2318,10 +2477,29 @@ export class Vehicles {
     const heading = side > 0 ? Math.atan2(dx, dz) : Math.atan2(-dx, -dz);
     // shift a few metres along so the car sits beside the door
     cx += dx * 4 * side; cz += dz * 4 * side;
+    this.homeAt = { x: cx, z: cz };
     const v = this.spawn('muscle', cx, cz, heading, { parked: true, color: '#b3122e', locked: false, persistent: false, modelKey: 'muscle' });
     v.model = v.name = 'Tronador V8';
     v.playerUsed = true; v.lastPlayerT = 0; v.homeCar = true;
     this.homeCar = v;
+  }
+  /** The player's own car leaves the world when he is far away, and waits for him where he left it, as he left it. */
+  _homeBack(c, initial) {
+    const o = this.homeCar; if (!o?.removed || o.wrecked || o.exploded || o.sinking) return; const x = o.position.x, z = o.position.z, d = Math.hypot(x - c.x, z - c.z);
+    if (d > PARK_IN) { this._hbN = 0; return; }
+    // far off it may appear in plain view, and near by after a moment: his own car must be there when he arrives
+    if (!initial && d < 100 && (this._hbN = (this._hbN || 0) + 1) < 4 && this._isVisible(x, z, 5, o.y) && !this._occluded(x, z) || this._occupied(x, z, 4)) return;
+    const v = this.spawn(o.type, x, z, o.heading, { parked: true, color: o.color, persistent: o.persistent, modelKey: o.modelKey, y: o.onRoof ? o.y : undefined });
+    for (const k of LEFT_AS) if (o[k] !== undefined) v[k] = o[k]; v.playerUsed = true; v.homeCar = true; this.homeCar = v;
+  }
+
+  /** Puts the player's own car at [x, z, heading, height if it is on a roof] (a saved game), or with null in its place at the door. */
+  placeHome(at) {
+    const o = this.homeCar, on = o && !o.removed, h = this.homeAt; if (on && this.G.player?.vehicle === o) return o;
+    if (!at) { if (on && !o.wrecked && !o.exploded && !o.sinking && h && Math.hypot(o.position.x - h.x, o.position.z - h.z) < 3) return o; if (on) this.remove(o); this._spawnHomeCar(); return this.homeCar; }
+    if (on) this.remove(o); for (const q of [...this.list]) if (!q.persistent && !q.playerUsed && !q.ext && !q.vkey && Math.hypot(q.position.x - at[0], q.position.z - at[1]) < 4.6) this.remove(q);
+    const v = this.spawn('muscle', at[0], at[1], at[2], { parked: true, color: o?.color || '#b3122e', locked: false, persistent: false, modelKey: 'muscle', y: at[3] || undefined }); if (!v) return null;
+    v.model = v.name = 'Tronador V8'; v.playerUsed = true; v.lastPlayerT = 0; v.homeCar = true; return (this.homeCar = v);
   }
 
   // --------------------------------------------------------------------------- the player's car: detail, cabin, dials
@@ -2332,6 +2510,7 @@ export class Vehicles {
     for (const v of this.list) {
       if (v.ext) continue;
       const was = v.lodN; v.lodN = false;
+      if (v.hood > 0) { v.lodN = true; continue; } // the far shape has its bonnet painted on: no bay
       if (this.low) { v.lodN = v === own && !!this.G.cameraRig?.inCabin; continue; }
       if (v === own) { v.lodN = true; continue; }
       if (!v.visible) continue;
@@ -2346,7 +2525,7 @@ export class Vehicles {
   _hoodPose(key, M) {
     if (M.bike) return { x: 0, y: 1.3, z: 0.42 };
     const top = new Float32Array(100).fill(0), z0 = -M.L / 2 - 0.2, dz = (M.L + 0.4) / 100;
-    for (const pk of ['body', 'glass']) for (const g of M.lod.near[pk]) {
+    for (const pk of ['body', 'glass', 'hood']) for (const g of M.lod.near[pk] || []) {
       const P = g.attributes.position;
       for (let i = 0; i < P.count; i += 3) { // each triangle fills the slots it spans, near the centre line only
         const x = Math.min(Math.abs(P.getX(i)), Math.abs(P.getX(i + 1)), Math.abs(P.getX(i + 2))); if (x > 0.3) continue;
@@ -2362,22 +2541,212 @@ export class Vehicles {
     let y = 0; for (let i = k; i < Math.min(100, k + Math.round(0.6 / dz)); i++) y = Math.max(y, top[i]);
     return { x: 0, y: y + 0.19, z: z0 + (k + 0.5) * dz };
   }
-  // revs and gear of the player's car, and the steering wheel as drawn (the real one would be a blur at keyboard speed)
+  // needles, gear and steering wheel of the player's car (the real wheel would be a blur at keyboard speed). Revs come from _drive
   _gauges(v, dt) {
-    const sf = clamp(Math.abs(v.speed) / v.spec.top, 0, 1.05), c = v.ctrl, rev = v.speed < -0.5, load = Math.max(c.accel, c.reverse);
-    let g = v.gear > 0 ? v.gear - 1 : 0;
-    if (rev) g = 0;
-    else if (g < 4 && sf > GEAR_TOPS[g] * 0.97) { g++; v.shiftT = 0.17; v.shifts = (v.shifts || 0) + 1; } else if (g > 0 && sf < GEAR_TOPS[g - 1] * 0.82) { g--; v.shifts = (v.shifts || 0) + 1; }
-    const lo = g === 0 ? 0 : GEAR_TOPS[g - 1] * 0.52;
-    let r = rev ? clamp(Math.abs(v.speed) / 9, 0, 1) : clamp((sf - lo) / (GEAR_TOPS[g] - lo), 0, 1);
-    r = Math.max(r, load * 0.55 * (1 - smoothstep(0.02, 0.1, sf)));
-    if (v.airborne && load > 0.1) r = Math.min(1, r + 0.35);
-    if (v.shiftT > 0) { v.shiftT -= dt; r *= 0.72; }
-    if (g === 4 && r > 0.98 && load > 0.5) r -= Math.random() * 0.03;
-    v.gear = rev ? -1 : g + 1;
-    const dead = v.wrecked || v.sinking || v.driver === null;
-    v.rpm01 = damp(v.rpm01 ?? 0, dead ? 0 : lerp(0.12, 0.95, Math.pow(r, 0.9)) + (v.health < 300 ? (Math.random() - 0.5) * 0.05 : 0), v.shiftT > 0 ? 20 : 9, dt);
+    const p = this._power(v), c = v.ctrl, dead = v.wrecked || v.sinking || v.driver === null || v.dry || v.eng <= 0 || v.stallT > 0; if (!p) return;
+    if (v.airborne || v.sinking || v.flipped || v.wrecked) v.rpm = damp(v.rpm || p.idle, dead ? 0 : lerp(p.idle, p.redline, c.accel * 0.95), 6, dt);
+    if (v.shiftT > 0) v.shiftT -= dt;
+    v.gear = v.speed < -0.5 || c.reverse > 0.1 && v.speed < 0.5 ? -1 : (v.gIdx || 0) + 1;
+    v.rpm01 = dead ? damp(v.rpm01 || 0, 0, 8, dt) : clamp(0.95 * (v.rpm || 0) / p.redline + (v.rpm > p.redline * 0.985 && c.accel > 0.5 ? -Math.random() * 0.03 : 0) + (v.health < 300 ? (Math.random() - 0.5) * 0.04 : 0), 0, 1.03);
     v.wheelA = damp(v.wheelA || 0, v.steer * (v.meta.bike ? 1 : 3.3), 13, dt); // radians, + = left
+  }
+  // =========================================================================== what the display reads
+  /** Everything a dashboard can show about a vehicle. The same object every time for the same vehicle: read it, do not keep it. blink: -1 left, 1 right. */
+  dash(v) {
+    if (!v) return null; const G = this.G, o = v._dash || (v._dash = { kind: 'car', kmh: 0, rpm: 0, idle: 800, redline: 6500, gear: 'N', auto: true, fuel: 1, litres: 0, tank: 50, range: 0, consumption: 0, temp: 0.4, oil: 1, battery: 1, odo: 0, trip: 0, lights: false, high: false, hand: false, belt: true, blink: 0, hazard: false, abs: false, tcs: false, check: false, health: 1, name: '', cv: 0, turbo: 0, boost: 0, power: 0, cc: 0, nm: 0, wear: null, aqua: 0, trailer: false, flat: false, engine: true, alt: 0, climb: 0 });
+    o.kmh = Math.abs(v.speed) * 3.6; o.name = v.name || v.model || ''; o.health = clamp(v.health / 1000, 0, 1); o.lights = !!v.lightsOn; o.high = !!v.highBeam; o.hazard = !!v.hazard; o.blink = v.indicator ? (v.indicator === 1 ? -1 : 1) : 0; o.hand = !!v.ctrl?.handbrake; o.trailer = !!v.trailer;
+    o.fuel = clamp((G.vida?.fuel && !v.ext ? G.vida.fuel(v) : v.fuel ?? 100) / 100, 0, 1); o.check = o.health < 0.35; o.wear = null; o.boost = 0; o.turbo = 0; o.abs = !!v.absOn; o.tcs = !!v.tcsOn; o.aqua = v.aqua || 0; o.flat = !!v.flat; o.auto = !v.manual;
+    if (v.boat) { const D = G.boats?.dash?.(v); if (D) Object.assign(o, D); o.kind = 'boat'; return o; }
+    if (v.air || v.ext) {
+      const A = v.air || {}, k = clamp(A.throttle ?? Math.abs(v.throttle || 0), 0, 1), spin = A.rotor ?? k; o.kind = 'air'; o.kmh = (A.airspeed ?? Math.abs(v.speed)) * 3.6; o.idle = 700; o.redline = 2700; o.rpm = spin * (700 + 1900 * k); o.gear = A.onGround ? 'N' : ''; o.auto = true; o.power = k; o.alt = A.agl ?? v.y; o.climb = v.vy || 0; o.engine = spin > 0.05; o.tank = 180; o.litres = o.fuel * o.tank; o.consumption = 0; o.range = o.fuel * 600; o.temp = 0.45 + 0.15 * k; o.cv = v.spec?.cv || 0; o.odo = (v.km || 0); if (v.air && G.aircraft?.dash) Object.assign(o, G.aircraft.dash(v)); return o;
+    }
+    const p = this._power(v); if (!p) { o.gear = 'N'; o.rpm = 0; o.engine = false; o.power = 0; return o; }     // a caravan
+    const s = G.tuning.stats(v), b = v.build, W = b.wear, run = this.engineRunning(v);
+    o.kind = v.meta.bike ? 'bike' : p.electric ? 'electric' : 'car'; o.rpm = run ? Math.max(p.idle * 0.97, v.rpm || p.idle) : v.rpm || 0; o.idle = p.idle; o.redline = p.redline; o.engine = run;
+    o.gear = v.gear === -1 ? 'R' : Math.abs(v.speed) < 0.3 && !(v.ctrl.accel > 0.05) && !v.manual ? 'N' : p.electric ? 'D' : String((v.gIdx || 0) + 1);
+    o.tank = p.tank; o.litres = o.fuel * p.tank; o.consumption = s.consumption; o.range = s.consumption > 0 ? o.litres / s.consumption * 100 : 0;
+    o.temp = b.temp; o.oil = p.electric ? 1 : 1 - W.oil; o.battery = p.electric ? o.fuel : 1 - W.battery; o.odo = b.km; o.trip = v.trip || 0; o.belt = v.driver !== 'player' || this.t - (v.tripT ?? -9) > 1.6; o.wear = W;
+    o.check = o.health < 0.35 || b.temp > 1 || !!v.faulty || v.eng < 78; o.cv = s.cv; o.nm = s.nm; o.cc = s.cc; o.turbo = p.bar; o.boost = v.boost || 0;
+    const c = v.ctrl, regen = p.electric && c.accel < 0.05 && Math.abs(v.speed) > 1 ? -Math.min(1, 0.3 + c.brake * 0.7) : 0; o.power = regen || clamp(c.accel * (v.rpm || 0) / p.redline * 1.1, 0, 1); return o;
+  }
+  /** Share of the tank (in %) that `dt` seconds use. thr and rev default to what the car is doing: vida.js can take it from here. */
+  burn(v, dt, thr = Math.max(0, v.throttle || 0), rev = 0) { const s = this.G.tuning?.stats?.(v), p = this._power(v); if (!s || !p) return dt * (0.006 + thr * 0.05); rev = rev || clamp((v.rpm || p.idle) / p.redline, 0, 1); return dt * clamp(s.consumption / p.tank * 7.6, 0.5, 2.2) * (0.006 + thr * (0.026 + 0.036 * rev)); }
+
+  // =========================================================================== engine running, bonnet
+  /** Is the engine turning? A car the player has just left idles for a while, and for as long as its bonnet is open. */
+  engineRunning(v) { if (!v || v.eng <= 0 || v.wrecked || v.exploded || v.sinking || v.dry || v.stallT > 0 || v.meta?.hitch) return false; return v.driver ? v.driver !== 'script' || !!v.autopilot : !!v.engineOn; }
+  /** Starts or stops the engine of a car with nobody in it. v.revIn (0..1) is the foot on the throttle: the power bench writes it. */
+  startEngine(v, on = true, secs = Infinity) { if (!v || v.ext || v.meta.hitch) return false; v.engineOn = !!on && !v.dry && v.health > 0 && !(v.eng <= 0); v.offT = secs; if (v.engineOn) { const L = this._idle || (this._idle = []); if (!L.includes(v)) L.push(v); } this.G.events?.emit?.(v.engineOn ? 'engine:start' : 'engine:stop', { v }); return v.engineOn; }
+  _engines(dt) {
+    const L = this._idle; if (!L?.length) return;
+    for (let i = L.length - 1; i >= 0; i--) {
+      const v = L[i], p = this._power(v), on = !v.removed && v.driver === null && v.engineOn && !v.wrecked && p;
+      if (on && !(v.hood > 0) && (v.offT -= dt) <= 0) { this.startEngine(v, false); continue; }
+      if (p && v.driver === null) v.rpm = damp(v.rpm || 0, on ? lerp(p.idle, p.redline, clamp(v.revIn || 0, 0, 1)) : 0, on ? 4.5 : 3, dt);
+      if (v.removed || v.driver !== null || !on && v.rpm < 20) { if (v.driver === null) v.rpm = 0; L.splice(i, 1); }
+    }
+  }
+  // the bonnet as COCHES hands it over: one mesh or geometry in car space, shut. Near shapes draw it as its own part so it can leave the body
+  _hoodPart(M, H) {
+    const g = H.geo = H.mesh.isMesh || H.mesh.isObject3D ? H.mesh.geometry : H.mesh; if (!g?.attributes?.position) { H.mesh = null; return; }
+    g.computeBoundingBox(); const b = g.boundingBox; H.box = b; H.end = H.stand ? Math.sign(H.stand[2]) : M.bay?.rear || H.axis === 'rear' && b.max.z < 0 ? -1 : 1; H.flap = b.max.y - b.min.y > b.max.z - b.min.z; H.up = H.flap ? -H.end : (b.min.z + b.max.z) / 2 > H.pivot[2] ? -1 : 1; // a flap hangs from its top edge: it swings out
+    const P = g.attributes.position, x = b.max.x * 0.74, e = (H.up < 0 ? b.max.z : b.min.z) - H.pivot[2]; let y = Infinity; for (let i = 0; i < P.count; i++) if (Math.abs(P.getX(i) - x) < 0.12 && Math.abs(P.getZ(i) - H.pivot[2] - e * 0.6) < 0.12) y = Math.min(y, P.getY(i)); H.rodY = (y < 9 ? y : b.min.y) - H.pivot[1]; // underside where the prop rod holds it
+   
+    if (!M.lod.near.hood) M.lod.near.hood = [g];
+  }
+  canHood(v) { return !!(v?.meta?.hood?.geo && !v.exploded && !v.sinking && !v.flipped); }
+  /** Opens or shuts the bonnet (open = true / false to say which). False when it cannot: no bonnet, locked, or moving. */
+  toggleHood(v, open = !v?.hoodUp) {
+    if (!this.canHood(v) || open === !!v.hoodUp || open && (Math.abs(v.speed) > 1 || this.shut(v))) return false; const G = this.G, H = v.meta.hood; v.hoodUp = open; v.sleep = false;
+    if (open) { v.hood = v.hood || 0.012; const L = this._open || (this._open = []); if (!L.includes(v)) L.push(v); this._bayOpen(v); }
+    G.events?.emit?.(open ? 'hood:open' : 'hood:close', { v, rear: H.end < 0 }); return true;
+  }
+  /** Engine group of a car with its bonnet open, or null. */
+  engineOf(v) { return v?._bay?.engine || null; }
+  refreshEngine(v) { const B = v?._bay; if (B) { this._engineOut(B); this._engineIn(v, B); } }
+  _engineOpts(v, T) { let n = 0; for (const k in T.parts) n += T.parts[k]; return { stage: this.G.tuning.stage?.(v) ?? (n > 20 ? 3 : n > 9 ? 2 : n > 2 ? 1 : 0), dirt: clamp(T.dirt * 0.5 + (T.wear.oil || 0) * 0.5 + (1 - (v.eng ?? 100) / 100) * 0.8, 0, 1), color: '#' + v.color.getHexString(), env: this.env, envK: this._envI ?? 1, bay: v.meta.bay, detail: this.low ? 'bajo' : 'alto' }; }
+  // the engine of the car whose bonnet may be next is built beforehand, a few milliseconds per frame: opening it is then immediate
+  _enginesAhead(dt) {
+    const G = this.G, P = G.player; if ((this._aheadT = (this._aheadT || 0) - dt) <= 0 && P && !G.world?.space) {
+      this._aheadT = 0.3; let v = P.vehicle; if (v) { if (v.ext || Math.abs(v.speed) > 12) v = null; }
+      else { let bd = 49; for (const o of this.list) { if (!o.meta.hood?.geo || !o.meta.bay || o.exploded || o.driver && o.driver !== 'player' || Math.abs(o.speed) > 0.6) continue; const dx = o.position.x - P.position.x, dz = o.position.z - P.position.z, d = dx * dx + dz * dz; if (d < bd) { bd = d; v = o; } } }
+      const T = v?.meta.bay && !v._bay && v.meta.hood?.geo ? G.tuning?.build?.(v) : null; if (T) prepareEngine(T.engine, this._engineOpts(v, T));
+    }
+    tickEngines(this.low ? 1.5 : 2.5);
+  }
+  _engineIn(v, B) {
+    const b = v.meta.bay, T = this.G.tuning?.build(v); if (!b || !T) return;
+    try { const g = buildEngine(T.engine, this._engineOpts(v, T)); g.position.fromArray(b.pos); g.scale.setScalar(b.scale || 1); B.root.add(g); B.engine = g; } catch (e) { console.error('[vehicles engine]', e); }
+  }
+  _engineOut(B) { const g = B.engine; if (!g) return; B.root.remove(g); B.engine = null; g.userData.dispose?.(); } // its geometry stays in the cache of engines.js
+  _leafMat(color, vc) { const src = this.mats.body, mat = new src.constructor({ color, vertexColors: vc, metalness: src.metalness, roughness: src.roughness, envMap: src.envMap, envMapIntensity: src.envMapIntensity, side: THREE.DoubleSide }); if (src.clearcoat) { mat.clearcoat = src.clearcoat; mat.clearcoatRoughness = src.clearcoatRoughness; } return mat; }
+  _bayOpen(v) {
+    if (v._bay) return; const H = v.meta.hood, root = new THREE.Group(), leaf = new THREE.Group(); root.matrixAutoUpdate = false; leaf.position.fromArray(H.pivot);
+    const mat = this._leafMat(v.color, !!H.geo.attributes.color);
+    const m = new THREE.Mesh(H.geo, mat); m.position.set(-H.pivot[0], -H.pivot[1], -H.pivot[2]); m.castShadow = true; H.skin?.(mat); leaf.add(m); root.add(leaf);
+    const rod = new THREE.Mesh(this._rodGeo || (this._rodGeo = new THREE.CylinderGeometry(0.0055, 0.0055, 1, 6).translate(0, 0.5, 0)), this._rodMat || (this._rodMat = new THREE.MeshStandardMaterial({ color: '#b9bdc0', metalness: 0.7, roughness: 0.4 }))); root.add(rod);
+    const B = v._bay = { root, leaf, rod, mat, engine: null, st: { rpm: 0, running: false, load: 0, temp: 0 } }; this.root.add(root); this._engineIn(v, B);
+  }
+  _shutHood(v) { const B = v._bay, L = this._open, i = L ? L.indexOf(v) : -1; v.hood = 0; v.hoodUp = false; if (i >= 0) L.splice(i, 1); if (!B) return; this._engineOut(B); B.mat.dispose(); this.root.remove(B.root); v._bay = null; }
+  _hoods(dt) {
+    const L = this._open; if (!L?.length) return; const cam = this.G.camera.position;
+    for (let i = L.length - 1; i >= 0; i--) {
+      const v = L[i], B = v._bay, H = v.meta.hood; if (!B) { L.splice(i, 1); continue; }
+      if (v.hoodUp && (Math.abs(v.speed) > 3 || !this.canHood(v))) this.toggleHood(v, false) || (v.hoodUp = false);           // drive off and it slams
+      // gas-strut feel: quick start, soft end; coming down it drops
+      v.hood = v.hoodUp ? Math.min(1, v.hood + dt * (0.6 + 2.2 * (1 - v.hood))) : v.hood - dt * (1.4 + 3.2 * (1 - v.hood));
+      if (v.hood <= 0) { this._shutHood(v); continue; }
+      const d = Math.hypot(v.position.x - cam.x, v.position.z - cam.z), vis = B.root.visible = d < 60 && v.visible; if (!vis) continue;
+      if (v._baym) B.root.matrix.copy(v._baym); else { v.object.updateMatrixWorld(true); B.root.matrix.copy(v.object.matrixWorld); } B.root.matrixWorldNeedsUpdate = true; B.mat.color.copy(v.color);
+      const a = B.leaf.rotation.x = H.up * smoothstep(0, 1, v.hood) * (H.max || 0.95);
+      // the prop rod stands on the rail at the free edge and leans back to hold the underside
+      const b = H.box, x = b.max.x * 0.74, edge = (H.up < 0 ? b.max.z : b.min.z) - H.pivot[2], len = edge * 0.6, y0 = b.min.y - 0.015, z0 = H.pivot[2] + edge * 0.95, yb = H.rodY, ty = H.pivot[1] + yb * Math.cos(a) - len * Math.sin(a), tz = H.pivot[2] + yb * Math.sin(a) + len * Math.cos(a);
+      B.rod.visible = !H.flap && v.hood > 0.35; const dy = ty - y0, dz = tz - z0; B.rod.position.set(x, y0, z0); B.rod.rotation.x = Math.atan2(dz, dy); B.rod.scale.y = Math.hypot(dy, dz);
+      if (B.engine && d < 25) { const s = B.st, t = v.build; s.running = this.engineRunning(v); s.rpm = v.rpm || 0; s.load = v.revIn || 0; s.temp = t.temp; animateEngine(B.engine, s, dt); if (s.running && v.driver === null) t.temp = Math.min(0.62 + 0.5 * (v.revIn || 0), t.temp + dt * 0.004 * (1 + 4 * (v.revIn || 0))); }
+    }
+  }
+  /** Car whose bonnet can be reached from p: standing at the end that opens, still. It may be locked (this.shut): the catch is inside, so the door comes first. */
+  nearHood(p) {
+    let best = null, bd = 1.35; if (!p) return null;
+    for (const v of this.list) {
+      const H = v.meta.hood; if (!H?.geo || Math.abs(v.speed) > 0.6 || v.wrecked || v.driver && v.driver !== 'player' || Math.abs(v.y - p.y) > 1.6) continue; const dx = p.x - v.position.x, dz = p.z - v.position.z; if (dx * dx + dz * dz > 30) continue;
+      const s = Math.sin(v.heading), c = Math.cos(v.heading), lx = dx * c - dz * s, lz = (dx * s + dz * c) * H.end, d = Math.hypot(Math.max(0, Math.abs(lx) - v.width * 0.35), lz - (H.stand ? Math.abs(H.stand[2]) : v.length / 2 + 0.5)); if (d < bd && lz > v.length / 2 - 0.55 && this.canHood(v)) { bd = d; best = v; }
+    }
+    return best;
+  }
+  /** Where a camera would look into the bay from: { position, look } in world metres (the same object each time), or null. */
+  hoodCam(v) {
+    const H = v?.meta?.hood, b = v?.meta?.bay; if (!H?.geo) return null; const o = this._hc || (this._hc = { position: new THREE.Vector3(), look: new THREE.Vector3() }), z = b ? b.pos[2] : v.length * 0.34 * H.end, V = H.view;
+    v.object.updateMatrixWorld(true); if (V) { o.position.fromArray(V.from).applyMatrix4(v.object.matrixWorld); o.look.fromArray(V.at).applyMatrix4(v.object.matrixWorld); return o; } o.look.set(0, b ? b.pos[1] + 0.12 : H.pivot[1], z).applyMatrix4(v.object.matrixWorld); o.position.set(v.width * 0.42, v.height * 0.5 + 1.15, z + H.end * 1.35).applyMatrix4(v.object.matrixWorld); return o;
+  }
+
+  // =========================================================================== towing
+  /** Tow ball of a car in world metres, or null when it has none. */
+  _ball(v, out = this._b3 || (this._b3 = new THREE.Vector3())) { const M = v?.meta; if (!M || v.ext || M.hitch || !M.towbar && !TOWERS.has(v.type) || M.bike) return null; const b = M.towbar, x = b ? b[0] : 0, z = b ? b[2] : -M.L / 2 - 0.12, s = Math.sin(v.heading), c = Math.cos(v.heading); return out.set(v.position.x + x * c + z * s, v.y + (b ? b[1] : 0.42), v.position.z - x * s + z * c); }
+  _hitchZ(t) { const h = t.meta.hitch; return Array.isArray(h) ? h[2] : h?.z ?? h?.pos?.[2] ?? t.length / 2 + 0.9; }
+  _axleZ(t) { const W = t.meta.wheels; if (!W.length) return 0; let z = 0; for (const w of W) z += w.z; return z / W.length; }
+  /** Couples a caravan to a car. False if either cannot or is already taken. */
+  hitch(v, t) {
+    if (!v || !t || v.trailer || t.towedBy || !t.meta?.hitch || t.removed || t.exploded || !this._ball(v)) return false;
+    v.trailer = t; t.towedBy = v; t.sway = 0; t.swayV = 0; t.sleep = false; t.parked = false; t._bx = undefined; this._towed(t, v, 1 / 60); if (v.playerUsed) { t.playerUsed = true; t.holiday = false; } this.G.events?.emit?.('trailer:hitch', { v, trailer: t }); return true;
+  }
+  unhitch(v, quiet = false) { const t = v?.trailer; if (!t) return false; v.trailer = null; t.towedBy = null; t.velocity.set(0, 0, 0); t.speed = 0; t.yawRate = 0; if (!quiet) this.G.events?.emit?.('trailer:unhitch', { v, trailer: t }); return true; }
+  /** The trailer behind its car: it follows the ball with its own axle, wags when it goes too fast and leans on the car when it hits something. */
+  _towed(t, v, dt) {
+    const B = this._ball(v), hz = this._hitchZ(t), az = this._axleZ(t), L = Math.max(1.2, hz - az), W = this.G.world, sp = v.speed, easy = this.G.settings.driving === 'arcade' || v.driver !== 'player';
+    if (!B || t.removed || t.exploded || v.exploded || v.flipped) { this.unhitch(v); return; }
+    let h = t.heading - (t.sway || 0); const jump = t._bx === undefined || Math.hypot(B.x - t._bx, B.z - t._bz) > 5; if (jump) { h = v.heading; t.sway = t.swayV = 0; t._bx = B.x; t._bz = B.z; }
+    // the axle rolls, it does not slide: only what the ball moves sideways turns the drawbar
+    const dx = B.x - t._bx, dz = B.z - t._bz; h += (dx * Math.cos(h) - dz * Math.sin(h)) / L; t._bx = B.x; t._bz = B.z;
+    let rel = wrapAngle(h - v.heading); if (sp < -0.3 && easy) rel = damp(rel, -v.steer * 0.9, 1.1, dt);                                    // backing up: lends a hand
+    const lim = 1.2; if (Math.abs(rel) > lim) { rel = Math.sign(rel) * lim; if (sp < 0 && v.driver === 'player') { const k = Math.exp(-6 * dt); v.velocity.x *= k; v.velocity.z *= k; } }
+    // the wag: past about 100 km/h the damping runs out, and every correction at the wheel feeds it. Lift off and it dies
+    const z = clamp(lerp(0.34, -0.06, (Math.abs(sp) - 21) / 11), easy ? 0.05 : -0.06, 0.34) + (v.ctrl.accel < 0.1 ? 0.1 : 0), w0 = 4.1; t.swayV += (-w0 * w0 * t.sway - 2 * z * w0 * t.swayV + (v.yawRate - (t._yr || 0)) / Math.max(dt, 0.004) * (easy ? 0.16 : 0.32) * smoothstep(8, 24, Math.abs(sp))) * dt; t._yr = v.yawRate; t.sway = clamp(t.sway + t.swayV * dt, -0.42, 0.42);
+    if (v.driver === 'player' && Math.abs(t.sway) > 0.05) { v.yawRate -= t.sway * smoothstep(12, 26, Math.abs(sp)) * 2.2 * dt * (t.mass / v.mass) * 2; if (Math.abs(t.sway) > 0.2 && this.t - (this._swT ?? -99) > 25) { this._swT = this.t; this.G.hud?.notify?.('La caravana culebrea: levanta el pie y no pelees con el volante', 3600); } }
+    t.heading = v.heading + rel + t.sway; let s = Math.sin(t.heading), c = Math.cos(t.heading), nx = B.x - s * hz, nz = B.z - c * hz;
+    // against walls and posts: the side swings away, and what is left over stops the car
+    if (v.driver === 'player' && W?.collideCircle) {
+      const r = t.colR, hl = Math.max(0, t.length / 2 - r * 0.9), top = t.hilly || t.y > 0.6 ? t.y + 0.3 : Infinity; let ox = 0, oz = 0, big = 0;
+      for (let i = 0; i < t.nC; i++) { const off = -hl + 2 * hl * i / Math.max(1, t.nC - 1), q = this._worldCircle(W, nx + s * off, nz + c * off, r, top, v.velocity.x, v.velocity.z, t); if (!q.hit) continue; const side = q.dx * c - q.dz * s, arm = hz - off; t.heading -= clamp(side / Math.max(1, arm), -0.12, 0.12); const f = q.dx * s + q.dz * c; ox += f * s; oz += f * c; const vn = -(v.velocity.x * q.nx + v.velocity.z * q.nz); if (vn > 0) { big = Math.max(big, vn); v.velocity.x += q.nx * vn * 0.8; v.velocity.z += q.nz * vn * 0.8; } }
+      if (ox || oz) { v.position.x += ox * 0.6; v.position.z += oz * 0.6; } if (big > 3 && this.t - (t.hitT ?? -9) > 0.4) this._impact(t, big * 0.8, nx + s * hl * Math.sign(-sp || 1), nz + c * hl * Math.sign(-sp || 1));
+      s = Math.sin(t.heading); c = Math.cos(t.heading); nx = B.x - s * hz; nz = B.z - c * hz;
+    }
+    const ay = this._groundAt(nx + s * az, nz + c * az, t.y), hilly = t.hilly = this._gTerr; if (jump) t.y = ay; t.y = v.airborne ? damp(t.y, Math.max(ay, v.y), 8, dt) : Math.max(ay, damp(t.y, ay, 14, dt)); t.airborne = false;
+    if (hilly) this._lie(t, nx, nz, dt); else { t.gradF = 0; t.airRoll = damp(t.airRoll, 0, 10, dt); } const by = v.y - Math.sin(v.airPitch) * ((B.x - v.position.x) * Math.sin(v.heading) + (B.z - v.position.z) * Math.cos(v.heading)); t.airPitch = damp(t.airPitch, -Math.atan2(by - ay, L), 10, dt); // level with the ball, not with the middle of the car
+    t.velocity.set((nx - t.position.x) / dt, 0, (nz - t.position.z) / dt); if (jump) t.velocity.set(0, 0, 0); t.position.set(nx, t.y, nz); t.yawRate = v.yawRate; t.speed = jump ? 0 : t.velocity.x * s + t.velocity.z * c; t.steer = 0; t.spin += t.speed / Math.max(0.2, t.meta.wheels[0]?.r || 0.3) * dt; t.braking = v.braking; t.reversing = v.reversing; t.indicator = v.indicator; t.hazard = v.hazard;
+    const U = SUSP.grillo; let ro = 0, he = 0, pi = 0; if (t.distP < 110) { const q = this._suspension(t, nx, nz, dt); ro = q.roll; he = q.heave; pi = q.pitch * 0.3; }
+    const lat = clamp((v.speed * v.yawRate + t.swayV * 5) * 0.0058, -0.12, 0.12); t.rollV += ((lat + ro - t.roll) * U.k * 0.55 - t.rollV * U.c * 0.7) * dt; t.roll += t.rollV * dt; t.bounceV += ((he - t.bounce) * U.k - t.bounceV * U.c) * dt; t.bounce += t.bounceV * dt; t.pitch = damp(t.pitch, pi, 8, dt);
+  }
+  /** What G would do next to a coupling at p: { v, trailer, on } (on: it is coupled now; v null: no car in place), or null. */
+  nearHitch(p) {
+    if (!p) return null; const o = this._nh || (this._nh = { v: null, trailer: null, on: false });
+    for (const t of this.list) {
+      if (!t.meta.hitch || t.exploded || Math.abs(t.y - p.y) > 1.6) continue; const hz = this._hitchZ(t), hx = t.position.x + Math.sin(t.heading) * hz, hw = t.position.z + Math.cos(t.heading) * hz; if (Math.hypot(p.x - hx, p.z - hw) > 1.75) continue; o.trailer = t; o.on = !!t.towedBy; o.v = t.towedBy || null;
+      if (!o.on) for (const v of this.list) { if (v === t || v.trailer || v.wrecked || v.driver === 'ai' || v.driver === 'police') continue; const b = Math.abs(v.position.x - hx) < 9 && Math.abs(v.position.z - hw) < 9 && this._ball(v); if (b && Math.hypot(b.x - hx, b.z - hw) < 1.5 && Math.abs(wrapAngle(v.heading - t.heading)) < 0.75) { o.v = v; break; } }
+      return o;
+    }
+    return null;
+  }
+  // G on foot, at a bonnet or at a coupling
+  _handsOn() {
+    const G = this.G, P = G.player, I = G.input; if (!P || P.vehicle || P.state !== 'foot' || P.holding || P.alive === false || G.state.phase !== 'playing' || G.state.uiOpen || G.world?.space || G.interiors?.near || G.interiors?.nearUse) { this._hint = null; return; }
+    const k = this.nearHitch(P.position), v = k ? null : this.nearHood(P.position), id = k ? k.trailer : v; if (!id) { this._hint = null; const a = this.nearAwning(P.position); if (a) this._awningAsk(a); return; }
+    if (id !== this._hint) { this._hint = id; if (k && !k.on && !k.v) G.hud?.help?.('Arrima un coche marcha atrás hasta la {lanza} y engancha con [G]', 3200); /* the rest: hud.prompt */ }
+    if (!I?.action?.('interact')) return; I.consume?.('interact'); this._hint = null;
+    if (!k && !v.hoodUp && this.shut(v)) { G.hud?.help?.('El capó se abre desde dentro. Primero abre el coche: {[F]} romper el cristal · {[G]} en la puerta, forzar la cerradura', 4200); G.events?.emit?.('hood:locked', { v }); return; }
+    if (k) { if (k.on) { if (Math.abs(k.v.speed) < 0.6) this.unhitch(k.v); } else if (k.v) this.hitch(k.v, k.trailer); else G.hud?.notify?.('No hay ningún coche con bola delante de la lanza', 2200); } else this.toggleHood(v);
+  }
+  // --------------------------------------------------------------------------- awnings of motorhomes and caravans
+  /** Rolls the awning of a parked motorhome or caravan out or in (no `open`: the other way). False when it has none or it is moving. */
+  toggleAwning(v, open = !v?.awnUp) { if (!v?.meta?.awning || v.exploded || open && (Math.abs(v.speed) > 0.3 || v.towedBy && Math.abs(v.towedBy.speed) > 0.3)) return false; v.awnUp = !!open; return true; }
+  /** Motorhome or caravan whose awning can be wound from p: the crank hangs from the wall at the back end of the awning, away from the doors. */
+  nearAwning(p) {
+    if (!p) return null; for (const v of this.list) {
+      const a = v.meta.awning; if (!a || v.exploded || v.towedBy || v.driver && v.driver !== 'player' || Math.abs(v.speed) > 0.3 || Math.abs(v.y - p.y) > 1.2) continue;
+      const s = Math.sin(v.heading), c = Math.cos(v.heading), dx = p.x - v.position.x, dz = p.z - v.position.z, x = dx * c - dz * s - (a.pos[0] + a.side * 0.55), z = dx * s + dz * c - (a.pos[2] - a.len / 2 + 0.15); if (x * x + z * z < 0.8) return v;
+    }
+    return null;
+  }
+  _awningAsk(v) {
+    const G = this.G, H = G.hud, I = G.input; if (H?.prompt) { H._ctxT = 0.3; H.prompt('G', v.awnUp ? 'Recoger el toldo' : 'Abrir el toldo'); } // _ctxT: the display does not offer the car's door in the same place meanwhile
+    if (!I?.action?.('interact')) return; I.consume?.('interact'); if (this.toggleAwning(v)) G.audio?.play?.('door', { position: v.position, volume: 0.45, pitch: v.awnUp ? 1.5 : 1.2 });
+  }
+  _awnings(dt) {
+    for (const v of this.list) {
+      if (!v.meta?.awning) continue; if (v.awnUp === undefined) { v.awnUp = !!v.holiday && hash01(v.id * 7 + 3) < 0.75; v.awn = v.awnUp ? 1 : 0; }
+      if (v.awnUp && (v.exploded || v.sinking || Math.abs(v.speed) > 0.6 || v.towedBy)) v.awnUp = false; const to = v.awnUp ? 1 : 0; if (v.awn !== to) v.awn = clamp(v.awn + Math.sign(to - v.awn) * dt / (Math.abs(v.speed) > 0.6 ? 0.8 : 2.6), 0, 1);
+    }
+  }
+  // the few awnings near the lens, five draw calls each
+  _awningsDraw() {
+    const A = this._awnSet || (this._awnSet = new Map()), cp = this.G.camera.position, R = this.low ? 40 : 75, L = [];
+    for (const v of this.list) if (v.awn > 0 && v.visible && v._awnm) { const d = Math.hypot(v.position.x - cp.x, v.position.z - cp.z); if (d < R) L.push([d, v]); }
+    L.sort((a, b) => a[0] - b[0]); L.length = Math.min(L.length, this.low ? 1 : 3);
+    for (const [v, a] of A) if (!L.some((q) => q[1] === v)) { if (v.removed || A.size > 4) { a.dispose(); A.delete(v); } else a.node.visible = false; }
+    for (const [, v] of L) {
+      let a = A.get(v); if (!a) { a = buildAwning(v.meta.awning); const n = new THREE.Group(); n.matrixAutoUpdate = false; n.add(a.group); this.root.add(n); a.node = n; const d = a.dispose; a.dispose = () => { d(); n.removeFromParent(); }; A.set(v, a); }
+      a.node.visible = true; a.node.matrix.copy(v._awnm); a.node.matrixWorldNeedsUpdate = true; if (a.open !== v.awn) a.setOpen(v.awn); if (Math.abs((a.night ?? -1) - this.night) > 0.02) a.setNight(a.night = this.night);
+    }
   }
   // builds (or takes from the shelf) the detailed cabin of a car. null when the model has none
   _cabinFor(v) {
@@ -2408,7 +2777,7 @@ export class Vehicles {
       for (let i = 0; i < P.count; i++) if (U.getX(i) * 1024 > 640 && (1 - U.getY(i)) * 512 < 128) { s.x += P.getX(i); s.y += P.getY(i); s.z += P.getZ(i); n++; }
       if (n) M.radioPos = s.multiplyScalar(1 / n);
     }
-    const kind = /^(compact|muscle|suv|van|truck)/.test(key) ? 1 : key === 'sedan' || key === 'police' ? 2 : 0; // manual, automatic, neither (column, paddles)
+    const kind = /^(compact|muscle|suv|van|truck|nomada)/.test(key) ? 1 : key === 'sedan' || key === 'police' ? 2 : 0; // manual, automatic, neither (column, paddles)
     if (hm && kind) {
       const P = hm.geometry.attributes.position, w = M.wheelPos; let y = -1, x = 0, z = 0;
       for (let i = 0; i < P.count; i++) if (Math.abs(P.getX(i)) < 0.16 && P.getZ(i) > w.z - 0.27 && P.getZ(i) < w.z + 0.03 && P.getY(i) < w.y + 0.02 && P.getY(i) > y) { y = P.getY(i); x = P.getX(i); z = P.getZ(i); }
@@ -2425,7 +2794,7 @@ export class Vehicles {
     if (!c) { c = this._cabinFor(v); if (!c) return false; c.v = v; c.seen = ''; c.next = 0; c.odo = 0; this.cabin = c; }
     const g = c.api.group; g.visible = true; g.matrix.copy(M); g.matrixWorldNeedsUpdate = true;
     if (this._dt > 0) {
-      c.api.setGauges(Math.abs(v.speed) * 3.6 / c.api.maxKmh, v.rpm01 || 0);
+      const D = this.dash(v); if (D && c.api.setDash) c.api.setDash(D); else c.api.setGauges(Math.abs(v.speed) * 3.6 / c.api.maxKmh, v.rpm01 || 0);
       c.api.setSteer(v.wheelA || 0);
       if (c.night === undefined || Math.abs(c.night - this.night) > 0.02) { c.night = this.night; c.api.setNight(lerp(-0.75, 0.5, this.night)); c.api.materials.screen.emissiveIntensity = lerp(0.6, 0.95, this.night); for (const m of [c.api.materials.wheel, c.api.materials.hard]) m.emissive.setRGB(0.016, 0.013, 0.012).multiplyScalar(this.night); } // below 0 = more bounced daylight than the default
       c.odo += Math.abs(v.speed) * this._dt;
@@ -2452,7 +2821,7 @@ export class Vehicles {
     const amber = c.key === 'taxi' || c.key === 'muscle' || c.key === 'compact' || c.key.startsWith('truck'), ink = amber ? '#ffb547' : '#7ff3e6';
     if (clock !== c.clock) { c.clock = clock; dirty = true; x.fillStyle = '#04090b'; x.fillRect(760, 4, 108, 40); x.fillStyle = ink; x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = F(34); x.fillText(clock, 812, 25); }
     if (name && cockpit) { dirty = true; x.fillStyle = '#04090b'; x.fillRect(872, 4, 144, 32); x.fillStyle = ink; for (let i = 0; i < 12; i++) { const k = 3 + 25 * Math.abs(Math.sin(this.t * (5 + i * 0.7) + i * 1.9)) * (0.45 + 0.55 * Math.abs(Math.sin(this.t * 6.4))); x.fillRect(874 + i * 11, 34 - k, 7, k); } }
-    if (c.key === 'sedan' || c.key === 'sports' || c.key.startsWith('suv')) { this._satnav(x, v); dirty = true; }
+    if (/^(sedan|sports|suv|pickup|centella|albatros|tortuga)/.test(c.key)) { this._satnav(x, v); dirty = true; }
     else if (c.key === 'taxi') {
       const f = '$' + (2.5 + c.odo * 0.0065).toFixed(2);
       if (f !== c.fare) { c.fare = f; dirty = true; x.fillStyle = '#140302'; x.fillRect(0, 320, 256, 112); x.fillStyle = '#ff3b22'; x.textBaseline = 'middle'; x.font = '700 66px "Courier New", monospace'; x.textAlign = 'right'; x.fillText(f, 242, 370); x.font = F(20); x.textAlign = 'left'; x.fillText('TARIFA 1 · A CUENTA DE NADIE', 12, 416); }
@@ -2489,8 +2858,9 @@ export class Vehicles {
     const G = this.G, cam = G.camera;
     const cx = cam.position.x, cz = cam.position.z;
     for (const g of this._groupList) g.count = 0;
+    const W = G.world, SH = this._shapes, shC = SH && W._shCenter, shR = (W.shExt || 80) + 6; for (const k in SH) SH[k].n = 0;
     for (const k in this.rims) this.rims[k].count = 0;
-    this._pickNear(cam);
+    W?.lookFrom?.(cam); this._pickNear(cam);
     let wi = 0, wl = 0, oi = 0, pi = 0, bi = 0;
     const blink = Math.floor(this.t * 2.8) % 2 === 0;
     const night = this.night, NW = NEAR_CAP * 6;
@@ -2502,7 +2872,7 @@ export class Vehicles {
       const o = v.object;
       if (v.ext) {
         const vis = Math.hypot(v.position.x - cx, v.y - cam.position.y, v.position.z - cz) < (v.meta.drawDist || 900) && this._isVisible(v.position.x, v.position.z, v.radius + 2, v.y);
-        v.visible = vis; o.visible = vis || v === playerV; // Telmo's model is a child of the player's vehicle
+        v.visible = vis; o.visible = vis || v === playerV; // the player's model is a child of the player's vehicle
         o.position.y = v.y;
         if (v.ext.render) { try { v.ext.render(v, dt, o.visible); } catch (e) { if (!v._extErr) { v._extErr = true; console.error(`[vehicles render ${v.type}]`, e); } } }
         else if (v.air) o.rotation.set(-(v.air.pitch || 0), v.heading, v.air.bank || 0, 'YXZ'); // pitch + = nose up, bank + = right wing down
@@ -2516,8 +2886,9 @@ export class Vehicles {
       if (v.sinking) { o.rotation.x += Math.min(0.5, v.sinkT * 0.12); }
       o.updateMatrixWorld(true);
       const dcam = Math.hypot(v.position.x - cx, v.y - cam.position.y, v.position.z - cz);
-      v.visible = dcam < DRAW_DIST && this._isVisible(v.position.x, v.position.z, v.radius + 1.5, v.y);
-      if (!v.visible && v !== playerV) continue;
+      v.visible = dcam < DRAW_DIST && this._isVisible(v.position.x, v.position.z, v.radius + 1.5, v.y) && !(dcam > 22 && W?.hidden?.(v.position.x, v.position.z, v.radius + 1.5, v.y + v.height + 1));
+      const S = shC && Math.abs(v.position.x - shC.x) < shR && Math.abs(v.position.z - shC.y) < shR ? SH[v.modelKey] : null;
+      if (!v.visible && v !== playerV) { if (S && dcam < 45 && S.n < TYPE_CAP) S.mesh.setMatrixAt(S.n++, o.matrixWorld); continue; }
       let grp = (v.lodN ? this.groupsN : this.groups)[v.modelKey];
       if (grp && grp.count >= grp.cap) grp = this.groups[v.modelKey];
       if (!grp || grp.count >= grp.cap) continue;
@@ -2531,35 +2902,28 @@ export class Vehicles {
       _m3.makeTranslation(0, -pv, 0);
       _m2.multiply(_m3);
       _m.multiplyMatrices(o.matrixWorld, _m2);
+      if (S && S.n < TYPE_CAP) S.mesh.setMatrixAt(S.n++, _m);
+      if (v.hood > 0) (v._baym || (v._baym = new THREE.Matrix4())).copy(_m);
+      if (M.awning && v.awn > 0) (v._awnm || (v._awnm = new THREE.Matrix4())).copy(_m);
       if (v === playerV) (v.bodyMatrix || (v.bodyMatrix = new THREE.Matrix4())).copy(_m); // sprung body (cockpit camera, cabin)
       const wreck = v.exploded ? 1 : 0;
       const dmgK = 1 - clamp(v.health / 1000, 0, 1);
       const Z = v.dmgZ, zw = wreck ? 0.35 : 0;
       const cab = v === playerV ? this._cabinDraw(v, _m, cockpit && !wreck) : false; // the detailed cabin replaces the simple one
+      if (Z || wreck) grp.dmg.setXYZW(idx, Math.max(zw, Z ? Z[0] : 0), Math.max(zw, Z ? Z[1] : 0), Math.max(zw * 0.6, Z ? Z[2] : 0), Math.max(zw * 0.6, Z ? Z[3] : 0)); else grp.dmg.setXYZW(idx, 0, 0, 0, 0);
+      const D = v.dents; if (D) { grp.dentA.setXYZW(idx, D[0], D[1], D[2], D[3]); grp.dentB.setXYZW(idx, D[4], D[5], D[6], D[7]); } else { grp.dentA.setXYZW(idx, 0, 0, 0, 0); grp.dentB.setXYZW(idx, 0, 0, 0, 0); }
+      _m.toArray(grp.at.array, idx * 16); { const k = wreck ? 0.06 : 1; grp.plain.setXYZ(idx, k, k, k); }
+      if (wreck) grp.paint.setXYZ(idx, -0.03, -0.026, -0.024); else { const k = dmgK > 0.25 ? 1 - (dmgK - 0.25) * 0.5 : 1; grp.paint.setXYZ(idx, v.color.r * k, v.color.g * k, v.color.b * k); }
       for (const p of grp.parts) {
         const mesh = p.mesh;
-        if (Z || wreck) mesh.userData.dmg.setXYZW(idx, Math.max(zw, Z ? Z[0] : 0), Math.max(zw, Z ? Z[1] : 0), Math.max(zw * 0.6, Z ? Z[2] : 0), Math.max(zw * 0.6, Z ? Z[3] : 0));
-        else mesh.userData.dmg.setXYZW(idx, 0, 0, 0, 0);
-        const D = v.dents, dA = mesh.userData.dentA, dB = mesh.userData.dentB;
-        if (D) { dA.setXYZW(idx, D[0], D[1], D[2], D[3]); dB.setXYZW(idx, D[4], D[5], D[6], D[7]); } else { dA.setXYZW(idx, 0, 0, 0, 0); dB.setXYZW(idx, 0, 0, 0, 0); }
-        if (wreck && (p.key === 'glass' || p.key === 'sign' || p.key === 'decal' && v.wreckT > 0.5)) mesh.setMatrixAt(idx, _hidden);
-        else mesh.setMatrixAt(idx, cab && (p.key === 'inner' || p.key === 'glass' && cockpit) ? _hidden : _m);
-        if (p.key === 'body') {
-          if (wreck) _c.setRGB(-0.03, -0.026, -0.024);
-          else { _c.copy(v.color); if (dmgK > 0.25) _c.multiplyScalar(1 - (dmgK - 0.25) * 0.5); }
-        } else if (p.key === 'lights') {
+        if (p.own) mesh.setMatrixAt(idx, wreck && (p.key === 'glass' || p.key === 'sign' || p.key === 'decal' && v.wreckT > 0.5) || cab && (p.key === 'inner' || p.key === 'glass' && cockpit) || p.key === 'hood' && v.hood > 0.01 ? _hidden : _m); // an open bonnet is drawn by _hoods
+        if (p.key === 'lights') {
           // a smashed headlight cluster flickers on its last wire, then dies
           const w = wreck ? 0.02 : 1, turn = blink && (v.hazard || v.indicator) ? 1 : 0, tail = v.braking && v.driver !== null ? 3.4 : v.lightsOn ? 1.25 : 0.42;
           const head = v.headBroken ? (v.lightsOn && Math.sin(t * 37 + v.id) > 0.7 ? 0.9 : 0.05) : v.lightsOn ? 2.6 : 0.75;
           mesh.userData.litA.setXYZW(idx, w * head, w * tail * (v.tailBroken ? 0.12 : 1), w * (v.reversing ? 2.6 : 0.25), w * (turn && (v.hazard || v.indicator === 1) ? 3.2 : 0.45));
           mesh.userData.litB.setXYZ(idx, w * (turn && (v.hazard || v.indicator !== 1) ? 3.2 : 0.45), w * (v.sirenOn ? (flashA ? SK : 0.25) : 0.35), w * (v.sirenOn ? (flashA ? 0.25 : SK) : 0.35));
-          _c.setScalar(1);
-        } else if (p.key === 'sign') {
-          _c.setScalar(v.lightsOn ? 1.6 : 1.0);
-        } else {
-          _c.setScalar(wreck ? 0.06 : 1);
-        }
-        mesh.setColorAt(idx, _c);
+        } else if (p.key === 'sign') { const k = v.lightsOn ? 1.6 : 1; mesh.instanceColor.setXYZ(idx, k, k, k); }
       }
       // wheels (attached to the root, not the sprung body)
       if (!(v.exploded && v.wreckT > 1.5)) {
@@ -2610,8 +2974,8 @@ export class Vehicles {
         }
       }
       // ground: blob shadow + headlight pools at night
-      if (bi < 159 && (v.y < 3 || v.onRoof) && !v.sinking) {
-        _v.set(0, v.onRoof ? 0.035 : 0.035 - v.y, 0);
+      if (bi < 159 && (v.y < 3 || v.onRoof || v.hilly) && !v.sinking) {
+        _v.set(0, v.onRoof || v.hilly ? 0.035 : 0.035 - v.y, 0);
         _m2.compose(_v, _q.identity(), _s.set(v.width * 1.35, 1, v.length * 1.12));
         _m3.multiplyMatrices(o.matrixWorld, _m2);
         this.blobs.setMatrixAt(bi++, _m3);
@@ -2628,16 +2992,12 @@ export class Vehicles {
       }
     }
     for (const g of this._groupList) {
-      for (const p of g.parts) {
-        const m = p.mesh, U = m.userData;
-        m.count = g.count; m.visible = g.count > 0;
-        if (!g.count) continue;
-        m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true; U.dmg.needsUpdate = true; U.dentA.needsUpdate = true; U.dentB.needsUpdate = true;
-        if (U.litA) { U.litA.needsUpdate = true; U.litB.needsUpdate = true; }
-      }
+      const n = g.count; for (const p of g.parts) { const m = p.mesh, U = m.userData; m.count = n; m.visible = n > 0; if (!n) continue; if (p.own) sent(m.instanceMatrix, n); if (p.key === 'sign') sent(m.instanceColor, n); if (U.litA) { sent(U.litA, n); sent(U.litB, n); } }
+      if (n) { sent(g.at, n); sent(g.dmg, n); sent(g.dentA, n); sent(g.dentB, n); sent(g.paint, n); sent(g.plain, n); }
     }
+    for (const k in SH) { const S = SH[k]; S.on = S.n > 0; S.mesh.count = S.n; if (S.on) sent(S.mesh.instanceMatrix, S.n); }
     if (!playerV || playerV.ext) this._cabinDraw(null);
-    const fin = (m, n) => { m.count = n; m.visible = n > 0; if (n) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; } };
+    const fin = (m, n) => { m.count = n; m.visible = n > 0; if (n) { sent(m.instanceMatrix, n); if (m.instanceColor) sent(m.instanceColor, n); } };
     fin(this.tyres, wi); fin(this.calipers, this.low ? 0 : wi); for (const k in this.rims) fin(this.rims[k], this.rims[k].count); fin(this.tyresLo, wl); fin(this.rimsLo, wl); fin(this.torsos, oi); fin(this.heads, oi); fin(this.pools, pi); fin(this.blobs, bi);
   }
 
@@ -2694,6 +3054,7 @@ export class Vehicles {
       const tex = rt.texture;
       for (const k of ['body', 'glass', 'trim', 'decal', 'rim']) this.mats[k].envMap = tex;
       for (const c of this._cabins.values()) c.api.setEnv(tex, this._envI ?? 1);
+      if (this._warm?.visible) for (const o of this._warm.children) if (o.material.envMap) o.material.envMap = tex;
       this.G.gfx?.setEnv?.(tex, this._envI ?? 1);
       this._envRT?.dispose?.();
       this._envRT = rt; this.env = tex;

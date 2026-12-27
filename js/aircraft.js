@@ -10,11 +10,12 @@
 //   6. parachute, cameras, trails, ambient traffic, stands
 //
 // How it plugs in: vehicles.registerType puts every aircraft in vehicles.list (enter, damage, bullets, radar, explosions);
+// v.fuel (0..100) and v.dry work as in the cars: every stand and pad refills it (press G), an empty tank stops the engine and it glides;
 // v.air marks it for every other module; cameraRig.registerMode draws the cameras; player.motion drives the parachute;
 // G.input.fly() is the only source of flight controls.
 import * as THREE from 'three';
 import * as LAYOUT from './layout.js';
-import { clamp, lerp, damp, smoothstep, wrapAngle, dampAngle, TAU } from './util.js';
+import { clamp, lerp, damp, makeRng, smoothstep, wrapAngle, dampAngle, TAU } from './util.js';
 
 const { AIRPORT, FLIGHT } = LAYOUT;
 
@@ -281,7 +282,7 @@ class Builder {
     this.box3(x, y + 0.7, z - 0.33, 0.26, 0.17, 0.09, col, CLOTH, [-0.12, 0, 0]);
     this.box3(x, y - 0.24, z - 0.02, 0.3, 0.18, 0.4, DARK, SATIN);
   }
-  pilot(x, y, z, shirt = '#e9e4d6') { // simple pilot for scripted flights (Telmo has his own body): bone scale 0 hides him
+  pilot(x, y, z, shirt = '#e9e4d6') { // simple pilot for scripted flights (Gael has his own body): bone scale 0 hides him
     if (this.lod) return;
     this.bone('pilot', [x, y, z]);
     this.on('pilot', () => {
@@ -752,7 +753,7 @@ DEF.heliPesado = {
   },
 };
 
-// ---------------------------------------------------------------- Albatros 70: regional airliner of the ambient traffic (never flown by Telmo)
+// ---------------------------------------------------------------- Albatros 70: regional airliner of the ambient traffic (never flown by Gael)
 DEF.avion = {
   kind: 'plane', label: 'Albatros 70', names: ['Albatros 70'], mass: 24000, jet: true, retract: true, ambient: true,
   L: 24, W: 3.4, H: 4.2, nC: 7, colR: 1.7, tipR: 0, tipY: 2, cg: 2.6,
@@ -793,6 +794,7 @@ DEF.avion = {
 
 // ============================================================================================ 4. cockpit panels
 const compass = (h) => ((Math.round((Math.PI - h) * 180 / Math.PI) % 360) + 360) % 360;     // north = -Z = heading PI, clockwise
+const LOW_FUEL = (v) => (v.fuel ?? 100) < 12;
 class Panel {
   constructor(D, low) {
     const p = D.panel, W = low ? 512 : 1024, H = Math.round(W * p.h / p.w);
@@ -851,19 +853,19 @@ class Panel {
   _alt() { return { min: 0, max: 500, step: 100, label: 'ALTURA', unit: 'm', val: (v) => v.y }; }
   _vsi() { return { min: -10, max: 10, step: 5, label: 'SUBE / BAJA', unit: 'm/s', a0: Math.PI * 0.2, a1: Math.PI * 1.8, val: (v) => v.air.vy }; }
   _rpm(l = 'MOTOR') { return { min: 0, max: 30, step: 10, label: l, unit: 'rpm x100', val: (v) => v.air.rotor * (8 + 19 * v.air.throttle), arcs: [[8, 26, '#38b45c'], [26, 28, '#f0b429'], [28, 30, '#e0402c']] }; }
-  _warn(plane) { return [['MOTOR', '#ff5040', (v) => v.health < 350 || v.air.rotor < 0.1], ['PÉRDIDA', '#ff5040', (v) => v.air.stalled], ['LÍMITE', '#ffb52e', (v) => v.air.zone !== 'ok'], plane ? ['FLAPS', '#5fe08a', (v) => v.air.flaps > 0.3] : ['FARO', '#5fe08a', (v) => v.air.light], ['TIERRA', '#5fe08a', (v) => v.air.onGround]]; }
+  _warn(plane) { return [['MOTOR', '#ff5040', (v) => v.health < 350 || v.air.rotor < 0.1 || v.dry], ['PÉRDIDA', '#ff5040', (v) => v.air.stalled], ['LÍMITE', '#ffb52e', (v) => v.air.zone !== 'ok'], plane ? ['FLAPS', '#5fe08a', (v) => v.air.flaps > 0.3] : ['FARO', '#5fe08a', (v) => v.air.light], ['TIERRA', '#5fe08a', (v) => v.air.onGround], ['RESERVA', '#ffb52e', LOW_FUEL]]; }
   _analog(b) {
     const D = this.D; this._plate(b, '#343a42'); const r = 74, y0 = 92, y1 = 264, X = [360 + 330, 360 + 500, 360 + 170]; // the pilot sits on the left: his dials are on the left of the canvas
     this.dial(b, 100, y0, r, this._speed(D)); this.horizon(b, 270, y0, r); this.dial(b, 440, y0, r, this._alt());
     this.lamps(b, 20, 334 - 4, 500, this._warn(true)); this.dial(b, 100, y1 - 14, r * 0.9, this._rpm()); this.rose(b, 270, y1 - 14, r * 0.9); this.dial(b, 440, y1 - 14, r * 0.9, this._vsi());
     // radio stack, circuit breakers and a sticker on the right
     b.fillStyle = '#15171c'; b.fillRect(560, 24, 190, 270); for (let i = 0; i < 3; i++) { b.fillStyle = '#0a0c10'; b.fillRect(572, 38 + i * 84, 166, 44); b.fillStyle = '#ff9a3c'; b.font = `700 32px ${FONT}`; b.textAlign = 'center'; b.textBaseline = 'middle'; b.fillText(['118.70', '091.27', '7 0 0 3'][i], 655, 61 + i * 84); b.fillStyle = '#545b66'; for (const x of [588, 625, 685, 722]) { b.beginPath(); b.arc(x, 100 + i * 84, 9, 0, TAU); b.fill(); } }
-    this.dial(b, 836, 84, 54, { min: 0, max: 4, step: 1, sub: 2, label: 'COMBUST.', noNum: true, val: () => 3.1, arcs: [[0, 0.6, '#e0402c']] }); this.dial(b, 956, 84, 48, { min: 0, max: 4, step: 1, sub: 2, label: 'ACEITE', noNum: true, val: (v) => 1.2 + v.air.throttle * 1.3, arcs: [[1, 3, '#38b45c']] });
-    b.fillStyle = '#f7e7c2'; b.save(); b.translate(890, 232); b.rotate(-0.05); b.fillRect(-105, -56, 210, 112); b.fillStyle = '#1d3a42'; b.font = `700 23px ${FONT}`; b.fillText('ANTES DE VOLAR:', 0, -32); b.font = `600 20px ${FONT}`; b.fillText('gas · morro · fe', 0, -4); b.fillText('No tocar al loro', 0, 22); b.font = `italic 600 16px ${FONT}`; b.fillText('firmado: Baldo', 40, 44); b.restore();
+    this.dial(b, 836, 84, 54, { min: 0, max: 4, step: 1, sub: 2, label: 'COMBUST.', noNum: true, val: (v) => (v.fuel ?? 80) * 0.04, arcs: [[0, 0.6, '#e0402c']] }); this.dial(b, 956, 84, 48, { min: 0, max: 4, step: 1, sub: 2, label: 'ACEITE', noNum: true, val: (v) => 1.2 + v.air.throttle * 1.3, arcs: [[1, 3, '#38b45c']] });
+    b.fillStyle = '#f7e7c2'; b.save(); b.translate(890, 232); b.rotate(-0.05); b.fillRect(-105, -56, 210, 112); b.fillStyle = '#1d3a42'; b.font = `700 23px ${FONT}`; b.fillText('ANTES DE VOLAR:', 0, -32); b.font = `600 20px ${FONT}`; b.fillText('gas · morro · fe', 0, -4); b.fillText('No tocar al loro', 0, 22); b.font = `italic 600 16px ${FONT}`; b.fillText('firmado: Prat', 40, 44); b.restore();
   }
   _sport(b) {
     const D = this.D; this._plate(b, '#1c1e23'); b.fillStyle = '#ff4f9a'; b.fillRect(0, 0, this.W, 10);
-    this.dial(b, 190, 190, 150, this._speed(D)); this.horizon(b, 512, 170, 130); this.dial(b, 834, 190, 150, this._alt()); this.dial(b, 512, 402, 78, this._rpm()); this.lamps(b, 30, 440, 380, this._warn(true).slice(0, 3)); this.lamps(b, 620, 440, 380, [['HUMO', '#ff8ac0', (v) => v.air.smoke], ['LÍMITE', '#ffb52e', (v) => v.air.zone !== 'ok'], ['TIERRA', '#5fe08a', (v) => v.air.onGround]]);
+    this.dial(b, 190, 190, 150, this._speed(D)); this.horizon(b, 512, 170, 130); this.dial(b, 834, 190, 150, this._alt()); this.dial(b, 512, 402, 78, this._rpm()); this.lamps(b, 30, 440, 380, this._warn(true).slice(0, 3)); this.lamps(b, 620, 440, 380, [['HUMO', '#ff8ac0', (v) => v.air.smoke], ['LÍMITE', '#ffb52e', (v) => v.air.zone !== 'ok'], ['TIERRA', '#5fe08a', (v) => v.air.onGround], ['RESERVA', '#ffb52e', LOW_FUEL]]);
   }
   _glass(b) {
     this._plate(b, '#24272e'); const H = this.H;
@@ -1016,7 +1018,7 @@ export class Aircraft {
   }
   _build(v, D, opts) {
     const li = opts.livery ?? 0, M = this._model(D, li);
-    v.def = D; v.livery = li; v.color.set(M.V.a); v.reg = M.V.reg;
+    v.def = D; v.livery = li; if (v.fuel === undefined) v.fuel = opts.fuel ?? 62 + makeRng(v.id * 4421 + 3)() * 38; v.color.set(M.V.a); v.reg = M.V.reg;
     v.fs = { q: new THREE.Quaternion(), h: v.heading, p: D.rest || 0, b: 0, cg: 0, ox: 0, oz: 0, spin: 0, free: false, idle: 9, ail: 0, elev: 0, rud: 0, flare: 0, agl0: 0, hitT: -9, toff: false, dust: 0, vis: 0, crash: false, still: 0 };
     v.air.pitch = v.fs.p; this._quat(v);
     const near = new THREE.Group(), bones = [], inv = [];
@@ -1066,7 +1068,7 @@ export class Aircraft {
   }
 
   /**
-   * Flies v along path = [{ x, y, z, speed, land? }] without a pilot; Telmo may be a passenger (player.rideAs). It taxies, takes off when
+   * Flies v along path = [{ x, y, z, speed, land? }] without a pilot; Gael may be a passenger (player.rideAs). It taxies, takes off when
    * a waypoint is higher, follows the straight legs, flares on `land` waypoints (touchdown point) and stops at the last one.
    * opts: { onDone(v), onPoint(i, v), release: leave it without driver at the end }. A null path stops it. Returns false if it could not start.
    */
@@ -1082,7 +1084,7 @@ export class Aircraft {
 
   // ---- parachute (on foot, in the air)
   get chuteOpen() { return this.G.player?.motion?.kind === 'chute'; }
-  /** Gives Telmo a pack (automatic when he bails out of an aircraft): main and reserve. */
+  /** Gives Gael a pack (automatic when he bails out of an aircraft): main and reserve. */
   giveChute() { this.pack = 2; this._bailT = this.t; this._chuteHint = false; }
   /** Opens it if he is falling and more than 12 m above the ground. Returns true if it opened. */
   openChute() {
@@ -1123,7 +1125,7 @@ export class Aircraft {
     if (this._pads !== (this.G.world?.helipads?.length || 0)) this._fillSlots();
     const fly = P.vehicle?.air?.kind === 'heli' && !P.vehicle.air.onGround;
     for (const s of this.slots) {
-      // while Telmo flies a helicopter the light ones parked far away leave their pads, so he finds them free
+      // while Gael flies a helicopter the light ones parked far away leave their pads, so he finds them free
       if (fly && s.type === 'heli' && s.v && s.v !== P.vehicle && !s.v.driver && !s.v.removed && Math.hypot(pp.x - s.x, pp.z - s.z) > 280 && Math.hypot(s.v.position.x - s.x, s.v.position.z - s.z) < 3) { s.v.standId = null; this.G.vehicles.remove(s.v); s.v = null; s.t = 0; }
       const v = s.v, away = !v || v.removed || v.exploded || v.sinking || Math.hypot(v.position.x - s.x, v.position.z - s.z) > 25 || Math.abs(v.y - (s.y || 0)) > 6;
       if (!away) { s.t = 0; continue; }
@@ -1223,8 +1225,8 @@ export class Aircraft {
     if (v.y > 500) return;
     const idle = !v.driver && A.onGround && Math.abs(v.speed) < 0.05 && A.rotor < 0.005;
     if (idle) { v.speed = 0; v.airborne = false; if ((S.still += dt) > 0.5) { v.velocity.set(0, 0, 0); return; } } else S.still = 0;
-    // health <= 0: engine out
-    const out = v.health <= 0, on = !!v.driver && !out, r0 = A.rotor;
+    // no health left or nothing in the tank: engine out
+    if (v.driver === 'player') this._fuel(v, dt); const out = v.health <= 0 || !!v.dry, on = !!v.driver && !out, r0 = A.rotor;
     A.rotor = clamp(A.rotor + dt * (on ? 1 / (D.kind === 'heli' ? 3 : 1.4) : -1 / (D.kind === 'heli' ? 9 : 4)), 0, 1);
     if (r0 === 0 && A.rotor > 0) this._cough(v);
     const c = this._ctl(v); if (v.ap) this._pilot(v, dt); else v.cmd = null;
@@ -1239,6 +1241,26 @@ export class Aircraft {
     if (D.retract) A.gear = clamp(A.gear + dt * (A.onGround || A.agl < 100 && A.airspeed < D.approach * 1.55 && v.velocity.y < 1.5 || A.agl < 12 ? 0.55 : A.agl > 18 ? -0.45 : 0), 0, 1);
     S.cg = damp(S.cg, A.onGround ? 0 : 1, 4, dt);
     this._smokeFx(v, dt);
+  }
+
+  // the tank: v.fuel in %, about a quarter of an hour flat out. Script pilots never look at it, and a job never lets it run out
+  _fuel(v, dt) {
+    const G = this.G, A = v.air, was = v.fuel, run = G.missions?.run, thr = A.throttle * A.rotor; if (!v.dry) v.fuel = Math.max(run ? 8 : 0, Math.min(was, was - dt * (A.rotor * 0.012 + thr * (v.def.jet ? 0.1 : 0.075))));
+    v.km = (v.km || 0) + v.velocity.length() * dt / 1000;
+    if (v.fuel <= 0 && !v.dry) { v.dry = true; G.audio?.play?.('empty', {}); G.hud?.notify?.(A.onGround ? 'Sin combustible' : A.kind === 'heli' ? 'Sin combustible. Baja recto y tira del mando justo antes de tocar' : 'Sin combustible. Morro abajo, planea y busca dónde posarte', 5600); }
+    if (v.fuel < 12 && was >= 12) G.hud?.notify?.('Reserva de combustible: en Punta Garza y en los helipuertos hay más', 4200);
+    if (!A.onGround || Math.abs(v.speed) > 1 || v.fuel > 97) { if (!A.onGround) this._pumpAt = null; return; }
+    let near = null; for (const s of this.slots) if (Math.abs(v.y - (s.y || 0)) < 3 && Math.hypot(s.x - v.position.x, s.z - v.position.z) < 16) { near = s; break; } if (!near) return;
+    if (this._pumpAt !== near) { this._pumpAt = near; G.hud?.help?.(G.input?.touch?.active ? 'Mantén el botón de acción para llenar el depósito' : 'Mantén [G] para echar {combustible} · $2 el litro', 4200); }
+    if (!(G.input?.held?.('interact') || G.input?.down?.('KeyG'))) return; if (G.state.money < 1) { if (!(this._poor > this.t)) { this._poor = this.t + 4; G.hud?.notify?.('Ni para medio litro'); } return; }
+    const n = Math.min(dt * 12, 100 - v.fuel); v.fuel += n; if (v.fuel > 0.5) v.dry = false; this._bill = (this._bill || 0) + n * 1.8; while (this._bill >= 1 && G.state.money > 0) { this._bill--; G.state.money--; }
+    if (this.t - (this._glug || 0) > 0.45) { this._glug = this.t; G.audio?.play?.('ui', { pitch: 0.6, volume: 0.4 }); } if (v.fuel > 97) G.hud?.notify?.('Depósito lleno');
+  }
+  /** What vehicles.dash cannot work out by itself: revs, litres, use per hundred kilometres and how far that goes at this speed. */
+  dash(v) {
+    const D = v.def, A = v.air, o = v._fly || (v._fly = { idle: 700, redline: 2700, oil: 1, battery: 1, tank: 0 }), k = A.throttle, jet = !!D.jet; o.idle = jet ? 6500 : 700; o.redline = jet ? 22000 : 2700; o.rpm = A.rotor * (o.idle + (o.redline * 0.96 - o.idle) * k); o.tank = D.fuelTank || (jet ? 1400 : A.kind === 'heli' ? 320 : 180);
+    o.fuel = clamp((v.fuel ?? 100) / 100, 0, 1); o.litres = o.fuel * o.tank; const burn = (0.012 + 0.075 * Math.max(0.3, k)) * o.tank / 100, sp = Math.max(A.airspeed, D.top * 0.5); o.consumption = burn / sp * 1e5 / 8; o.range = o.litres / o.consumption * 100;       // the map is small: a real tank would never empty in it
+    o.temp = 0.42 + 0.18 * k * A.rotor + (v.health < 350 ? 0.4 : 0); o.engine = A.rotor > 0.05 && !v.dry; o.power = o.engine ? k : 0; o.cv = D.cv || (jet ? 3200 : A.kind === 'heli' ? 420 : 180); o.odo = v.km || 0; o.check = v.health < 350 || !!v.dry; return o;
   }
 
   // =========================================================================== planes
@@ -1559,7 +1581,7 @@ export class Aircraft {
       this._hands(v);
     }
   }
-  // Telmo's hands hold the yoke, stick or collective
+  // Gael's hands hold the yoke, stick or collective
   _hands(v) {
     const P = this.G.player, D = v.def; if (P.passenger || !P._solveArm || !P.J?.lSh || !P.J.lEl || P.model?.parent !== v.object) return;
     v.object.updateMatrixWorld(true); const at = (h, n) => { const b = v.bone[n], q = b.userData.q, p = _d.set(...b.userData.p); return new THREE.Vector3(...h).sub(p).applyQuaternion(_q.copy(b.quaternion).multiply(_q2.copy(q).invert())).add(b.position).applyMatrix4(v.object.matrixWorld); };
@@ -1665,7 +1687,7 @@ export class Aircraft {
     if (vy > -6 || h < 12) return;
     if (!this._chuteHint) { this._chuteHint = true; G.hud?.help?.(G.input?.touch?.active ? 'SALTO: abrir el paracaídas' : 'Espacio: abrir el paracaídas', 4000); }
     if (G.state.phase === 'playing' && G.input?.action?.('jump')) { this.openChute(); return; }
-    if (h < 16 - vy * 1.15) { this.openChute(); G.hud?.notify?.('El paracaídas se abre solo: cosido por la madre de Baldo', 2600); }
+    if (h < 16 - vy * 1.15) { this.openChute(); G.hud?.notify?.('El paracaídas se abre solo: cosido por la madre de Prat', 2600); }
   }
   _canopyUpdate(dt, P) {
     const c = this.canopy, g = this.canG; if (!g) return; if (!c) { g.visible = false; return; } c.t += dt; g.visible = true; const M = P?.motion?.kind === 'chute' ? P.motion : null;

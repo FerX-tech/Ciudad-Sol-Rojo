@@ -1,7 +1,7 @@
 // SOL ROJO — Puerto Palmera · audio module
-// Everything is WebAudio synthesis: one-shot SFX, positional sounds, player engine,
-// tyres, sirens with doppler, ambience (city / crickets / waves / wind / rain), aircraft, room tone and acoustics,
-// and original procedurally composed music (radio stations, club tracks, title theme) driven by a lookahead sequencer.
+// Everything is WebAudio synthesis: one-shot SFX, positional sounds, engines by firing order (MOTOR, EngineVoice), tyres, sirens with
+// doppler, ambience (city / crickets / cicadas / waves / cave / wind / rain), aircraft, boats, room tone and acoustics, lasting sounds
+// (loop), and original music (radio stations, club tracks, title and island) driven by a lookahead sequencer.
 //
 // Signal flow (v2, DESIGN-V2.md 5 "Audio"):
 //   street sounds -> outBus -> outLP -> outGain ---------------+        indoors: outGain 0.1, outLP 500 Hz
@@ -14,14 +14,19 @@
 //   play(name, { position, volume, pitch, ... })      one shot. A position with y > 500 is inside the current room
 //   registerTrack(def) -> id                          own songs, same shape as STATION_DEFS (see TRACK_DEFS)
 //   playTrack(id, { level, restart, fade }) · stopTrack(fade)    score: over everything, car radio and club included
-//   setClubTrack(id) · clubMix = { level, lp }        what the DJ plays / how open it sounds where Telmo stands in the club
+//   setClubTrack(id) · clubMix = { level, lp }        what the DJ plays / how open it sounds where Gael stands in the club
 //   setVenue(id, { x, y, z, track, level, range, lp }) · clearVenue(id)   music that comes from a place (sound truck)
 //   musicClock() -> { id, bpm, beat, bar, section, energy } | null        what is sounding now; drives G.club.beat
 //   registerRoomTone(kind, def)                       see ROOM_TONES
 //   duckMusic(level, seconds) · radioBlocked          for dialogue and cutscenes
 //   trackAir(obj) · untrackAir(obj)                   aircraft that are not in vehicles.list: { type, position, velocity }
+//   loop(id, kind, { x, y, z, level, range, secs }) · endLoop(id)      a sound that lasts: fire, shower, fry, wash, lift, bench... (LOOPS)
+// Engines read v.rpm, v.shT, v.boost, v.revIn, v.build and G.vehicles.engineRunning(v); v.mute or v.silent keeps a car quiet. Events heard:
+// gear, engine:start | stop | stall | crank, hood:open | close, trailer:hitch | unhitch, workshop:open | close | install | bench | lift | engine,
+// vida:shower | cook | wash | sleep { on?, secs?, x?, y?, z? } (without `on` they end by themselves).
 import { clamp, lerp, damp, smoothstep, makeRng } from './util.js';
 import { CLUB } from './layout.js';
+import { ENGINES } from './engines.js';
 
 // ---------------------------------------------------------------------------
 // small helpers
@@ -103,6 +108,13 @@ const STATION_DEFS = [
     form: ['groove', 'drop', 'build', 'drop2', 'break', 'build', 'drop', 'drop2'],
     pump: 0.22, delaySteps: 3, delayFb: 0.36, delayWet: 0.24, verb: 0.16, trim: 0.78, hook: 'marea', perc: 1, vox: 1,
   },
+  { // Sami's pirate station, from whichever roof he is on
+    id: 'azotea', name: 'Radio Azotea', genre: 'Rumba sin licencia', bpm: 108, swing: 0.08, seed: 1108, style: 'azotea',
+    scale: 'minor', keys: [57, 52, 59, 50, 55], progs: [[0, 6, 5, 4], [0, 3, 0, 4], [5, 6, 0, 4], [3, 0, 5, 4], [0, 5, 2, 4]], chord: 3,
+    form: ['intro', 'verse', 'chorus', 'verse', 'chorus', 'break', 'chorus', 'outro'],
+    lofi: true, lp: 5400, hp: 170, pump: false, delaySteps: 3, delayFb: 0.26, delayWet: 0.16, verb: 0.2, trim: 1.3,
+    says: ['Once oyentes. Si te vas tú, me quedo en diez', 'Se me ha volado la antena. No toques nada', 'Hoy somos catorce. Uno es un loro, pero cuenta', 'Publicidad no hay. Nadie ha querido', 'Emitimos sin permiso y con mucho respeto', 'Si oyes una sirena, no es de la canción', 'Esta va por la vecina del sexto, que me deja el enchufe'],
+  },
 ];
 // radio stations are saved by id; index 3 meant "off" in v1 saves
 const LEGACY_IDS = ['neon', 'calle', 'brisa', null];
@@ -131,19 +143,61 @@ const TRACK_DEFS = [
     form: ['groove', 'build', 'drop', 'drop2', 'break', 'build', 'drop2', 'drop'],
     pump: 0.12, delaySteps: 3, delayFb: 0.3, delayWet: 0.2, verb: 0.12, trim: 0.78, hook: 'farol', perc: 0, vox: 0, bright: 1,
   },
-  { // show «Perla canta»: slower, with a wordless synthetic voice
-    id: 'perla', name: 'Perla canta', genre: 'Disco lento', bpm: 104, swing: 0.12, seed: 10401, style: 'house',
+  { // show «Olvido canta»: slower, with a wordless synthetic voice
+    id: 'perla', name: 'Olvido canta', genre: 'Disco lento', bpm: 104, swing: 0.12, seed: 10401, style: 'house',
     scale: 'dorian', keys: [50, 52], progs: [[0, 3, 0, 3], [1, 4, 0, 5]], chord: 4,
     form: ['intro', 'verse', 'drop', 'verse', 'drop2', 'break', 'drop', 'drop2'],
     pump: 0.45, delaySteps: 6, delayFb: 0.32, delayWet: 0.2, verb: 0.24, trim: 0.7, hook: 'perla', perc: 1, vox: 0, sing: 1,
   },
-  { // title screen and credits
+  { // the port, as it was: villas and the cinema still play it
     id: 'puerto', name: 'Puerto Palmera', genre: 'Tema', bpm: 84, swing: 0, seed: 8401, style: 'theme',
     scale: 'minor', keys: [50], progs: [[0, 5, 2, 6], [3, 0, 5, 4]], chord: 4,
     form: ['intro', 'verse', 'chorus', 'verse', 'chorus', 'break'],
     pump: 0, delaySteps: 3, delayFb: 0.42, delayWet: 0.34, verb: 0.42, trim: 1.15, hook: 'puerto',
   },
+  { // title screen: written note by note (ROJA)
+    id: 'linearoja', name: 'Línea Roja', genre: 'Tema', bpm: 96, swing: 0, seed: 9601, style: 'roja', scale: 'minor', keys: [50], progs: [[0]], chord: 4,
+    form: ['entrada', 'tema', 'coro', 'tema2', 'silencio', 'final', 'fin'], pump: 0, delaySteps: 3, delayFb: 0.3, delayWet: 0.2, verb: 0.34, trim: 1.6,
+  },
+  { // on foot over Isla Candela (ISLA)
+    id: 'islacandela', name: 'Isla Candela', genre: 'Tema', bpm: 72, meter: 12, swing: 0, seed: 7201, style: 'isla', scale: 'major', keys: [55], progs: [[0]], chord: 4,
+    form: ['orilla', 'paseo', 'baile', 'paseo', 'sombra', 'baile', 'vuelta'], pump: 0, delaySteps: 4, delayFb: 0.24, delayWet: 0.14, verb: 0.3, trim: 1.9,
+  },
 ];
+// Written music (all original). chords: one line per bar, [bass, voices...] in midi notes, or two of them for half a bar each.
+// tune: [bar, step, note, length in steps]. Sixteen steps to a bar in «Línea Roja», twelve (six quavers) in «Isla Candela».
+const DM = [38, 57, 62, 65], DMC = [36, 57, 62, 65], BB = [34, 58, 62, 65], BB7 = [34, 57, 62, 65], A4S = [33, 57, 64, 69], A7 = [33, 57, 61, 67], FC = [36, 57, 60, 65], GMB = [34, 55, 62, 64], CM = [36, 55, 60, 64], F_ = [41, 57, 60, 65], GM = [31, 55, 58, 62], EB = [39, 55, 58, 63];
+const TEMA = [[0, 0, 62, 2], [0, 2, 69, 4], [0, 6, 65, 2], [0, 8, 69, 4], [0, 12, 62, 2], [0, 14, 64, 2], [1, 0, 65, 6], [1, 6, 64, 2], [1, 8, 62, 7], [2, 0, 62, 2], [2, 2, 70, 4], [2, 6, 65, 2], [2, 8, 70, 4], [2, 12, 62, 2], [2, 14, 65, 2], [3, 0, 69, 6], [3, 6, 67, 2], [3, 8, 64, 4], [3, 12, 61, 4],
+  [4, 0, 62, 2], [4, 2, 69, 4], [4, 6, 65, 2], [4, 8, 72, 4], [4, 12, 69, 2], [4, 14, 67, 2], [5, 0, 65, 6], [5, 6, 67, 2], [5, 8, 69, 8], [6, 0, 70, 3], [6, 3, 69, 3], [6, 6, 67, 2], [6, 8, 70, 3], [6, 11, 74, 3], [6, 14, 72, 2], [7, 0, 73, 6], [7, 6, 70, 2], [7, 8, 69, 8]];
+const CORO = [[0, 0, 77, 6], [0, 6, 74, 2], [0, 8, 77, 4], [0, 12, 79, 4], [1, 0, 76, 6], [1, 6, 72, 2], [1, 8, 76, 4], [1, 12, 77, 4], [2, 0, 74, 10], [2, 10, 72, 2], [2, 12, 69, 4], [3, 0, 69, 2], [3, 2, 74, 2], [3, 4, 76, 2], [3, 6, 77, 2], [3, 8, 81, 8],
+  [4, 0, 77, 6], [4, 6, 74, 2], [4, 8, 82, 4], [4, 12, 81, 4], [5, 0, 79, 6], [5, 6, 76, 2], [5, 8, 79, 4], [5, 12, 81, 4], [6, 0, 81, 4], [6, 4, 77, 4], [6, 8, 72, 4], [6, 12, 77, 4], [7, 0, 76, 8], [7, 8, 73, 4], [7, 12, 69, 4]];
+const VERSO = [DM, DMC, BB7, A4S, DM, FC, GMB, A7], ALTO = [BB, CM, DM, DM, BB, CM, F_, A7];
+const ROJA = {
+  entrada: { chords: [DM, DM, DMC, DMC, BB7, BB7, A4S, A7], tune: [[6, 0, 69, 6], [6, 6, 65, 2], [6, 8, 64, 8], [7, 8, 61, 8]] }, tema: { chords: VERSO, tune: TEMA }, coro: { chords: ALTO, tune: CORO }, tema2: { chords: VERSO, tune: TEMA },
+  silencio: { chords: [GM, [41, 57, 62], EB, BB, GM, EB, A4S, A7], tune: [[0, 0, 74, 8], [0, 8, 70, 8], [1, 0, 69, 12], [1, 12, 65, 4], [2, 0, 67, 8], [2, 8, 70, 8], [3, 0, 65, 14], [4, 0, 67, 6], [4, 6, 69, 2], [4, 8, 70, 8], [5, 0, 72, 6], [5, 6, 70, 2], [5, 8, 67, 8], [6, 0, 69, 8], [6, 8, 73, 8], [7, 0, 76, 11]] },
+  final: { chords: ALTO, tune: CORO }, fin: { chords: [DM, DMC, BB7, A4S, DM, DMC, DM, DM], tune: [...TEMA.filter((q) => q[0] < 4), [4, 0, 62, 2], [4, 2, 69, 4], [4, 6, 65, 2], [4, 8, 69, 4], [4, 12, 62, 2], [4, 14, 64, 2], [5, 0, 62, 14], [6, 8, 69, 2], [6, 10, 74, 12]] },
+};
+const G_ = [43, 55, 59, 62], EM = [40, 52, 55, 59], C_ = [48, 55, 60, 64], D_ = [50, 57, 62, 66], HM = [47, 54, 59, 62], AM = [45, 57, 60, 64], H7 = [47, 57, 59, 63];
+const ISLA = {
+  orilla: { chords: [G_, C_, G_, C_, EM, C_, G_, D_], tune: [[4, 0, 71, 6], [4, 6, 67, 6], [5, 0, 64, 6], [5, 6, 67, 6], [6, 0, 62, 10], [7, 6, 66, 6]] },
+  paseo: { chords: [G_, EM, C_, D_, G_, HM, C_, [D_, G_]], tune: [[0, 0, 74, 4], [0, 4, 71, 2], [0, 6, 67, 4], [0, 10, 69, 2], [1, 0, 71, 6], [1, 6, 76, 4], [1, 10, 74, 2], [2, 0, 72, 4], [2, 4, 76, 2], [2, 6, 79, 4], [2, 10, 76, 2], [3, 0, 74, 10], [4, 0, 74, 4], [4, 4, 71, 2], [4, 6, 67, 4], [4, 10, 71, 2], [5, 0, 74, 4], [5, 4, 78, 2], [5, 6, 74, 6], [6, 0, 76, 4], [6, 4, 74, 2], [6, 6, 72, 4], [6, 10, 69, 2], [7, 0, 69, 4], [7, 4, 66, 2], [7, 6, 67, 6]] },
+  baile: { chords: [C_, G_, AM, EM, C_, G_, AM, D_], tune: [[0, 0, 76, 6], [0, 6, 79, 4], [0, 10, 76, 2], [1, 0, 74, 10], [1, 10, 71, 2], [2, 0, 72, 6], [2, 6, 76, 4], [2, 10, 72, 2], [3, 0, 71, 11], [4, 0, 76, 4], [4, 4, 74, 2], [4, 6, 76, 4], [4, 10, 79, 2], [5, 0, 83, 6], [5, 6, 81, 2], [5, 8, 79, 4], [6, 0, 76, 4], [6, 4, 72, 2], [6, 6, 69, 6], [7, 0, 74, 6], [7, 6, 78, 5]] },
+  sombra: { chords: [EM, H7, EM, D_, C_, G_, AM, H7], tune: [[0, 0, 64, 2], [0, 2, 67, 2], [0, 4, 71, 2], [0, 6, 76, 6], [1, 0, 75, 6], [1, 6, 71, 6], [2, 0, 67, 2], [2, 2, 71, 2], [2, 4, 76, 2], [2, 6, 79, 6], [3, 0, 78, 6], [3, 6, 74, 6], [4, 0, 76, 4], [4, 4, 74, 2], [4, 6, 72, 6], [5, 0, 71, 4], [5, 4, 69, 2], [5, 6, 67, 6], [6, 0, 69, 4], [6, 4, 72, 2], [6, 6, 76, 6], [7, 0, 75, 8], [7, 8, 78, 4]] },
+  vuelta: { chords: [G_, EM, C_, D_, G_, C_, G_, G_], tune: [[0, 0, 74, 4], [0, 4, 71, 2], [0, 6, 67, 6], [2, 0, 72, 4], [2, 4, 76, 2], [2, 6, 79, 6], [3, 0, 74, 10], [5, 0, 76, 4], [5, 4, 74, 2], [5, 6, 72, 6], [6, 0, 71, 12]] },
+};
+// A string: noise caught between nut and bridge, losing a little of its edge at each turn. Returns samples at half rate and the pitch it holds.
+const WIRE = { nylon: { t60: 2.6, dark: 0.62, soft: 0.42, at: 0.2, secs: 2.6 }, steel: { t60: 2.2, dark: 0.2, soft: 0.85, at: 0.11, secs: 2.2 }, muted: { t60: 0.3, dark: 0.75, soft: 0.34, at: 0.24, secs: 0.6 } };
+export function pluckString(kind, f, sr) {
+  const K = WIRE[kind] || WIRE.nylon, r = makeRng(hash(Math.round(f * 10), kind.length, 31)), n = Math.floor(sr * Math.min(K.secs, K.secs * Math.pow(220 / f, 0.35))), d = new Float32Array(n), P = sr / f, s = K.dark * 0.5 * Math.min(1, 260 / f), D = P - s, N = Math.floor(D - 0.3), fr = D - N, ap = (1 - fr) / (1 + fr), L = new Float32Array(N), pk = Math.max(1, Math.round(N * K.at));
+  let lp = 0, m = 0; for (let i = 0; i < N; i++) { lp += (r() * 2 - 1 - lp) * K.soft; L[i] = lp; m += lp; } m /= N; const E = L.slice(); for (let i = 0; i < N; i++) L[i] = E[i] - m - (E[(i - pk + N) % N] - m) * 0.85;
+  const t60 = K.t60 * Math.pow(196 / f, 0.5), g = Math.pow(10, -3 / (f * t60)); let x1 = 0, a1 = 0, y1 = 0, i = 0, b1 = 0, b2 = 0, c1 = 0, c2 = 0, hi = 0; const q1 = 2 * Math.PI * 108 / sr, q2 = 2 * Math.PI * 215 / sr;
+  for (let k = 0; k < n; k++) {
+    const x = L[i], lo = g * ((1 - s) * x + s * x1); x1 = x; const y = ap * lo + a1 - ap * y1; a1 = lo; y1 = y; L[i] = y; i = i + 1 === N ? 0 : i + 1;
+    b1 += q1 * (x - b1 * 0.35 - b2); b2 += q1 * b1; c1 += q2 * (x - c1 * 0.4 - c2); c2 += q2 * c1; d[k] = x + (b1 * 0.18 + c1 * 0.22) * (kind === 'steel' ? 0.6 : 1); hi = Math.max(hi, Math.abs(d[k]));       // the box answers at two notes of its own
+  }
+  const v = 0.8 / (hi || 1), fo = Math.floor(sr * 0.05); for (let k = 0; k < n; k++) d[k] *= v * (k > n - fo ? (n - k) / fo : 1); return d;
+}
+
 
 class Station {
   // dest / verb: nodes the station plays into (radio chain or music chain)
@@ -169,8 +223,8 @@ class Station {
     // pre-mix: everything goes here, then optional lo-fi colouring
     this.pre = c.createGain(); this.pre.gain.value = d.trim || 1;
     if (d.lofi) {
-      this.lofiLP = c.createBiquadFilter(); this.lofiLP.type = 'lowpass'; this.lofiLP.frequency.value = 3400; this.lofiLP.Q.value = 0.4;
-      this.lofiHP = c.createBiquadFilter(); this.lofiHP.type = 'highpass'; this.lofiHP.frequency.value = 90;
+      this.lofiLP = c.createBiquadFilter(); this.lofiLP.type = 'lowpass'; this.lofiLP.frequency.value = d.lp || 3400; this.lofiLP.Q.value = 0.4;
+      this.lofiHP = c.createBiquadFilter(); this.lofiHP.type = 'highpass'; this.lofiHP.frequency.value = d.hp || 90;
       this.sat = c.createWaveShaper(); this.sat.curve = driveCurve(1.6);
       this.pre.connect(this.sat); this.sat.connect(this.lofiLP); this.lofiLP.connect(this.lofiHP); this.lofiHP.connect(this.out);
     } else this.pre.connect(this.out);
@@ -377,11 +431,14 @@ class Station {
   step(i, t) {
     const A = this.A;
     if (A._voices > this.A.voiceCap) return; // hard cap, never let the radio swamp the CPU
-    const bar = Math.floor(i / 16), s = i % 16;
+    const n = this.def.meter || 16, bar = Math.floor(i / n), s = i % n;
     const B = this.barInfo(bar);
     if (this.def.step) this.def.step(this, B, s, t, bar);          // registered tracks may bring their own arrangement
     else if (this.style === 'house') this._house(B, s, t, bar);
     else if (this.style === 'theme') this._theme(B, s, t, bar);
+    else if (this.style === 'roja') this._roja(B, s, t, bar);
+    else if (this.style === 'isla') this._isla(B, s, t, bar);
+    else if (this.style === 'azotea') this._azotea(B, s, t, bar);
     else if (this.style === 'neon') this._neon(B, s, t, bar);
     else if (this.style === 'calle') this._calle(B, s, t, bar);
     else this._brisa(B, s, t, bar);
@@ -665,6 +722,97 @@ class Station {
     else if (full) { this._lead(B, s, t, bar, 0, this._keysLead, 0.08); this._lead(B, s, t, bar, 12, this.flute, 0.12); }
     else if (T === 'break' && s === 0 && bis % 2 === 0) B.pad.forEach((m, k) => this.epiano(t + k * 0.09, m, sd * 20, 0.05));
   }
+  // ---- v4: wood, wire and skin --------------------------------------------------
+  // one plucked string (Karplus and Strong's loop, cut once per fourth and repitched). kind: nylon | steel | muted
+  wire(t, m, dur, peak, kind = 'nylon', out = this.fx, bend = 0) {
+    const A = this.A, c = A.ctx, B = A._string(kind, m), s = c.createBufferSource(), g = c.createGain(); s.buffer = B.buf; const r = mtof(m) / B.f; s.playbackRate.setValueAtTime(r, t); if (bend) { s.playbackRate.setValueAtTime(r * Math.pow(2, bend / 12), t); s.playbackRate.exponentialRampToValueAtTime(r, t + 0.07); }
+    const end = t + Math.min(dur + 0.25, B.buf.duration / r - 0.02); g.gain.setValueAtTime(peak, t); g.gain.setValueAtTime(peak, Math.max(t + 0.01, Math.min(t + dur, end - 0.12))); g.gain.linearRampToValueAtTime(0, end); s.connect(g); g.connect(out); s.start(t); s.stop(end + 0.01);
+    A._voices++; s.onended = () => { A._voices--; s.disconnect(); g.disconnect(); };
+  }
+  strum(t, notes, dur, peak, kind, up = false, out = this.synth, gap = 0.011) { const n = notes.length; for (let k = 0; k < n; k++) this.wire(t + k * gap, notes[up ? n - 1 - k : k], dur, peak * (1 - k * 0.06), kind, out); }
+  // the same note again and again, as fast as a hand can: mandolin
+  roll(t, m, dur, peak, sd) { const n = Math.max(1, Math.round(dur / (sd * 0.5))); for (let k = 0; k < n; k++) this.wire(t + k * dur / n + (k % 2) * 0.004, m, dur / n + 0.05, peak * (k ? 0.62 + 0.2 * Math.sin(Math.PI * k / n) : 1), 'steel'); }
+  // bowed strings, a section of them: slow to speak, and the bow is heard
+  bow(t, m, dur, peak, cut = 2200, out = null) {
+    const A = this.A, f = mtof(m), a = Math.min(0.16, dur * 0.3); for (const [d, p] of [[-7, this.sL], [6, this.sR]]) A.tone(out || p, t, { type: 'sawtooth', f, detune: d, a, hold: Math.max(0.02, dur - a - 0.03), dur: 0.22, peak, mod: this.vib, filt: { type: 'lowpass', f: cut * 0.55, f2: cut, glide: a * 1.6, Q: 0.9 } });
+    A.noise(out || this.synth, t, { type: 'pink', a: a * 0.5, dur: 0.12, peak: peak * 0.16, filt: { type: 'bandpass', f: clamp(f * 3, 700, 3600), Q: 1.4 } });
+  }
+  // a free reed: two tongues a hair apart, and the bellows
+  reed(t, m, dur, peak) {
+    const A = this.A, f = mtof(m), h = Math.max(0.02, dur - 0.09); A.tone(this.fx, t, { type: 'square', f, detune: -5, a: 0.035, hold: h, dur: 0.09, peak: peak * 0.6, mod: this.vib, filt: { type: 'lowpass', f: 2100, Q: 0.8 } });
+    A.tone(this.fx, t, { type: 'sawtooth', f, detune: 7, a: 0.05, hold: h, dur: 0.09, peak: peak * 0.5, filt: { type: 'bandpass', f: Math.max(900, f * 2.2), Q: 0.8 } });
+  }
+  cajon(t, slap, k = 1) { const A = this.A; if (slap) { A.noise(this.drums, t, { dur: 0.07, peak: 0.5 * k, filt: { type: 'bandpass', f: 1900, Q: 0.8 } }); A.tone(this.drums, t, { f: 235, f2: 190, dur: 0.06, peak: 0.26 * k }); } else { A.tone(this.drums, t, { f: 104, f2: 62, glide: 0.05, dur: 0.22, peak: 0.85 * k }); A.noise(this.drums, t, { dur: 0.03, peak: 0.2 * k, filt: { type: 'lowpass', f: 900 } }); } }
+  palma(t, k = 1, out = this.dL) { this.A.noise(out, t, { dur: 0.026, a: 0.0008, peak: 0.55 * k, filt: { type: 'bandpass', f: 1550, Q: 1.1 } }); this.A.noise(out, t + 0.009, { dur: 0.05, a: 0.001, peak: 0.24 * k, filt: { type: 'bandpass', f: 2300, Q: 0.9 } }); }
+  // written music: S = { chords: [[bass, ...voices] per bar], tune: [[bar, step, midi, length in steps]] }, put on a grid the first time
+  _score(S, n) { if (S.grid) return S.grid; const g = S.grid = new Map(); for (const q of S.tune || []) { const k = q[0] * n + q[1]; (g.get(k) || g.set(k, []).get(k)).push(q); } return g; }
+
+  // ---- «Línea Roja»: the title ---------------------------------------------------
+  // An engine at idle for a rhythm: four beats and the third one missing. The tune draws the mark of the workshop, an M with a nick in its
+  // last leg. The third beat comes back once, in the last chorus, when nobody is looking for it.
+  _roja(B, s, t, bar) {
+    const T = B.P.type, bis = B.bis, sd = this.stepDur, R = ROJA[T], C = R.chords[bis], g = this._score(R, 16).get(bis * 16 + s), all = T === 'final', big = T === 'coro' || all, still = T === 'silencio';
+    // the idle: eight strokes to the bar, a muted string and the breath behind it
+    if (s % 2 === 0 && !still) {
+      const k = (s / 2) % 4, gone = k === 2 && !all; if (!gone && !(T === 'fin' && bis > 5)) this.wire(t, C[0] + 12 + (s === 6 || s === 14 ? 12 : 0), sd * 1.6, (big ? 0.3 : T === 'entrada' ? 0.62 : 0.4) * (k ? 0.8 : 1), 'muted', this.synth);
+      if (!gone) this.A.tone(this.drums, t, { f: 68, f2: 46, glide: 0.05, dur: 0.13, a: 0.004, peak: big ? 0.2 : T === 'entrada' ? 0.24 + bis * 0.012 : 0.24 });
+      this.A.noise(this.drums, t + (gone ? 0.02 : 0), { type: 'pink', a: 0.02, dur: sd * (gone ? 1.2 : 0.9), peak: gone ? 0.02 : 0.05, filt: { type: 'bandpass', f: gone ? 2600 : 1100 + 260 * k, Q: 0.8 } });
+    }
+    // harmony: low strings that arrive, guitar that opens
+    if (s === 0) {
+      if (T !== 'entrada' || bis > 3) { this.bow(t, C[0], sd * 16, big ? 0.085 : 0.06, 900); for (let k = 2; k < C.length; k++) this.bow(t, C[k], sd * 16, big ? 0.03 : 0.02, big ? 2600 : 1500); }
+      if (big || T === 'fin') this.A.tone(this.low, t, { f: mtof(C[0] - (C[0] > 40 ? 12 : 0)), a: 0.02, hold: sd * 13, dur: 0.4, peak: 0.06 });
+      if (!still && T !== 'entrada') this.strum(t, C.slice(1), sd * 14, big ? 0.17 : 0.13, 'nylon', false, this.fx, 0.026);
+    }
+    if (big && (s === 6 || s === 12)) this.strum(t, C.slice(1), sd * 3, 0.11, 'nylon', true, this.fx, 0.012);
+    if (T === 'entrada' && s === 0 && bis % 2 === 0) this.bell(t + sd * 6, bis % 4 ? 81 : 86, 1.3, 0.055);
+    // skins and iron
+    if (big) {
+      if (s === 0 || s === 7 || s === 10) this.kick(t, s ? 0.36 : 0.5, 118, 43, 0.36, 0.1); if (s === 4 || s === 12) { this.tom(t, 92, 0.3); this.snare(t, 0.18, true, 160); } if (s === 12 && bis % 2) this.iron(t, 0.12); this.shaker(t, s % 4 === 2 ? 0.1 : 0.05);
+      if (bis === 7 && s >= 10 && s % 2 === 0) this.tom(t, [130, 104, 78][(s - 10) / 2], 0.5);
+    } else if (T === 'tema2') { if (s === 0 || s === 10) this.kick(t, 0.5, 105, 42, 0.38, 0.07); if (s === 12) this.iron(t, 0.08); if (s % 2 === 0) this.shaker(t, s % 4 === 2 ? 0.08 : 0.04); }
+    // before the last chorus the needle climbs, touches, and everything stops for one beat
+    if (still && bis === 6 && s === 0) { this.A.tone(this.synth, t, { type: 'sawtooth', f: mtof(33), f2: mtof(57), glide: sd * 26, a: sd * 14, hold: sd * 11, dur: 0.05, lin: true, peak: 0.1, filt: { type: 'lowpass', f: 220, f2: 2400, glide: sd * 26, Q: 2 } }); this.riser(t, sd * 27, 0.09); }
+    if (T === 'final' && bis === 0 && s === 0) { this.iron(t, 0.2); this.A.noise(this.drums, t, { dur: 2.2, a: 0.002, peak: 0.16, filt: { type: 'highpass', f: 4200, f2: 7000, glide: 1.6 } }); }
+    if (g) for (const [, , m, l] of g) {
+      const d = l * sd; if (still) this.reed(t, m, d * 0.96, 0.1); else if (big) { this.bow(t, m, d * 0.97, 0.058, 3400); this.wire(t, m, d, 0.2, 'steel'); if (all) this.bow(t, m - 12, d * 0.97, 0.04, 2400); }
+      else { this.wire(t, m, d + 0.12, 0.5, 'nylon', this.fx, l < 3 && s === 14 ? -1 : 0); if (T === 'tema2') this.bow(t, m + 12, d * 0.95, 0.018, 3200); }
+    }
+  }
+  iron(t, k) { for (const [r, a, d] of [[1, 1, 0.5], [1.51, 0.6, 0.32], [2.74, 0.4, 0.2], [4.13, 0.25, 0.12]]) this.A.tone(this.dR, t, { type: 'triangle', f: 372 * r, a: 0.001, dur: d, peak: k * a }); this.A.noise(this.dR, t, { dur: 0.02, peak: k * 2, filt: { type: 'bandpass', f: 2700, Q: 1.2 } }); }
+
+  // ---- «Isla Candela»: six in a bar, two guitars, a mandolin and somebody's squeezebox --------
+  _isla(B, s, t, bar) {
+    const T = B.P.type, bis = B.bis, sd = this.stepDur, R = ISLA[T], C = R.chords[bis], half = Array.isArray(C[0]), Q = half ? C[s < 6 ? 0 : 1] : C, g = this._score(R, 12).get(bis * 12 + s), soft = T === 'orilla' || T === 'vuelta', hum = (hash(bar, s, 77) % 100) / 100;
+    // guitar: the thumb, then three fingers up and back
+    if (s % 2 === 0) { const k = s / 2, o = [0, 1, 2, 3, 2, 1][k], m = k === 3 ? Q[Math.min(3, Q.length - 1)] : Q[Math.min(o, Q.length - 1)]; this.wire(t + hum * 0.006, m, sd * (k ? 3 : 8), (k ? 0.17 : 0.3) * (0.88 + 0.2 * hum), 'nylon'); }
+    if (s === 0 && !soft) this.wire(t, Q[0] - (Q[0] > 45 ? 12 : 0), sd * 9, 0.24, 'nylon', this.low);
+    if (!soft) { if (s === 0) this.cajon(t, false, 0.26); if (s === 6) this.cajon(t, true, 0.12); if (s % 2 === 0) this.shaker(t, s % 6 === 4 ? 0.055 : 0.028); if (T === 'baile' && (s === 4 || s === 10)) this.palma(t, 0.2 + 0.1 * hum, s === 4 ? this.dL : this.dR); }
+    if (s === 0 && (T === 'baile' || T === 'sombra')) for (let k = 1; k < Q.length; k++) this.bow(t, Q[k], sd * 12, 0.014, 1300);
+    if (g) for (const [, , m, l] of g) { const d = l * sd; if (T === 'paseo') this.roll(t, m, d, 0.2, sd); else if (T === 'baile') { this.reed(t, m, d * 0.95, 0.085); if (bis > 3) this.wire(t, m - 12, d, 0.12, 'steel'); } else this.wire(t + 0.004, m, d + 0.25, 0.32, 'nylon', this.fx, l > 5 ? -0.5 : 0); }
+  }
+
+  // ---- Radio Azotea: rumba from a roof, through a transmitter made of other things ----------------
+  _azotea(B, s, t, bar) {
+    const P = B.P, L = P.L, T = P.type, sd = this.stepDur, bis = B.bis, V = B.P.sv, full = T === 'chorus', brk = T === 'break', q = this._chord || (this._chord = []), dom = B.deg === 4; q.length = 0; for (let k = 0; k < B.pad.length; k++) q.push(B.pad[k]);
+    if (dom) for (let k = 0; k < q.length; k++) if ((q[k] - B.root + 120) % 12 === 3) q[k]++;                       // the fifth step always has its leading note
+    // guitar: down, up, and the flat of the hand in between
+    const pat = V.kick2 ? 'D.uXu.uXD.uXu.uX' : 'D..XuDuX.uDXuDuX', c = pat[s], fire = T !== 'intro' || bis > 1;
+    if (fire && !(brk && bis < 4)) { if (c === 'D') this.strum(t, [q[0] - 12, ...q], sd * 2.4, 0.15, 'steel'); else if (c === 'u') this.strum(t, q, sd * 1.4, 0.1, 'steel', true); else if (c === 'X') this.A.noise(this.synth, t, { dur: 0.03, peak: 0.13, filt: { type: 'bandpass', f: 2100, Q: 1.1 } }); }
+    if (brk && bis < 4 && s === 0) this.strum(t, [q[0] - 12, ...q], sd * 15, 0.17, 'nylon', false, this.fx, 0.03);
+    if (!brk && T !== 'intro') { // box, claps on the beats nobody expects, a bass that walks to the next chord
+      if (s === 0 || s === 6 || s === 10) this.cajon(t, false, s ? 0.5 : 0.75); if (s === 4 || s === 12 || (s === 15 && P.v.ghost)) this.cajon(t, true, s === 15 ? 0.3 : 0.6); if (s % 2) this.shaker(t, 0.045);
+      if (full || P.v.rim) { if (s === 2 || s === 6 || s === 10 || s === 14) this.palma(t, 0.55); if (full && (s === 3 || s === 7 || s === 11)) this.palma(t, 0.32, this.dR); }
+      if (bis === 7 && s > 11) this.conga(t, [262, 235, 208, 175][s - 12], 0.34, s === 12);
+    }
+    if (L.bass || full) { const m = B.root - 12 - (B.root > 57 ? 12 : 0); if (s === 0) this.wire(t, m, sd * 5, 0.46, 'nylon', this.low); else if (s === 6) this.wire(t, m + 7, sd * 3, 0.36, 'nylon', this.low); else if (s === 10) this.wire(t, m + 12, sd * 3, 0.32, 'nylon', this.low); else if (s === 14 && B.nextRoot !== B.root) this.wire(t, m + (B.nextRoot > B.root ? 2 : -2), sd * 2, 0.32, 'nylon', this.low); }
+    if (full && (s === 2 || s === 8 || s === 11)) for (const m of q) this.reed(t, m + 12, sd * 1.2, 0.022);           // a pocket organ
+    if (full || L.lead || (brk && bis > 3)) this._lead(B, s, t, bar, full ? 12 : 0, full ? this._surf : this._copla, full ? 0.17 : 0.3);
+    if (s === 0 && bis === 0) this.A.tone(this.fx, t, { type: 'sine', f: 2900, f2: 700 + (hash(bar) % 900), glide: 0.7, a: 0.2, dur: 0.6, peak: 0.012 });   // somebody else on the same wavelength
+  }
+  _surf(t, m, dur, peak) { this.roll(t, m, dur, peak, this.stepDur); }
+  _copla(t, m, dur, peak) { this.wire(t, m, dur + 0.1, peak, 'nylon', this.fx, dur > this.stepDur * 2 ? -1 : 0); }
+
   _keysLead(t, m, dur, peak) { this.epiano(t, m, dur, peak); this.epiano(t + 0.012, m + 12, dur * 0.7, peak * 0.35); }
 
   jingle(t) {
@@ -682,6 +830,8 @@ class Station {
         for (const det of [-14, 0, 13]) A.tone(this.synth, tt, { type: 'sawtooth', f: 466, f2: 430, glide: 0.12, detune: det, dur: 0.05, hold: k === 2 ? 0.22 : 0.08, peak: 0.06, filt: { type: 'lowpass', f: 3200 } });
       }
       this.kick(t + 0.48, 1, 125, 40, 0.5);
+    } else if (id === 'azotea') { // somebody knocks, the wire hums, and a chord to say it is him
+      A.noise(this.synth, t, { type: 'crackle', dur: 0.2, hold: 0.7, a: 0.05, peak: 0.5 }); A.tone(this.synth, t, { f: 1700, f2: 820, glide: 0.5, a: 0.08, dur: 0.5, peak: 0.03 }); for (const d of [0.1, 0.24, 0.52]) this.cajon(t + d, d > 0.5, 0.7); this.strum(t + 0.72, [52, 59, 64, 68, 71, 76], 1.6, 0.2, 'steel', false, this.fx, 0.022);
     } else {
       this.epiano(t, 76, 0.6, 0.09); this.epiano(t + 0.16, 83, 0.9, 0.08); this.epiano(t + 0.32, 79, 1.1, 0.06);
     }
@@ -689,7 +839,7 @@ class Station {
 }
 
 // ---------------------------------------------------------------------------
-// Aircraft: one synthesis voice per audible aircraft (Telmo's own one plus the two loudest around him)
+// Aircraft: one synthesis voice per audible aircraft (Gael's own one plus the two loudest around him)
 // ---------------------------------------------------------------------------
 // ref: metres at full level · max: hearing range · level: output trim, own cabin / chase
 const AIR_PROFILES = {
@@ -799,10 +949,10 @@ class AirVoice {
     const e = this._noise('white'); this.eBP = A._filter('bandpass', 1500, 0.6); this.eG = A._gain(0); e.connect(this.eBP); this.eBP.connect(this.eG); this.eG.connect(this.sum);
   }
 
-  /** own: 1 = Telmo flies it and the camera is with him .. 0 = heard from outside; cabin: camera in the cockpit */
+  /** own: 1 = Gael flies it and the camera is with him .. 0 = heard from outside; cabin: camera in the cockpit */
   update(dt, t, own, cabin, S, dop) {
     const A = this.A, P = this.P, v = this.v, a = v.air || {}, set = (p, x, tc = 0.06) => A._setP(p, x, t, tc);
-    const dead = v.wrecked || v.exploded || (v.health !== undefined && v.health <= 0);
+    const dead = v.wrecked || v.exploded || !!v.dry || (v.health !== undefined && v.health <= 0);
     const vx = v.velocity?.x || 0, vy = v.velocity?.y || 0, vz = v.velocity?.z || 0;
     const spd = a.airspeed ?? Math.hypot(vx, vy, vz), ground = a.onGround ?? false;
     const thr = dead ? 0 : clamp(a.throttle ?? 0.6, 0, 1), rot = dead ? 0 : clamp(a.rotor ?? 1, 0, 1);
@@ -877,7 +1027,7 @@ class AirVoice {
     this.A._later(() => { try { this.pan.disconnect(); this.send.disconnect(); this.wander.disconnect(); this.out.disconnect(); } catch (e) {} }, tc * 6 + 0.3);
   }
 }
-const AIR_LEVEL = { prop: 0.52, jet: 0.32, heli: 0.74 };   // Telmo's own
+const AIR_LEVEL = { prop: 0.52, jet: 0.32, heli: 0.74 };   // Gael's own
 const AIR_FAR = 1.7;                                    // others: a low pass must stand out over the traffic
 
 // ---------------------------------------------------------------------------
@@ -919,6 +1069,9 @@ const ROOM_TONES = {
   shop_electronics: { wet: 0.35, beds: [AC, MAINS(0.014), { hum: 1190, h: [1], g: 0.0016 }], ev: [['beep', 5, 16, 0.25], ['keys', 9, 26, 0.2]], music: { track: 'neon', level: 0.12, hp: 320, lp: 4600 } },
   shop_pharmacy: { wet: 0.45, beds: [AC, MAINS(0.011), FRIDGE(0.01)], ev: [['beep', 7, 20, 0.22], ['cash', 20, 50, 0.1], ['bell', 30, 70, 0.25]] },
 };
+// v4: the motorhome (water pump, gas fridge, thin walls), the workshop before the fire, the bench under Aldana's floor
+ROOM_TONES.autocaravana = { wet: 0.22, live: 0.45, floor: 'wood', beds: [{ ...AC, f: 170, g: 0.035 }, FRIDGE(0.016), { n: 'pink', t: 'bandpass', f: 380, q: 0.7, g: 0.018, lfo: [0.13, 0.7] }], ev: [['creak', 9, 26, 0.35, 1.2], ['clink', 16, 45, 0.16], ['drip', 9, 26, 0.14]] };
+ROOM_TONES.taller_viejo = { ...ROOM_TONES.workshop, beds: [{ ...AC, g: 0.04 }, MAINS(0.01)], ev: [['creak', 9, 24, 0.35], ['clank', 14, 40, 0.25, 0.8]], music: null };
 ROOM_TONES.lobby = { ...ROOM_TONES.hotel, beds: [AC, VENT], ev: [['lift', 20, 50, 0.3], ['creak', 20, 50, 0.2]] };
 ROOM_TONES.shop = ROOM_TONES.shop_clothes;
 ROOM_TONES.piso = ROOM_TONES.flat;
@@ -976,27 +1129,211 @@ class RoomTone {
 const spot = (L, d) => { const a = Math.random() * Math.PI * 2; return { x: L.px + Math.cos(a) * d, y: Math.max(501, L.py), z: L.pz + Math.sin(a) * d }; };
 
 // ---------------------------------------------------------------------------
+// Engines: a motor sounds of its firing order
+// ---------------------------------------------------------------------------
+// A sheet is a loop of CYC full cycles (two turns each) cut in crank angle: one pressure pulse per firing, none like the last. Played at the
+// speed of the crank it is what reaches the exhaust manifold; the pipe, the air box and the bodywork are filters that stay put while the
+// revs move. Two loops run locked together: `all` has every cylinder but one, `one` only that one, so a bad plug is a hole in the row.
+//   at: crank degrees of each firing · amp, lag: how each pulse gets to the tail pipe (unequal headers, two banks) · bad: which one fails
+//   decay: length of a pulse, degrees · vary: difference between one cycle and the next · hiss: gas in the pulse
+//   pipe: [Hz, dB] of the boom, the body and the rasp · cut: how closed the exhaust is, idling and flat out (Hz)
+//   lvl, inl, mech: exhaust, intake and metal · knock: diesel clatter · pops: how much it spits when he lifts off
+const CYC = 48, SPC = 1024;
+const every = (n, o = 0) => Array.from({ length: n }, (_, k) => o + k * 720 / n);
+const MOTOR = {
+  i3: { at: every(3), amp: [1, 0.8, 0.9], lag: [0, 0, 8], bad: 1, decay: 62, vary: 0.09, hiss: 0.3, pipe: [[96, 7], [330, 6], [1150, 2]], cut: [420, 2300], lvl: 0.86, inl: 0.85, mech: 0.75, pops: 0.35 },
+  i4: { at: every(4), amp: [1, 0.88, 0.95, 0.84], lag: [0, 5, 0, 5], bad: 2, decay: 56, vary: 0.07, hiss: 0.28, pipe: [[112, 6], [360, 6], [1250, 2]], cut: [440, 2600], lvl: 0.86, inl: 0.9, mech: 0.7, pops: 0.5 },
+  i4t: { at: every(4), amp: [1, 0.9, 0.95, 0.87], lag: [0, 4, 0, 4], bad: 2, decay: 66, vary: 0.07, hiss: 0.36, pipe: [[104, 7], [300, 6], [1050, 2]], cut: [420, 2300], lvl: 0.9, inl: 0.7, mech: 0.6, pops: 1 },
+  i6: { at: every(6), amp: [1, 0.96, 0.98, 0.93, 0.97, 0.94], lag: [0, 0, 0, 6, 6, 6], bad: 3, decay: 50, vary: 0.045, hiss: 0.24, pipe: [[118, 5], [420, 6], [1500, 3]], cut: [460, 3100], lvl: 0.84, inl: 1, mech: 0.55, pops: 0.6 },
+  v6: { at: every(6), amp: [1, 0.7, 0.96, 0.72, 0.98, 0.68], lag: [0, 16, 0, 16, 0, 16], bad: 2, decay: 54, vary: 0.06, hiss: 0.28, pipe: [[104, 6], [345, 7], [1200, 3]], cut: [430, 2800], lvl: 0.9, inl: 0.95, mech: 0.55, pops: 0.8 },
+  // two-plane crank, 1-8-4-3-6-5-7-2: each bank fires unevenly (90, 180, 270) and the near one is heard first. That is the burble
+  v8: { at: every(8), amp: [1, 0.52, 0.55, 0.96, 0.5, 1, 0.94, 0.54], lag: [0, 26, 26, 0, 26, 0, 0, 26], bad: 5, decay: 72, vary: 0.1, hiss: 0.3, pipe: [[78, 8], [235, 7], [820, 3]], cut: [360, 2300], lvl: 1.04, inl: 0.85, mech: 0.6, pops: 1.1 },
+  v10: { at: [0, 54, 144, 198, 288, 342, 432, 486, 576, 630], amp: [1, 0.78, 0.97, 0.8, 1, 0.76, 0.96, 0.8, 0.98, 0.78], lag: every(10).map((_, k) => (k % 2) * 7), bad: 4, decay: 40, vary: 0.045, hiss: 0.3, pipe: [[128, 5], [470, 7], [1750, 5]], cut: [520, 4300], lvl: 0.94, inl: 1.1, mech: 0.5, pops: 1.2 },
+  v12: { at: every(12), amp: every(12).map((_, k) => (k % 2 ? 0.88 : 1) * (1 - 0.012 * (k % 3))), lag: every(12).map((_, k) => (k % 2) * 5), bad: 5, decay: 36, vary: 0.035, hiss: 0.26, pipe: [[132, 4], [560, 7], [2100, 5]], cut: [540, 4700], lvl: 0.92, inl: 1.1, mech: 0.42, pops: 0.8 },
+  // flat four with headers of two lengths: beats in pairs, near and far
+  b4: { at: every(4), amp: [1, 0.94, 0.56, 0.52], lag: [0, 0, 40, 40], bad: 1, decay: 70, vary: 0.09, hiss: 0.34, pipe: [[88, 7], [265, 7], [900, 3]], cut: [400, 2200], lvl: 0.94, inl: 0.8, mech: 1, pops: 0.7 },
+  d4t: { at: every(4), amp: [1, 0.9, 0.96, 0.88], lag: [0, 4, 0, 4], bad: 2, decay: 84, vary: 0.08, hiss: 0.4, pipe: [[92, 7], [240, 6], [780, 1]], cut: [380, 1500], lvl: 0.86, inl: 0.5, mech: 0.9, knock: 1, pops: 0 },
+  d6t: { at: every(6), amp: [1, 0.92, 0.97, 0.9, 0.95, 0.93], lag: [0, 0, 0, 5, 5, 5], bad: 4, decay: 92, vary: 0.07, hiss: 0.45, pipe: [[66, 8], [170, 7], [620, 2]], cut: [360, 1500], lvl: 1.06, inl: 0.55, mech: 1.05, knock: 1.15, pops: 0 },
+  v2: { at: [0, 270], amp: [1, 0.93], lag: [0, 6], bad: 1, decay: 74, vary: 0.11, hiss: 0.34, pipe: [[124, 7], [390, 7], [1450, 4]], cut: [560, 3600], lvl: 0.88, inl: 1, mech: 0.9, pops: 1 },
+  // the engine of the Monteros: four folds in a breath. It gives nothing away until the needle is almost at the red line
+  candela: { at: every(4), amp: [1, 0.97, 1, 0.96], lag: [0, 0, 0, 0], bad: 2, decay: 110, vary: 0.03, hiss: 1.5, pipe: [[140, 0], [300, 1], [900, -6]], cut: [340, 760], lvl: 0.26, inl: 0.2, mech: 0.05, pops: 0, hush: 1 },
+  // boats: an outboard whose exhaust comes up through the water, a small three that screams, a trawler that counts its strokes
+  fueraborda: { at: every(6), amp: [1, 0.7, 0.96, 0.72, 0.98, 0.68], lag: [0, 14, 0, 14, 0, 14], bad: 2, decay: 70, vary: 0.13, hiss: 0.7, pipe: [[110, 5], [300, 5], [900, 2]], cut: [420, 1900], lvl: 0.9, inl: 0.8, mech: 0.6, pops: 0, wet: 1, idle: 750, redline: 5800, cyl: 6 },
+  acuatica: { at: every(3), amp: [1, 0.84, 0.92], lag: [0, 0, 6], bad: 1, decay: 60, vary: 0.12, hiss: 0.7, pipe: [[150, 5], [430, 6], [1300, 3]], cut: [520, 2600], lvl: 0.84, inl: 1, mech: 0.6, pops: 0, wet: 1.2, idle: 1100, redline: 8000, cyl: 3 },
+  marino: { at: every(3), amp: [1, 0.86, 0.94], lag: [0, 0, 10], bad: 1, decay: 96, vary: 0.1, hiss: 0.45, pipe: [[62, 8], [180, 8], [560, 2]], cut: [420, 1500], lvl: 1.1, inl: 0.3, mech: 0.9, knock: 0.9, pops: 0, wet: 0.7, idle: 450, redline: 2400, cyl: 3 },
+};
+const BOAT_MOTOR = { lancha: 'fueraborda', motoagua: 'acuatica', pesquero: 'marino' };
+// what traffic carries when nobody has looked under its bonnet (G.tuning.stock knows better when it is there)
+const TYPE_MOTOR = { compact: 'i3', sedan: 'i4', sports: 'v10', muscle: 'v8', taxi: 'd4t', van: 'd4t', police: 'v6', truck: 'd6t', suv: 'i6', pickup: 'v6', centella: 'evs', guisante: 'ev', caracola: 'b4', spider: 'i4t', nomada: 'd4t', lince: 'i4t', bike: 'v2', albatros: 'd4t', tortuga: 'd6t' };
+const GEAR_TOPS = [0.2, 0.36, 0.54, 0.76, 1.0];
+/** The three loops of a motor, in crank angle: { all, one, mech }. Plain numbers, no audio context needed. */
+export function engineSheet(M, seed = 7) {
+  const r = makeRng(hash(seed, M.at.length, M.decay)), n = CYC * SPC, all = new Float32Array(n), one = new Float32Array(n), mech = new Float32Array(n), N = M.at.length, dg = SPC / 720;
+  const D = M.decay * dg, R = 5 * dg, L = Math.min(Math.floor(D * 7), SPC);
+  const tick = (deg, amp, w) => { const i0 = Math.round(deg * dg), len = Math.max(3, Math.round(w * dg * 3)); for (let i = 0; i < len; i++) mech[(i0 + i + n) % n] += (r() * 2 - 1) * amp * Math.exp(-i / (w * dg)); };
+  for (let q = 0; q < CYC; q++) for (let k = 0; k < N; k++) {
+    const deg = q * 720 + M.at[k], a = (M.amp[k] ?? 1) * (1 + (r() * 2 - 1) * M.vary), d = k === M.bad ? one : all, i0 = Math.round((deg + M.lag[k] + (r() * 2 - 1) * M.vary * 14) * dg); let lp = 0;
+    for (let i = 0; i < L; i++) { // the valve opens and the pressure falls out; what follows is the pipe breathing back in: no area left over
+      const x = i / D, env = (1 - Math.exp(-i / R)) * Math.exp(-x); lp += (r() * 2 - 1 - lp) * 0.4;
+      d[(i0 + i + n) % n] += a * (env - 0.39 * x * Math.exp(-x / 1.6) + lp * env * M.hiss);
+    }
+    // metal: two valves home, an injector, and in a diesel the blow of every combustion
+    tick(deg + 214 + (r() - 0.5) * 5, 0.42 + 0.2 * r(), 3.2); tick(deg + 588 + (r() - 0.5) * 5, 0.34 + 0.2 * r(), 3.2); tick(deg - 40, 0.16, 2);
+    if (M.knock) tick(deg + 3 + (r() - 0.5) * 4, M.knock * (0.9 + 0.5 * r()), 5.5);
+  }
+  let e = 0; for (let i = 0; i < n; i++) { const s = all[i] + one[i]; e += s * s; }
+  const g = 0.3 / Math.sqrt(e / n); for (let i = 0; i < n; i++) { all[i] *= g; one[i] *= g; }
+  return { all, one, mech };
+}
+// gas does not push and pull alike: the curve bends more on one side, which is where the even harmonics come from
+function gasCurve(n = 1024) { const c = new Float32Array(n), z = Math.tanh(0.32); for (let i = 0; i < n; i++) { const x = (i / (n - 1)) * 2 - 1; c[i] = (Math.tanh(1.7 * x + 0.32) - z) * 0.82; } return c; }
+
+/** One motor that can be heard. full: every part of it (his own car, the open bonnet, the bench); otherwise four filters and a tyre going by. */
+class EngineVoice {
+  constructor(A, v, id, full, mine) {
+    const c = A.ctx, D = ENGINES[id] || null; let M = MOTOR[id];
+    this.A = A; this.v = v; this.id = id; this.full = full; this.mine = mine; this.src = []; this.dead = false; this.ev = !!D && !D.cyl; if (!M && !this.ev) M = MOTOR.i4; this.M = M;
+    this.idle = M?.idle ?? D?.idle ?? 800; this.red = M?.redline ?? D?.redline ?? 6500; this.cyl = M ? M.at.length : 0;
+    this.rpm = 0; this.load = 0; this.gear = v.gIdx | 0; this.g = 0; this.crankT = 0; this.flare = 0; this.miss = 0; this.missT = 0; this.boost = 0; this.peak = 0; this.dop = 1; this.popT = 0; this.popN = 0; this.thr = 0; this.lim = 0; this.sp0 = 0;
+    this.out = A._gain(0); this.pan = c.createStereoPanner(); this.tone = A._filter('lowpass', 9000, 0.4); this.tone.connect(this.out); this.out.connect(this.pan); this.pan.connect(mine ? A.engineBus : A.sfxBus);
+    if (!mine) { this.send = A._gain(0.12); this.pan.connect(this.send); this.send.connect(A.verbIn); }
+    if (this.ev) this._electric(D); else if (full) this._whole(M); else this._far(M);
+    if (!full) { const n = this._noise('pink', 0.8 + Math.random() * 0.4); this.tyBP = A._filter('bandpass', 700, 0.7); this.tyG = A._gain(0); n.connect(this.tyBP); this.tyBP.connect(this.tyG); this.tyG.connect(this.tone); }
+  }
+  _loop(buf) { const s = this.A.ctx.createBufferSource(); s.buffer = buf; s.loop = true; s.playbackRate.value = 0.05; this.src.push(s); return s; }
+  _noise(type, rate = 1) { const n = this.A._loopNoise(type, rate); this.src.push(n); return n; }
+  _osc(type, f) { const o = this.A.ctx.createOscillator(); o.type = type; o.frequency.value = f; o.start(); this.src.push(o); return o; }
+  _go(L) { const c = this.A.ctx, t = c.currentTime + 0.005, at = Math.random() * CYC * SPC / c.sampleRate; for (const s of L) s.start(t, at); }     // the same instant and the same tooth: they never drift apart
+  _far(M) {
+    const A = this.A, S = A._sheet(this.id, M), a = this.a = this._loop(S.all), b = this.b = this._loop(S.one); this.bG = A._gain(1);
+    this.lp = A._filter('lowpass', 700, 1.1); this.body = A._filter('peaking', M.pipe[0][0] * 1.5, 0.9); this.body.gain.value = M.pipe[0][1]; this.exG = A._gain(0);
+    a.connect(this.body); b.connect(this.bG); this.bG.connect(this.body); this.body.connect(this.lp); this.lp.connect(this.exG); this.exG.connect(this.tone); this._go([a, b]);
+  }
+  _whole(M) {
+    const A = this.A, c = A.ctx, S = A._sheet(this.id, M), a = this.a = this._loop(S.all), b = this.b = this._loop(S.one), m = this.m = this._loop(S.mech); this.bG = A._gain(1);
+    this.sum = A._gain(1); this.boom = A._filter('peaking', 92, 1.1); this.boom.gain.value = 0; this.sum.connect(this.boom); this.boom.connect(this.tone);
+    // exhaust: manifold -> gas curve -> three resonances -> silencer
+    this.drive = A._gain(0.5); const sh = c.createWaveShaper(); sh.curve = A._gasCurve || (A._gasCurve = gasCurve()); a.connect(this.drive); b.connect(this.bG); this.bG.connect(this.drive); this.drive.connect(sh);
+    const P = this.pipe = M.pipe.map(([f, g], k) => { const q = A._filter('peaking', f, [1.5, 1.2, 0.9][k]); q.gain.value = g; return q; });
+    this.lp = A._filter('lowpass', M.cut[0], 0.8); this.exG = A._gain(0); sh.connect(P[0]); P[0].connect(P[1]); P[1].connect(P[2]); P[2].connect(this.lp); this.lp.connect(this.exG); this.exG.connect(this.sum);
+    // air: the same pulses pulled the other way through the box, and the rush of it, which breathes with them
+    this.iB = A._filter('bandpass', 260, 1.3); this.iP = A._filter('peaking', 900, 0.8); this.iP.gain.value = 6; this.inG = A._gain(0); this.drive.connect(this.iB); this.iB.connect(this.iP); this.iP.connect(this.inG); this.inG.connect(this.sum);
+    const n = this._noise('pink'), am = A._gain(0.35), d = A._gain(1.1); this.nB = A._filter('bandpass', 600, 0.6); this.nG = A._gain(0); n.connect(this.nB); this.nB.connect(am); sh.connect(d); d.connect(am.gain); am.connect(this.nG); this.nG.connect(this.sum);
+    // metal
+    const m1 = A._filter('bandpass', M.knock ? 1450 : 2500, 1.1), m2 = A._filter('bandpass', M.knock ? 3300 : 5600, 1.4), k2 = A._gain(0.7); this.meG = A._gain(0); m.connect(m1); m.connect(m2); m1.connect(this.meG); m2.connect(k2); k2.connect(this.meG); this.meG.connect(this.sum);
+    // gears and turbine
+    this.wh = this._osc('triangle', 300); this.whG = A._gain(0); this.wh.connect(this.whG); this.whG.connect(this.sum);
+    this.tu = this._osc('sine', 3000); this.tuG = A._gain(0); this.tu.connect(this.tuG); this.tuG.connect(this.sum);
+    this._go([a, b, m]);
+  }
+  _electric(D) {
+    const A = this.A, big = D.cv > 200; this.sum = this.tone; this.exG = A._gain(0); this.exG.connect(this.tone); this.ord = big ? [6, 18, 31] : [8, 24, 41];
+    this.o = this.ord.slice(0, this.full ? 3 : 1).map((_, k) => { const o = this._osc(k === 0 ? 'triangle' : 'sine', 100), g = A._gain(0); o.connect(g); g.connect(this.exG); return { o, g }; });
+    if (this.full) { this.pw = this._osc('sine', 7800); this.pwG = A._gain(0); this.pw.connect(this.pwG); this.pwG.connect(this.exG); const n = this._noise('pink'); this.nB = A._filter('bandpass', 1200, 0.8); this.nG = A._gain(0); n.connect(this.nB); this.nB.connect(this.nG); this.nG.connect(this.exG); }
+  }
+  /** Turns the starter over for s seconds before it catches. weak: a tired battery. */
+  crank(s, weak = false) { this.crankT = Math.max(this.crankT, s); this.flare = 0; this.caught = false; if (this.ev) { this.A._play('evOn', { volume: 0.5, position: this.mine ? undefined : this.v.position }, true); this.crankT = 0; return; } this.A._starter(this.tone, this.A.ctx.currentTime, s, this.cyl, !!this.M.knock, weak); }
+
+  /**
+   * run: it is turning · rpm, load (0..1), bar: what the car says · own 0..1 heard from its driver's place · cabin: through the bodywork ·
+   * bay 0..1: bonnet open in front of him · face -1 behind .. 1 in front of it · S: _spatial() of somebody else's
+   */
+  update(dt, t, o) {
+    const A = this.A, v = this.v, M = this.M, set = (p, x, tc = 0.04) => A._setP(p, x, t, tc), P = v.build?.parts, ex = P?.exhaust || 0, air = P?.intake || 0;
+    // -- what the crank does
+    let want = o.run ? Math.max(this.ev ? 0 : this.idle * 0.55, o.rpm) : 0;
+    if (this.crankT > 0) { this.crankT -= dt; want = 0; if (this.crankT <= 0 && o.run) { this.flare = 1; this.rpm = this.idle * 0.7; } }
+    else if (this.flare > 0.01) { want *= 1 + 0.75 * this.flare * (1 - smoothstep(1.2, 2.4, want / Math.max(1, this.idle))); this.flare *= Math.exp(-2.6 * dt); }
+    this.rpm = damp(this.rpm, want, want > this.rpm ? 26 : o.run ? 20 : 2.6, dt);
+    const load = this.load = damp(this.load, o.run ? o.load : 0, o.load > this.load ? 18 : 12, dt), x = clamp((this.rpm - this.idle) / (this.red - this.idle), 0, 1.06);
+    const dop = this.dop = damp(this.dop, o.dop || 1, 9, dt), S = o.S;
+    if (this.ev) { this._evUpdate(dt, t, o, set, load, dop); }
+    else {
+      // a plug that has given up: some turns it fires, some it does not
+      const bad = o.miss || 0; if ((this.missT -= dt) <= 0) { this.missT = 120 / Math.max(400, this.rpm) * (1 + (Math.random() * 3 | 0)); this.miss = bad > 0.02 && Math.random() < 0.45 + bad * 0.5 ? 0.75 + 0.25 * Math.random() : 0; }
+      const lame = bad > 0 ? this.miss * smoothstep(0, 0.4, bad) : 0, wob = 1 - 0.02 * lame + (P?.cams > 1 ? (Math.random() - 0.5) * 0.05 * (P.cams - 1) * (1 - smoothstep(0.02, 0.25, x)) : 0);
+      const rate = clamp(this.rpm * wob * dop / 120 * SPC / A.ctx.sampleRate, 0.004, 6), on = smoothstep(70, 330, this.rpm); set(this.a.playbackRate, rate, 0.025); set(this.b.playbackRate, rate, 0.025); set(this.bG.gain, 1 - lame, 0.015);
+      const shift = v.shT > 0 && this.mine ? 0.42 : 1; let cut = 1; if (x > 0.975 && load > 0.5 && o.run) { this.lim += dt; cut = this.lim % 0.075 < 0.03 ? 0.25 : 1; } else this.lim = 0;
+      if (this.full) this._fullUpdate(dt, t, o, set, { load, x, on, ex, air, rate, shift: shift * cut, dop, lame });
+      else {
+        set(this.lp.frequency, (300 + 900 * x + 700 * load) * (M.knock ? 0.85 : 1), 0.08);
+        set(this.exG.gain, M.lvl * (0.2 + 0.3 * x + 0.35 * load) * (1 + 0.15 * ex) * on * 1.5, 0.08);
+      }
+    }
+    if (this.tyG) { const sp = Math.abs(v.speed || 0), wet = o.wet || 0; set(this.tyBP.frequency, (520 + sp * 16 + wet * 1500) * dop, 0.12); set(this.tyG.gain, (0.16 * smoothstep(2, 30, sp) * (1 + 0.8 * wet) + 0.06 * (v.type === 'truck' || v.type === 'tortuga' ? smoothstep(4, 20, sp) : 0)), 0.12); }
+    // -- where it is heard from
+    const own = o.own; set(this.tone.frequency, o.cabin ? 1500 + 500 * load : own ? 13000 : Math.min(S?.lp || 12000, 12000), 0.1); set(this.out.gain, own ? (o.cabin ? 0.92 : 1) * (o.vol ?? 1) : (S?.gain || 0) * (o.vol ?? 1), own ? 0.05 : 0.09); set(this.pan.pan, own ? 0 : S?.pan || 0, 0.07);
+  }
+  _fullUpdate(dt, t, o, set, q) {
+    const A = this.A, v = this.v, M = this.M, { load, x, on, ex, air, dop, lame } = q, own = o.own, cab = o.cabin ? 1 : 0, bay = o.bay || 0, front = clamp(o.face || 0, -1, 1);
+    const kEx = cab ? 0.6 : lerp(1, 0.62, (front + 1) / 2) * (1 - 0.35 * bay), kIn = cab ? 0.95 : lerp(0.5, 1, (front + 1) / 2) + 0.5 * bay, kMe = (cab ? 0.34 : lerp(0.2, 0.5, (front + 1) / 2)) * (M.knock ? 2.3 : 1) + 0.95 * bay;
+    set(this.m.playbackRate, q.rate, 0.025); set(this.drive.gain, 0.45 + 1.15 * load + 0.35 * x);
+    set(this.lp.frequency, lerp(M.cut[0], M.cut[1], clamp(0.1 + 0.6 * load + 0.4 * x, 0, 1.15)) * (1 + 0.2 * ex), 0.05); set(this.pipe[2].gain, M.pipe[2][1] + 2.2 * ex + 4 * load - 3, 0.08); set(this.pipe[0].gain, M.pipe[0][1] + (ex > 1 ? 1.5 : 0), 0.2);
+    const lvl = M.lvl * (0.3 + 0.1 * load + 0.05 * x) / (0.72 + 0.75 * load + 0.5 * x) * (1 + 0.17 * ex) * on * q.shift; set(this.exG.gain, lvl * kEx, q.shift < 1 ? 0.012 : 0.035);
+    set(this.iB.frequency, (170 + 420 * x) * dop, 0.06); set(this.iP.frequency, 700 + 900 * x, 0.1); set(this.inG.gain, M.inl * (0.04 + 0.3 * load * load * (0.55 + 0.35 * x)) * (1 + 0.38 * air) * on * q.shift * kIn, 0.05);
+    set(this.nB.frequency, M.wet ? 330 + 700 * x : 380 + 1500 * x + 500 * load, 0.08); set(this.nG.gain, (M.hush ? 0.05 + 0.24 * x * (1 - 0.75 * lame) : 0.03 + 0.12 * load + 0.05 * x + (M.wet ? 0.3 * M.wet * (1 - 0.6 * x) : 0)) * on * (kEx + kIn) * 0.6, 0.06);
+    set(this.meG.gain, M.mech * (M.knock ? 0.24 * (1 - 0.35 * load) * (1 - 0.3 * x) : 0.075 + 0.1 * x) * on * kMe * (1 + 0.6 * clamp((v.build?.wear?.oil || 0) - 0.6, 0, 1)), 0.06);
+    // gears: a murmur in most, a howl with the sequential box; in reverse every one of them sings
+    const sp = Math.abs(v.speed || 0), rev = (v.speed || 0) < -0.4, seq = v.build?.parts?.gearbox === 3; set(this.wh.frequency, rev ? 260 + sp * 150 : this.rpm / 60 * (seq ? 11.3 : 7.1), 0.05);
+    set(this.whG.gain, v.boat ? 0 : (rev ? 0.05 * smoothstep(0.3, 3, sp) : (seq ? 0.034 : 0.007) * smoothstep(3, 30, sp) * (0.4 + 0.6 * load)) * (own ? 1 : 0.4) * (cab ? 1.3 : 0.8), 0.08);
+    // turbine: follows the gas with its own weight. Lift off with it full and the air has to go somewhere
+    if (M.hush) { set(this.tu.frequency, 3000 + 1500 * smoothstep(0.84, 1.02, x), 0.05); set(this.tuG.gain, 0.02 * smoothstep(0.85, 1, x) * (1 - 0.6 * lame), 0.09); }
+    else if (o.bar > 0) {
+      const k = clamp((o.boost || 0) / o.bar, 0, 1); this.boost = damp(this.boost, k, k > this.boost ? 5 : 3.2, dt); const s = this.boost; set(this.tu.frequency, (1900 + 5200 * s) * (0.72 + 0.4 * x) * (M.knock ? 0.86 : 1), 0.06); set(this.tuG.gain, 0.017 * s * s * (0.6 + 0.5 * o.bar) * (cab ? 1.4 : 0.8) * (own || bay ? 1 : 0.5), 0.07);
+      if (load > 0.35) this.peak = Math.max(this.peak * Math.exp(-0.7 * dt), s * o.bar); else if (load < 0.22 && this.peak > 0.22) { A._blowoff(this.tone, t, clamp(this.peak, 0.2, 1.6), M.knock ? 'sigh' : (v.build?.parts?.turbo || 0) > 1 ? 'flutter' : 'hiss'); this.peak = 0; }
+    } else set(this.tuG.gain, 0, 0.1);
+    // what did not burn inside burns in the pipe
+    if (this.thr > 0.55 && load < 0.35 && this.armed && !lame && M.pops > 0) { this.armed = false; if (x > 0.42 && Math.random() < M.pops * (0.22 + 0.24 * ex)) { this.popN = 1 + (Math.random() * (2 + 2 * ex) | 0); this.popT = 0.05 + Math.random() * 0.1; } } else if (load > 0.6) this.armed = true;
+    this.thr = load > 0.6 ? 1 : this.thr * Math.exp(-3 * dt);
+    if (this.popN > 0 && (this.popT -= dt) <= 0) { this.popN--; this.popT = 0.05 + Math.random() * 0.16; this.pop(t, 0.35 + 0.1 * ex + Math.random() * 0.3); }
+    if (o.sick && Math.random() < dt * 0.7 && x < 0.9) this.pop(t, 0.5);
+  }
+  pop(t, k) { const A = this.A, I = this.pipe?.[0]; if (!I) return; A.noise(I, t + 0.004, { dur: 0.045 + 0.04 * k, a: 0.0008, peak: 1.5 * k, filt: { type: 'lowpass', f: 2600, f2: 600, glide: 0.06, Q: 0.8 } }); A.tone(I, t + 0.004, { f: 150, f2: 58, glide: 0.05, dur: 0.09, a: 0.001, peak: 1.1 * k }); A.noise(this.tone, t + 0.004, { dur: 0.018, a: 0.0006, peak: 0.16 * k, filt: { type: 'bandpass', f: 2300, Q: 0.7 } }); }
+  _evUpdate(dt, t, o, set, load, dop) {
+    // no pistons: the poles of the motor, the teeth of its one gear and the inverter, all in step with the wheels
+    const f = this.rpm / 60 * dop, sp = Math.abs(this.v.speed || 0), k = this.rpm / this.red, reg = load < 0.05 && sp > 2 ? 0.5 : 0, w = smoothstep(0.004, 0.05, k), L = [0.055 + 0.075 * load + 0.03 * reg, 0.02 + 0.04 * load + 0.022 * reg, 0.006 + 0.016 * load];
+    for (let i = 0; i < this.o.length; i++) { const q = this.o[i], h = Math.max(20, f * this.ord[i]); set(q.o.frequency, Math.min(h, 14000), 0.03); set(q.g.gain, L[i] * w * (1 - 0.6 * smoothstep(5000, 11000, h)), 0.05); }
+    if (this.pw) { set(this.pwG.gain, o.run ? 0.0025 + 0.005 * load * (1 - smoothstep(0.1, 0.4, k)) : 0, 0.08); set(this.nB.frequency, 900 + 2600 * k, 0.1); set(this.nG.gain, 0.035 * w * (0.3 + load) + (o.bay ? 0.02 : 0), 0.08); }
+    set(this.exG.gain, o.run ? (this.full ? 0.75 : 0.5) : 0, 0.08);
+  }
+  stop(tc = 0.08) {
+    if (this.dead) return; this.dead = true; const t = this.A.ctx.currentTime, end = t + tc * 6 + 0.05; this.out.gain.cancelScheduledValues(t); this.out.gain.setTargetAtTime(0, t, tc);
+    for (const s of this.src) { try { s.stop(end); } catch (e) {} }
+    this.A._later(() => { try { this.pan.disconnect(); this.send?.disconnect(); this.out.disconnect(); for (const s of this.src) s.disconnect(); } catch (e) {} }, tc * 6 + 0.3);
+  }
+}
+const MUSIC_LEVEL = 0.5;          // score, club and shops against the car radio (0.42)
+const ISLE_SECS = 7 * 8 * 12 * 60 / 72 / 4;   // «Isla Candela» from end to end
+
+// ---------------------------------------------------------------------------
+// Sounds that last: see Audio.loop(). build(A, out, add) makes the nodes; add() hands back every source so that it can be stopped
+// ---------------------------------------------------------------------------
+const SHORE = [10, 26, 55, 105];
+const HARBOUR = { x: 494, z: 98 };        // the pier of the city, where the sailing boats lie
+const band = (A, add, out, n, type, f, q, g, rate = 1) => { const s = add(A._loopNoise(n, rate)), b = A._filter(type, f, q), k = A._gain(g); s.connect(b); b.connect(k); k.connect(out); return { s, b, k }; };
+const breathe = (A, add, param, rate, depth) => add(A._lfo('sine', rate, depth, param).o);
+const LOOPS = {
+  fire: { lvl: 0.85, ref: 3, build: (A, o, add) => { const r = band(A, add, o, 'brown', 'lowpass', 380, 0.6, 0.55); breathe(A, add, r.k.gain, 0.9, 0.14); breathe(A, add, r.b.frequency, 0.37, 120); band(A, add, o, 'crackle', 'bandpass', 2300, 0.6, 1.3, 0.8); band(A, add, o, 'crackle', 'bandpass', 900, 0.8, 1, 0.31); } },
+  shower: { lvl: 0.5, ref: 3, build: (A, o, add) => { band(A, add, o, 'white', 'bandpass', 4300, 0.45, 0.42); const b = band(A, add, o, 'pink', 'bandpass', 1300, 0.5, 0.75); breathe(A, add, b.k.gain, 0.43, 0.1); band(A, add, o, 'crackle', 'bandpass', 640, 1.4, 1.5, 0.5); } },
+  tap: { lvl: 0.4, ref: 2, build: (A, o, add) => { const b = band(A, add, o, 'pink', 'bandpass', 1900, 0.9, 0.9); breathe(A, add, b.b.frequency, 5.3, 320); band(A, add, o, 'white', 'highpass', 5200, 0.5, 0.1); } },
+  fry: { lvl: 0.55, ref: 2, build: (A, o, add) => { const b = band(A, add, o, 'white', 'bandpass', 6200, 0.7, 0.3); breathe(A, add, b.k.gain, 0.61, 0.07); band(A, add, o, 'crackle', 'bandpass', 4200, 0.8, 1.6, 1.9); band(A, add, o, 'crackle', 'bandpass', 2600, 1, 0.9, 1.2); } },
+  boil: { lvl: 0.5, ref: 2, build: (A, o, add) => { const b = band(A, add, o, 'brown', 'bandpass', 420, 2.4, 1.5, 1.6); breathe(A, add, b.b.frequency, 7.1, 150); breathe(A, add, b.k.gain, 9.7, 0.6); band(A, add, o, 'white', 'highpass', 6000, 0.4, 0.05); } },
+  // the hose and the sponge of a car wash; the drum of a washing machine is a room tone
+  wash: { lvl: 0.5, ref: 4, build: (A, o, add) => { const j = band(A, add, o, 'white', 'bandpass', 3000, 0.4, 0.42); breathe(A, add, j.b.frequency, 0.52, 1300); band(A, add, o, 'pink', 'lowpass', 600, 0.6, 0.6); const m = add(A.ctx.createOscillator()), f = A._filter('bandpass', 420, 1.2), k = A._gain(0.16); m.type = 'sawtooth'; m.frequency.value = 98; m.start(); m.connect(f); f.connect(k); k.connect(o); } },
+  // a two-post lift: the pump, the oil in the rams and the safety catch counting the way up
+  lift: { lvl: 0.42, ref: 5, build: (A, o, add) => { for (const [f, g, q] of [[49, 0.4, 0], [98.6, 0.34, 0], [196, 0.12, 0]]) { const s = add(A.ctx.createOscillator()), k = A._gain(g); s.type = q ? 'sine' : 'triangle'; s.frequency.value = f; s.start(); s.connect(k); k.connect(o); } const n = band(A, add, o, 'pink', 'bandpass', 1700, 1.3, 0.3); breathe(A, add, n.k.gain, 8.2, 0.08); }, tick: (A, q, dt) => { if ((q.c = (q.c ?? 0.3) - dt) <= 0) { q.c = 0.42; A._play('tooth', { position: q.x === undefined ? undefined : { x: q.x, y: q.y, z: q.z }, volume: 0.45 * q.level }, true); } } },
+  // rollers of the power bench and the fan in front of the radiator
+  bench: { lvl: 0.9, ref: 6, build: (A, o, add) => { const n = band(A, add, o, 'pink', 'bandpass', 520, 0.7, 0.55), s = add(A.ctx.createOscillator()), k = A._gain(0.1), f = add(A.ctx.createOscillator()), fk = A._gain(0.1); breathe(A, add, n.k.gain, 14, 0.12); s.type = 'triangle'; s.frequency.value = 176; s.start(); s.connect(k); k.connect(o); f.type = 'sawtooth'; f.frequency.value = 88; f.start(); const l = A._filter('lowpass', 460, 0.8); f.connect(l); l.connect(fk); fk.connect(o); } },
+  fan: { lvl: 0.8, ref: 3, build: (A, o, add) => { const n = band(A, add, o, 'pink', 'bandpass', 640, 0.6, 0.6); breathe(A, add, n.k.gain, 21, 0.14); } },
+  heater: { lvl: 0.4, ref: 2, build: (A, o, add) => { band(A, add, o, 'pink', 'bandpass', 380, 0.8, 0.7); band(A, add, o, 'brown', 'lowpass', 160, 0.7, 0.7); } },
+  pump: { lvl: 0.45, ref: 4, build: (A, o, add) => { const s = add(A.ctx.createOscillator()), f = A._filter('bandpass', 320, 1.4), k = A._gain(0.4); s.type = 'sawtooth'; s.frequency.value = 74; s.start(); s.connect(f); f.connect(k); k.connect(o); breathe(A, add, k.gain, 6.2, 0.13); band(A, add, o, 'pink', 'bandpass', 950, 1.2, 0.35); } },
+  welder: { lvl: 0.5, ref: 4, build: (A, o, add) => { const n = band(A, add, o, 'white', 'bandpass', 3600, 0.6, 0.35), s = add(A.ctx.createOscillator()), k = A._gain(0.3); s.type = 'sawtooth'; s.frequency.value = 100; s.start(); s.connect(k); k.connect(n.k.gain); band(A, add, o, 'crackle', 'bandpass', 3000, 0.7, 1.5, 1.7); } },
+  sand: { lvl: 0.4, ref: 3, build: (A, o, add) => { const n = band(A, add, o, 'white', 'bandpass', 3800, 0.9, 0.35); breathe(A, add, n.k.gain, 2.3, 0.3); } },
+};
+
+// ---------------------------------------------------------------------------
 // Audio system
 // ---------------------------------------------------------------------------
-const ENGINE_PROFILES = {
-  sports: { mult: 1.0, idle: 950, max: 8200, vmax: 60, lope: 0.06, sub: 0.35, cut: 520, gain: 1.0, turbo: true },
-  muscle: { mult: 0.62, idle: 750, max: 6400, vmax: 54, lope: 0.38, sub: 0.7, cut: 380, gain: 1.15 },
-  sedan: { mult: 0.9, idle: 800, max: 6500, vmax: 47, lope: 0.08, sub: 0.45, cut: 360, gain: 0.85 },
-  compact: { mult: 1.05, idle: 850, max: 6800, vmax: 42, lope: 0.05, sub: 0.3, cut: 380, gain: 0.8 },
-  taxi: { mult: 0.92, idle: 800, max: 6200, vmax: 45, lope: 0.08, sub: 0.45, cut: 350, gain: 0.85 },
-  police: { mult: 0.7, idle: 780, max: 6600, vmax: 55, lope: 0.25, sub: 0.6, cut: 400, gain: 1.05 },
-  pickup: { mult: 0.55, idle: 680, max: 4800, vmax: 45, lope: 0.22, sub: 0.75, cut: 320, gain: 1.05, diesel: true },
-  centella: { mult: 2.6, idle: 300, max: 9000, vmax: 72, lope: 0, sub: 0.05, cut: 1500, gain: 0.5 },
-  guisante: { mult: 2.2, idle: 260, max: 6500, vmax: 34, lope: 0, sub: 0.04, cut: 1100, gain: 0.42 },
-  caracola: { mult: 0.86, idle: 720, max: 4300, vmax: 36, lope: 0.22, sub: 0.4, cut: 340, gain: 1.0 },
-  spider: { mult: 1.12, idle: 900, max: 7600, vmax: 54, lope: 0.1, sub: 0.32, cut: 480, gain: 0.95 },
-  van: { mult: 0.6, idle: 700, max: 4600, vmax: 37, lope: 0.12, sub: 0.6, cut: 300, gain: 0.95 },
-  truck: { mult: 0.42, idle: 600, max: 3200, vmax: 30, lope: 0.2, sub: 0.8, cut: 260, gain: 1.1, diesel: true },
-  bike: { mult: 1.5, idle: 1200, max: 11000, vmax: 52, lope: 0.15, sub: 0.2, cut: 700, gain: 0.85 },
-};
-const GEAR_TOPS = [0.2, 0.36, 0.54, 0.76, 1.0];
-const MUSIC_LEVEL = 0.5;          // score, club and shops against the car radio (0.42)
-
 export class Audio {
   constructor(G) {
     this.G = G;
@@ -1013,7 +1350,7 @@ export class Audio {
     this._pendingBooms = [];
     this._lastVeh = null;
     this._lastGun = -1; this._lastBoom = -1; this._lastCrash = -1; this._extStep = -99; this._extDoorEver = false;
-    this._lis = { px: 0, py: 0, pz: 0, rx: 1, ry: 0, rz: 0, fx: 0, fy: 0, fz: -1, vx: 0, vy: 0, vz: 0, ok: false };
+    this._lis = { px: 0, py: 0, pz: 0, rx: 1, ry: 0, rz: 0, fx: 0, fy: 0, fz: -1, vx: 0, vy: 0, vz: 0, oy: 0, ok: false };
     this._sp = { gain: 0, pan: 0, lp: 0, d: 0 };
     this._night = 0;
     this._wanted = 0;
@@ -1027,10 +1364,10 @@ export class Audio {
     this._hornOn = false;
     // v2
     this.radioBlocked = false;       // true: no car radio and no station names (cutscenes, instructors)
-    this.titleTrack = 'puerto';      // music of the title screen, null = none
+    this.titleTrack = 'linearoja';   // music of the title screen, null = none
     this.titleAir = false;           // aircraft are heard on the title screen
     this.clubTrack = 'medusa';
-    this.clubMix = { level: 1, lp: 20000 }; // club.js: 1 / 20000 on the floor, about 0.5 / 700 in Perla's office
+    this.clubMix = { level: 1, lp: 20000 }; // club.js: 1 / 20000 on the floor, about 0.5 / 700 in Olvido's office
     this._clubN = 0; this._trackN = 0;
     this._trackDefs = new Map(TRACK_DEFS.map((d) => [d.id, d]));
     this._tracks = new Map();
@@ -1042,6 +1379,10 @@ export class Audio {
     this._airV = new Map(); this._airExtra = new Set(); this._airBest = [];
     this._spaceId = null; this._room = null; this._tone = null;
     this._chute = false;
+    // v4
+    this._ign = new Map(); this._eo = { run: false, rpm: 0, load: 0, own: 0, cabin: false, bay: 0, face: 0, dop: 1, S: null, miss: 0, sick: false, bar: 0, boost: 0, vol: 1, wet: 0 };
+    this._motV = new Map(); this._motB = [null, null, null, null]; this._motD = [1e9, 1e9, 1e9, 1e9]; this._motT = 0; this._bench = null;
+    this._sea = { i: 0, d: 1e9, nd: 1e9, x: 1, z: 0, sx: 0, sz: 0, k: 0 }; this._loops = new Map(); this._lids = []; this._isleM = { t: 6, on: 0, n: 0 };
     this.rng = makeRng(424242);
     this._gesture = () => this.unlock();
     try {
@@ -1060,11 +1401,35 @@ export class Audio {
     // jukebox: the next song on the list, a little louder, until he leaves
     ev?.on?.('interior:music', (p) => { const m = this._room?.music; if (!m || this._mus.sync) return; const L = ['calle', 'neon', 'medusa', 'brisa', 'perla', 'farolillos']; this._juke = p?.track || L[(L.indexOf(this._juke || m.track) + 1) % L.length]; });
     ev?.on?.('club:show', () => { if (this._spaceId === CLUB.id) this._play('cheer', { volume: 0.8 }, true); });
+    this._listenV4(ev);
     ev?.on?.('phase', (p) => {
       if (!this.ctx) return;
       if (p?.phase === 'playing' && p?.prev === 'title') this.play('ui', { volume: 0.5 });
     });
   }
+
+  // what the cars, the workshop and the house announce
+  _listenV4(ev) {
+    const on = (n, f) => ev?.on?.(n, (e) => { try { f(e || {}); } catch (x) { console.warn('[audio]', n, x); } }), at = (e, v = e.v) => (v && v !== this.G.player?.vehicle ? v.position : undefined);
+    on('engine:start', (e) => { if (e.v) this._ign.set(e.v, { t: this._now(), weak: false }); }); on('engine:crank', (e) => { if (e.v) this._ign.set(e.v, { t: this._now(), weak: true }); });
+    on('engine:stall', (e) => { if (e.v) this._play('stall', { position: at(e), volume: 0.8 }, true); });
+    on('gear', (e) => { const E = this.engine; if (!E || E.v !== e.v || E.ev) return; const up = (e.gear | 0) > E.gear; E.gear = e.gear | 0; const P = e.v.build?.parts || {}; if (P.gearbox === 3 && up && E.load > 0.6 && E.M.pops > 0) E.pop(this._now(), 0.3 + 0.12 * (P.exhaust || 0)); else if (!up && E.M.pops > 0.6 && E.rpm > E.red * 0.55 && Math.random() < 0.3 + 0.2 * (P.exhaust || 0)) { E.popN = 1 + (Math.random() * 2 | 0); E.popT = 0.12; } this._play('shift', { volume: (this._inCabin ? 0.5 : 0.26) * (P.gearbox === 3 ? 1.6 : 1), pitch: up ? 1.05 : 0.92 }, true); });
+    on('hood:open', (e) => { this._play('hoodOpen', { position: at(e), volume: 0.8 }, true); if (e.v && !this._lids.includes(e.v)) this._lids.push(e.v); });
+    on('trailer:hitch', (e) => this._play('hitch', { position: e.trailer?.position, volume: 0.9 }, true)); on('trailer:unhitch', (e) => this._play('unhitch', { position: e.trailer?.position, volume: 0.9 }, true));
+    // workshop: every slot has its tool
+    const WORK = { intake: ['spanner', 'ratchet'], exhaust: ['clank', 'spanner'], ecu: ['keys', 'beep'], turbo: ['ratchet', 'hiss'], cams: ['ratchet', 'spanner'], block: ['hoist'], engine: ['hoist'], gearbox: ['spanner', 'clunk'], brakes: ['airgun', 'clank'], tyres: ['tyreOn'], suspension: ['airgun', 'creak'], weight: ['airgun', 'clunk'], cooling: ['hiss', 'ratchet'], oil: ['splash', 'ratchet'], plugs: ['ratchet'], filter: ['clunk', 'ratchet'], belt: ['spanner'], battery: ['clunk', 'beep'], coolant: ['splash', 'hiss'], paint: ['hiss', 'hiss'], wash: ['splash'], body: ['clank', 'filings', 'clank'] };
+    on('workshop:install', (e) => { const L = WORK[e.slot] || WORK[e.what] || ['ratchet']; L.forEach((n, k) => this._play(n, { volume: 0.85, delay: k * 0.75, pitch: n === 'splash' ? 1.8 : 1 }, true)); }); on('workshop:engine', () => this._play('hoist', { volume: 0.9 }, true));
+    on('workshop:open', () => this._play('hoodOpen', { volume: 0.5, pitch: 0.8 }, true)); on('workshop:close', () => { this._bench = null; this.endLoop('sr-bench'); this.endLoop('sr-lift', 0.15); });
+    on('workshop:bench', (e) => { this._bench = e.on === false ? null : e.v || true; if (this._bench) this.loop('sr-bench', 'bench', { ...this._spot(e), level: 0.8 }); else this.endLoop('sr-bench', 1.2); });
+    on('workshop:lift', (e) => { if (e.moving === false) { this.endLoop('sr-lift', 0.15); this._play('hiss', { volume: 0.5 }, true); return; } this.loop('sr-lift', 'lift', { ...this._spot(e), level: e.on === false ? 0.45 : 0.9, secs: e.secs || 2.4 }); if (e.on === false) this._play('hiss', { volume: 0.7 }, true); });
+    // home: with `on` they last until told otherwise, without it they end by themselves
+    const HOME = { shower: ['shower', 3], cook: ['fry', 6], wash: ['tap', 3], laundry: ['wash', 6], heat: ['heater', 20], fire: ['fire', 600] };
+    for (const k in HOME) on('vida:' + k, (e) => { const [kind, secs] = HOME[k], car = k === 'wash' && (e.v || e.car); if (e.on === false) { this.endLoop('sr-' + k); if (k === 'shower') this._play('drip', { volume: 0.6 }, true); return; } this.loop('sr-' + k, car ? 'wash' : e.kind && LOOPS[e.kind] ? e.kind : kind, { ...this._spot(e), level: e.level ?? 1, secs: e.secs || (e.on === true ? 600 : secs) }); if (k === 'cook') this._play('clink', { volume: 0.5, pitch: 0.7 }, true); });
+  }
+  _spot(e) { const p = e.position || e.at || (e.x !== undefined ? e : e.v?.position); return p && p.x !== undefined ? { x: p.x, y: p.y || 1, z: p.z } : {}; }
+  // a bonnet that comes down says so when it lands, not when it is let go
+  _updateLids() { const L = this._lids; for (let i = L.length - 1; i >= 0; i--) { const v = L[i]; if (v.hood > 0 && !v.removed) continue; L.splice(i, 1); if (!v.removed && !v.exploded) this._play('hoodSlam', { position: v === this.G.player?.vehicle ? undefined : v.position, volume: 0.9 }, true); } }
+  _string(kind, m) { const b = Math.round(m / 4) * 4, k = kind + b, S = this._strings; if (S[k]) return S[k]; const sr = Math.min(96000, Math.max(8000, Math.round(this.ctx.sampleRate / 2))), f = mtof(b), d = pluckString(kind, f, sr), buf = this.ctx.createBuffer(1, d.length, sr); buf.getChannelData(0).set(d); return (S[k] = { buf, f }); }
 
   _now() { return this.ctx ? this.ctx.currentTime : performance.now() / 1000; }
 
@@ -1159,7 +1524,7 @@ export class Audio {
     this.limiter.attack.value = 0.002; this.limiter.release.value = 0.18;
     this.master.connect(this.muffle); this.muffle.connect(this.limiter); this.limiter.connect(c.destination);
 
-    // the street, as heard from where Telmo is (see the header)
+    // the street, as heard from where Gael is (see the header)
     this.outBus = c.createGain(); this.outBus.gain.value = 1;
     this.outLP = c.createBiquadFilter(); this.outLP.type = 'lowpass'; this.outLP.frequency.value = 20000; this.outLP.Q.value = 0.5;
     this.outGain = c.createGain(); this.outGain.gain.value = 1;
@@ -1232,6 +1597,7 @@ export class Audio {
 
   _buildContinuous() {
     const c = this.ctx;
+    this._strings = {};
     // --- tyre screech ---
     {
       const src = this._loopNoise('white');
@@ -1340,15 +1706,12 @@ export class Audio {
       o.connect(bp); bp.connect(sh); sh.connect(lp); lp.connect(g); g.connect(p); p.connect(this.sfxBus); p.connect(send); send.connect(this.verbIn);
       return { o, lfo, depth, lp, g, p, send, v: null, mode: -1, k };
     });
-    // --- traffic engines (2 voices) ---
-    this.traffic = [0, 1].map(() => {
-      const o1 = c.createOscillator(); o1.type = 'sawtooth'; o1.frequency.value = 40; o1.start();
-      const o2 = c.createOscillator(); o2.type = 'square'; o2.frequency.value = 20; o2.start();
-      const g2 = this._gain(0.5);
-      const lp = this._filter('lowpass', 500, 1.5), g = this._gain(0), p = c.createStereoPanner();
-      o1.connect(lp); o2.connect(g2); g2.connect(lp); lp.connect(g); g.connect(p); p.connect(this.sfxBus);
-      return { o1, o2, lp, g, p, v: null };
-    });
+    // --- tyres: rolling, grit, water, the note of rubber letting go; and the water along a hull ---
+    {
+      const T = this.tyres = {}, on = (n, rate, type, f, q, k) => { const x = this._loopNoise(n, rate), b = this._filter(type, f, q), g = this._gain(0); x.connect(b); b.connect(g); g.connect(this.engineBus); T[k + 'S'] = x; T[k + 'BP'] = b; T[k + 'G'] = g; };
+      on('pink', 0.9, 'bandpass', 300, 0.55, 'roll'); on('crackle', 1.2, 'bandpass', 1500, 0.5, 'grit'); on('white', 1, 'highpass', 3000, 0.4, 'wet'); on('brown', 1.3, 'lowpass', 600, 0.5, 'wash'); T.washLP = T.washBP;
+      T.sq = c.createOscillator(); T.sq.type = 'sawtooth'; T.sq.frequency.value = 700; T.sq.start(); T.sqG = this._gain(0); const f = this._filter('peaking', 1450, 1.2), l = this._filter('lowpass', 3600, 0.6); f.gain.value = 7; T.sq.connect(f); f.connect(l); l.connect(T.sqG); T.sqG.connect(this.engineBus);
+    }
     // --- player horn (continuous while held) ---
     {
       const g = this._gain(0);
@@ -1531,7 +1894,10 @@ export class Audio {
   get stationName() { return this.radioDefs[this.stationIndex]?.name ?? 'Radio apagada'; }
   get radioActive() { return this._radioOn && this.stationIndex < this.offIndex && !this.radioBlocked; }
 
-  nextStation() { this.setStation((this.stationIndex + 1) % this.stationNames.length); }
+  nextStation() {
+    this.setStation((this.stationIndex + 1) % this.stationNames.length);
+    const s = this.radioDefs[this.stationIndex]?.says; if (s && !this.G.missions?.run) { this._saidN = (this._saidN ?? (Math.random() * s.length | 0)) + 1; this.G.hud?.notify?.(`«${s[this._saidN % s.length]}»`, 3600); }   // whoever is on the air has something to say
+  }
 
   setStation(i, announce = true) {
     i = ((i | 0) % this.stationNames.length + this.stationNames.length) % this.stationNames.length;
@@ -1590,7 +1956,7 @@ export class Audio {
     const bar = Math.floor(st.stepIdx / 16), B = st.barInfo(bar), sLeft = 16 - (st.stepIdx % 16);
     if (sLeft > 3) {
       if (st.def.id === 'brisa') for (const m of B.pad) st.epiano(t, m, sLeft * st.stepDur, 0.04);
-      else if (B.P.L.pad && st.style !== 'house') st.pad(t, B.pad, sLeft * st.stepDur, st.def.id === 'calle' ? 0.025 : 0.04, 1400);
+      else if (B.P.L.pad && st.style !== 'house' && st.style !== 'azotea') st.pad(t, B.pad, sLeft * st.stepDur, st.def.id === 'calle' ? 0.025 : 0.04, 1400);
     }
     if (jingle) st.jingle(t + 0.02);
     if (st.def.lofi && !st.crackle) this._startCrackle(st, t);
@@ -1604,115 +1970,184 @@ export class Audio {
   }
 
   // ---------------------------------------------------------------------------
-  // player engine
+  // engines: his own, the one with its bonnet open, and the traffic
   // ---------------------------------------------------------------------------
-  _engineStart(v) {
-    const c = this.ctx;
-    this._engineStop(true);
-    const type = String(v?.type || 'sedan');
-    const P = ENGINE_PROFILES[type] || (v?.isPolice ? ENGINE_PROFILES.police : ENGINE_PROFILES.sedan);
-    const out = this._gain(0); out.connect(this.engineBus);
-    const lope = this._gain(1); lope.connect(out);
-    const lp = this._filter('lowpass', P.cut, 2.2); lp.connect(lope);
-    const sh = c.createWaveShaper(); sh.curve = driveCurve(P.diesel ? 3 : 1.8); sh.connect(lp);
-    const mix = this._gain(0.5); mix.connect(sh);
-    const o1 = c.createOscillator(); o1.type = 'sawtooth';
-    const o2 = c.createOscillator(); o2.type = 'sawtooth'; o2.detune.value = 9;
-    const o3 = c.createOscillator(); o3.type = 'square';
-    const o4 = c.createOscillator(); o4.type = 'triangle'; // gear whine / reverse whine
-    const g1 = this._gain(0.55), g2 = this._gain(0.35), g3 = this._gain(P.sub), g4 = this._gain(0);
-    o1.connect(g1); o2.connect(g2); o3.connect(g3); o4.connect(g4);
-    g1.connect(mix); g2.connect(mix); g3.connect(mix); g4.connect(out);
-    const lfo = c.createOscillator(); lfo.type = 'sine';
-    const lfoD = this._gain(P.lope); lfo.connect(lfoD); lfoD.connect(lope.gain);
-    // intake / exhaust breath
-    const n = this._loopNoise('pink'); const nbp = this._filter('bandpass', 300, 1.2); const ng = this._gain(0.05);
-    n.connect(nbp); nbp.connect(ng); ng.connect(lp);
-    const t = c.currentTime;
-    for (const o of [o1, o2, o3, o4, lfo]) { o.frequency.value = 30; o.start(t); }
-    const E = { v, P, out, lope, lp, o1, o2, o3, o4, g4, lfo, nbp, ng, n, rpm: P.idle * 0.3, gear: 0, shiftT: 0, startT: 0.55, pops: 0 };
-    this.engine = E;
-    // starter motor crank then catch
-    this._crank(t);
-    return E;
+  _sheet(id, M) {
+    const K = this._sheets || (this._sheets = {}); if (K[id]) return K[id];
+    const q = engineSheet(M), o = K[id] = {}; for (const k of ['all', 'one', 'mech']) { const b = this.ctx.createBuffer(1, q[k].length, this.ctx.sampleRate); b.getChannelData(0).set(q[k]); o[k] = b; } return o;
   }
-  _crank(t) {
-    const o = { type: 'sawtooth', f: 95, f2: 140, glide: 0.45, dur: 0.08, hold: 0.42, peak: 0.12, a: 0.02, filt: { type: 'lowpass', f: 900 } };
-    this.tone(this.engineBus, t, o);
-    for (let k = 0; k < 6; k++) this.noise(this.engineBus, t + k * 0.075, { type: 'brown', dur: 0.05, peak: 0.25, filt: { type: 'lowpass', f: 500 } });
+  /** Which voice a vehicle has: what tuning.js says is under its bonnet, or what its type carries. */
+  _motorId(v) {
+    if (v.boat) return BOAT_MOTOR[v.type] || 'fueraborda';
+    const e = v.build?.engine; if (e && ENGINES[e]) return e;
+    const C = this._stock || (this._stock = {}); let id = C[v.type]; if (id) return id;
+    try { id = this.G.tuning?.stock?.(v); } catch (x) { id = null; } return (C[v.type] = id && ENGINES[id] ? id : TYPE_MOTOR[v.type] || 'i4');
   }
-  _engineStop(immediate = false) {
-    const E = this.engine; if (!E) return;
-    this.engine = null;
-    const c = this.ctx, t = c.currentTime, rel = immediate ? 0.05 : 0.6;
-    E.out.gain.cancelScheduledValues(t); E.out.gain.setTargetAtTime(0, t, rel / 4);
-    for (const o of [E.o1, E.o2, E.o3, E.o4]) o.frequency.setTargetAtTime(20, t, rel / 2);
-    const end = t + rel + 0.1;
-    for (const o of [E.o1, E.o2, E.o3, E.o4, E.lfo, E.n]) { try { o.stop(end); } catch (e) {} }
-    setTimeout(() => { try { E.out.disconnect(); } catch (e) {} }, (rel + 0.4) * 1000);
+  _running(v) { const V = this.G.vehicles; return V?.engineRunning ? V.engineRunning(v) : !!v.driver && !v.wrecked && !v.dry; }
+  // revs and load of a car whose gearbox nobody works out (traffic, police, a lift from somebody)
+  _guess(E, v, dt) {
+    const sp = Math.abs(Number(v.speed) || 0), sf = clamp(sp / (v.spec?.top || v.maxSpeed || 45), 0, 1.05), acc = clamp((sp - E.sp0) / Math.max(dt, 0.004) / 4, -1, 1); E.sp0 = sp; E.acc = damp(E.acc || 0, acc, 4, dt);
+    let g = E.g; if (g < 4 && sf > GEAR_TOPS[g] * 0.86) { g++; E.sh = 0.22; } else if (g > 0 && sf < GEAR_TOPS[g - 1] * 0.62) g--; E.g = g; if (E.sh > 0) E.sh -= dt;
+    const c = v.ctrl, thr = c ? Math.max(c.accel || 0, c.reverse || 0) : 0; E.gl = sp < 0.4 && thr < 0.1 ? 0 : clamp(0.12 + 0.55 * E.acc + 0.45 * thr * (E.acc > -0.05 ? 1 : 0.3), 0, 1) * (E.sh > 0 ? 0.3 : 1);
+    E.gr = E.ev ? sf * E.red : Math.max(E.idle, E.red * clamp(sf / GEAR_TOPS[g], 0, 1) * 0.86, sp < 5 && thr > 0.2 ? E.idle * (1 + 1.1 * thr) : 0);
   }
-  _backfire(t, n) {
-    for (let k = 0; k < n; k++) {
-      const tt = t + k * (0.06 + Math.random() * 0.09);
-      this.noise(this.engineBus, tt, { dur: 0.07, peak: 0.45, filt: { type: 'lowpass', f: 1400, Q: 1 } });
-      this.tone(this.engineBus, tt, { f: 110, f2: 50, dur: 0.08, peak: 0.4 });
+  _miss(v) { const w = v.build?.wear?.plugs || 0; return Math.max(smoothstep(0.72, 0.96, w), v.health !== undefined && v.health < 300 ? 0.45 : 0); }
+  _bar(v, id) { return (ENGINES[id]?.turbo ? 0.8 : 0) + [0, 0.5, 0.9, 1.4][v.build?.parts?.turbo || 0]; }
+  _hushed(v, id) { const e = this.G.story2?.ear?.on; return !!(v.mute || v.silent || e && (e.base === 620 ? id === 'd6t' : id === 'candela')); }  // the job that is listening to this engine plays it itself
+  // the key, or a tired battery: only when it was not turning already, and not under the work panel, which has its own starter
+  _light(E, v, t) {
+    const i = this._ign.get(v); if (!i) return; this._ign.delete(v); if (t - i.t > 1.5 || t - (v._heard ?? -9) < 0.45 || v.boat || this.G.missions?.bench) return;
+    E.rpm = 0; E.crank(i.weak ? 1.45 : E.M?.knock ? 0.8 : E.M?.hush ? 0.3 : 0.5 + Math.random() * 0.12, i.weak);
+  }
+  _drop(E, tc) { if (E) E.stop(tc); return null; }
+  _updateMotors(dt, t, veh, phase) {
+    const G = this.G, L = this._lis, playing = phase === 'playing', low = G.settings?.quality === 'low', o = this._eo, title = phase === 'title';
+    // ---- his own
+    const mine = veh && !veh.air && !veh.wrecked && !(veh.health <= 0) && !title && !veh.meta?.hitch ? veh : null; let E = this.engine;
+    if (E && (E.v !== mine || E.id !== this._motorId(mine))) E = this.engine = this._drop(E, 0.06);
+    if (mine) {
+      const v = mine, id = this._motorId(v), fresh = !E; if (fresh) E = this.engine = new EngineVoice(this, v, id, true, true);
+      const run = this._running(v), self = v.driver === 'player'; this._guess(E, v, dt);
+      if (fresh && run && !this._ign.has(v)) E.rpm = self && v.rpm > 0 ? v.rpm : E.gr; this._light(E, v, t);
+      const S = this._spatial(v.position.x, (v.y || 0) + 0.8, v.position.z, 7, 120), near = 1 - smoothstep(16, 45, S.d), dx = L.px - v.position.x, dz = L.pz - v.position.z, h = v.heading || 0;
+      o.run = run; o.own = 1; o.S = S; o.cabin = !!this._inCabin; o.bay = 0; o.dop = 1; o.face = o.cabin ? 0 : (dx * Math.sin(h) + dz * Math.cos(h)) / Math.max(1, S.d);
+      o.rpm = v.rpm > 0 && (self || v.boat) ? v.rpm : E.gr; o.load = !playing ? 0 : v.boat ? Math.abs(v.throttle || 0) : self && v.ctrl ? Math.max(v.ctrl.accel || 0, v.ctrl.reverse || 0, v.revIn || 0) * (v.stallT > 0 ? 0 : 1) : E.gl;
+      if (E.ev && self) o.rpm = Math.max(0, v.rpm || 0);
+      o.miss = this._miss(v); o.sick = v.health !== undefined && v.health < 300; o.bar = v.boat || E.ev ? 0 : this._bar(v, id); o.boost = v.boost || 0; o.vol = this._hushed(v, id) ? 0 : lerp(S.gain * 0.9, 1, near);
+      E.update(dt, t, o); if (E.rpm > 250 || E.ev && run) v._heard = t; this.debugEngine = { id, rpm: Math.round(E.rpm), load: +E.load.toFixed(2), gear: v.gear === -1 ? 'R' : (v.gIdx || 0) + 1 };
+      const sp = Math.abs(v.speed || 0); if (id === 'd6t') { if (this._airB > 4 && sp < 0.5) { this._airB = 0; this._play('airbrake', { volume: 0.6 }, true); } this._airB = Math.max(this._airB || 0, sp); }
+    }
+    // ---- around him: the nearest few, chosen again now and then
+    const N = low ? 2 : 4, V = this._motV, B = this._motB, D = this._motD; if ((this._motT -= dt) <= 0) {
+      this._motT = 0.15; B.fill(null); D.fill(1e9); const list = G.vehicles?.list;
+      if (!title && list) for (let i = 0; i < list.length; i++) {
+        const v = list[i]; if (!v || v === mine || v.air || v.boat && !v.driver || v.wrecked || !v.position || v.meta?.hitch || v.removed) continue; const dx = v.position.x - L.px, dz = v.position.z - L.pz, d2 = dx * dx + dz * dz; if (d2 > 4600) continue;
+        const had = V.has(v); if (!this._running(v) && !(had && V.get(v).rpm > 90)) continue; let d = Math.sqrt(d2) * (had ? 0.8 : 1) * (v.type === 'truck' || v.type === 'tortuga' ? 0.75 : 1); if (v.hood > 0) d *= 0.3; else if (v.driver === null) d *= 0.8;
+        for (let k = 0; k < N; k++) if (d < D[k]) { for (let j = N - 1; j > k; j--) { D[j] = D[j - 1]; B[j] = B[j - 1]; } D[k] = d; B[k] = v; break; }
+      }
+      for (const [v, q] of V) { let on = false; for (let k = 0; k < N; k++) if (B[k] === v) on = true; if (!on) { q.stop(0.12); V.delete(v); } }
+      for (let k = 0; k < N; k++) {
+        const v = B[k]; if (!v) continue; const id = this._motorId(v), dx = v.position.x - L.px, dz = v.position.z - L.pz, q = V.get(v), full = k === 0 && !mine && (v.driver === null || v.hood > 0) && dx * dx + dz * dz < (q?.full ? 400 : 260);
+        if (q && q.id === id && q.full === full) continue; const n = new EngineVoice(this, v, id, full, false); if (q) { n.rpm = q.rpm; n.load = q.load; n.crankT = q.crankT; q.stop(0.05); } V.set(v, n); this._guess(n, v, 1); n.acc = 0; if (!q && this._running(v) && !this._ign.has(v)) n.rpm = v.driver === null ? v.rpm || n.idle : n.gr;
+      }
+    }
+    for (const [v, q] of V) {
+      const S = this._spatial(v.position.x, (v.y || 0) + 0.8, v.position.z, q.full ? 5 : 5.5, 72), idle = v.driver === null; this._light(q, v, t); this._guess(q, v, dt); const h = v.heading || 0, k = 1 / Math.max(1, S.d), nx = (L.px - v.position.x) * k, nz = (L.pz - v.position.z) * k, vx = v.velocity?.x || 0, vz = v.velocity?.z || 0;
+      o.run = this._running(v); o.own = 0; o.S = S; o.cabin = false; o.wet = this._wet || 0; o.dop = clamp(343 / (343 - clamp((vx - L.vx) * nx + (vz - L.vz) * nz, -90, 90)), 0.8, 1.3); o.face = nx * Math.sin(h) + nz * Math.cos(h);
+      const rear = v.meta?.bay?.rear ? -1 : 1; o.bay = (v.hood || 0) * smoothstep(-0.2, 0.5, o.face * rear); o.rpm = idle ? v.rpm || 0 : q.gr; const up = clamp((o.rpm - (q.rp0 ?? o.rpm)) / Math.max(dt, 0.004) / 2500, 0, 1); q.rp0 = o.rpm; o.load = idle ? Math.max(this._bench === v || this._bench === true ? v.revIn || 0 : (v.revIn || 0) * 0.35, up) : q.gl;
+      const id = q.id; o.miss = idle || q.full ? this._miss(v) : 0; o.sick = false; o.bar = q.full && !q.ev ? this._bar(v, id) : 0; o.boost = q.full ? o.bar * smoothstep(0.3, 0.7, o.rpm / q.red) * o.load : 0; o.vol = this._hushed(v, id) ? 0 : q.full ? 0.95 : 0.55;
+      q.update(dt, t, o); if (q.rpm > 250 || q.ev && o.run) v._heard = t;
+      const sp = Math.abs(v.speed || 0); if (id === 'd6t' && o.vol > 0) { if (q.top > 3 && sp < 0.4) { q.top = 0; this._play('airbrake', { position: v.position, volume: 0.5 }, true); } q.top = Math.max(q.top || 0, sp); }
+    }
+    if (this._ign.size) for (const [v, i] of this._ign) if (t - i.t > 1.5) this._ign.delete(v);
+  }
+  // a starter motor: a whine that every compression holds back. weak: it can hardly manage them
+  _starter(out, t, s, cyl, diesel, weak) {
+    const c = this.ctx, o = c.createOscillator(), l = c.createOscillator(), lg = this._gain(weak ? 34 : 20), am = this._gain(0.62), ag = this._gain(0.38), b = this._filter('bandpass', diesel ? 760 : 980, 0.9), g = this._gain(0), f = diesel ? 150 : 205, r = (weak ? 105 : diesel ? 190 : 250) / 120 * Math.max(2, cyl), end = t + s + 0.12;
+    o.type = 'sawtooth'; l.type = 'sine'; o.frequency.setValueAtTime(f * 0.5, t); o.frequency.exponentialRampToValueAtTime(f * (weak ? 0.72 : 1.05), t + 0.09); if (weak) o.frequency.linearRampToValueAtTime(f * 0.5, t + s); l.frequency.setValueAtTime(r * 0.8, t); l.frequency.linearRampToValueAtTime(weak ? r * 0.55 : r * 1.15, t + s);
+    l.connect(lg); lg.connect(o.frequency); l.connect(ag); ag.connect(am.gain); o.connect(b); b.connect(am); am.connect(g); g.connect(out); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.34, t + 0.02); g.gain.setValueAtTime(0.34, t + s - 0.03); g.gain.exponentialRampToValueAtTime(0.0005, end);
+    o.start(t); l.start(t); o.stop(end); l.stop(end); o.onended = () => { for (const n of [o, l, lg, am, ag, b, g]) n.disconnect(); };
+    this.noise(out, t, { dur: 0.03, peak: 0.34, filt: { type: 'bandpass', f: 1900, Q: 1.4 } });                        // the solenoid
+    const n = Math.floor(s * r); for (let k = 0; k < Math.min(n, 26); k++) this.noise(out, t + 0.05 + k / r, { type: 'brown', dur: 0.05, a: 0.012, peak: weak ? 0.5 : 0.3, filt: { type: 'lowpass', f: 420 } });   // compressions
+    return end;
+  }
+  _blowoff(out, t, k, kind) {
+    const n = kind === 'flutter' ? 4 + Math.floor(k * 3) : 1, pk = 0.16 * Math.min(1.2, 0.4 + k * 0.6);
+    if (kind === 'sigh') return this.noise(out, t, { dur: 0.32, a: 0.02, peak: pk * 0.5, filt: { type: 'bandpass', f: 1500, f2: 700, glide: 0.3, Q: 0.7 } });
+    if (n > 1) { for (let i = 0; i < n; i++) this.noise(out, t + 0.02 + i * (0.05 + i * 0.004), { dur: 0.045, a: 0.004, peak: pk * (1 - i / (n + 2)), filt: { type: 'bandpass', f: 2700 - i * 190, f2: 1500, glide: 0.05, Q: 1.3 } }); return t; }
+    this.noise(out, t, { dur: 0.3 + 0.12 * k, a: 0.012, peak: pk, filt: { type: 'bandpass', f: 4600, f2: 1700, glide: 0.32, Q: 0.8 } }); return this.tone(out, t, { f: 2300, f2: 900, glide: 0.28, dur: 0.24, a: 0.02, peak: pk * 0.1 });
+  }
+
+  // ---------------------------------------------------------------------------
+  // tyres and what hangs behind
+  // ---------------------------------------------------------------------------
+  _updateTyres(dt, t, veh, playing) {
+    const T = this.tyres, G = this.G, v = veh && !veh.air && !veh.boat ? veh : null, wash = veh?.boat ? veh : null, sp = v ? Math.abs(Number(v.speed) || 0) : 0, cab = this._inCabin ? 1 : 0, on = playing && v && !v.airborne ? 1 : 0;
+    this._wet = G.world?.U?.uWet?.value || G.gfx?.weather?.wet || 0; const wet = this._wet;
+    if (v && (this._surfT = (this._surfT || 0) - dt) <= 0) { // kerbs: two knocks, one per axle
+      this._surfT = 0.09; const s = G.world?.surfaceAt ? G.world.surfaceAt(v.position.x, v.position.z) : 1, was = this._surf; this._surf = s;
+      if (was !== undefined && s !== was && (s === 2 || was === 2) && sp > 2.5 && on && t - (this._kerbT ?? -9) > 0.5) { this._kerbT = t; const k = clamp(0.3 + sp / 30, 0.3, 0.9); this._play('bump', { volume: k }, true); this._play('bump', { volume: k * 0.8, delay: clamp((v.meta?.wb || 2.6) / Math.max(sp, 3), 0.06, 0.7), pitch: 0.94 }, true); }
+    }
+    const soft = v && (v.rough || this._surf === 3 || this._surf === 5) ? 1 : 0, big = v ? clamp((v.mass || 1300) / 1400, 0.5, 2.2) : 1, roll = smoothstep(1.5, 40, sp);
+    this._setP(T.rollBP.frequency, 190 + sp * 13 + (cab ? 0 : 160), t, 0.12); this._setP(T.rollG.gain, on * roll * (cab ? 0.2 : 0.13) * Math.sqrt(big) * (1 - 0.5 * soft), t, 0.12);
+    this._setP(T.gritG.gain, on * soft * smoothstep(0.8, 14, sp) * 0.34, t, 0.09); this._setP(T.gritS.playbackRate, 0.7 + sp * 0.07, t, 0.15);
+    this._setP(T.wetG.gain, on * wet * smoothstep(3, 26, sp) * (cab ? 0.05 : 0.085) * (1 - soft) * (1 + (v?.aqua || 0)), t, 0.15);
+    // rubber giving up: a tearing hiss and, on dry tarmac, a note that wavers
+    let slip = 0; if (on) {
+      slip = Math.max(v.drifting ? 0.35 + 0.65 * (v.driftK || 0) : 0, (v.wheelspin || 0) * 0.85, v.lockT !== undefined && (G.vehicles?.t ?? 0) - v.lockT < 0.12 ? 0.8 : 0, v.absOn ? 0.28 : 0); const u = v.velocity, h = v.heading || 0;
+      if (u && sp > 5) slip = Math.max(slip, smoothstep(0.16, 0.5, Math.abs((u.x * Math.cos(h) - u.z * Math.sin(h)) / Math.max(4, Math.hypot(u.x, u.z)))));
+      if (v.driver === 'player' && G.input?.held?.('handbrake') && sp > 7) slip = Math.max(slip, 0.6);
+    }
+    const s = this._slip = damp(this._slip || 0, slip, slip > (this._slip || 0) ? 16 : 9, dt), dry = (1 - 0.75 * wet) * (1 - soft), k = s * clamp(0.35 + sp / 16, 0.35, 1), ch = v?.absOn ? 0.55 + 0.45 * Math.sign(Math.sin(t * 69)) : 1, wob = Math.sin(t * 31) * 26 + Math.sin(t * 47.3) * 19;
+    this._setP(T.sqG.gain, on * k * k * dry * 0.075 * ch, t, 0.03); this._setP(T.sq.frequency, clamp(560 + 260 * s + sp * 5 - 90 * (big - 1) + wob, 260, 1200), t, 0.03); this._setP(this.screech.g.gain, on * k * (0.16 * dry + 0.05) * ch, t, 0.05); this._setP(this.screech.b1.frequency, 1700 + sp * 12, t, 0.1);
+    if (v?.flat && on && sp > 1 && (this._flatT = (this._flatT || 0) - dt) <= 0) { this._flatT = clamp(2.1 / sp, 0.07, 0.6); this._play('flap', { volume: clamp(0.3 + sp / 25, 0.3, 0.9) }, true); }
+    // a hull: water running along it, and slapping it when it is still
+    const ws = wash ? Math.abs(Number(wash.speed) || 0) : 0; this._setP(T.washG.gain, wash && playing ? 0.05 + 0.3 * smoothstep(1, 22, ws) : 0, t, 0.2); this._setP(T.washLP.frequency, 420 + ws * 90, t, 0.2);
+    if (wash && playing && (this._slapT = (this._slapT ?? 1) - dt) <= 0) { this._slapT = ws > 6 ? 0.35 + Math.random() * 0.8 : 1.4 + Math.random() * 2; this._play('hull', { volume: ws > 6 ? 0.4 + ws / 45 : 0.28 }, true); }
+    // coupling and drawbar: every tug and every wag
+    const tr = v?.trailer; if (tr && playing) {
+      const a = v.ctrl?.accel || 0, b = v.ctrl?.brake || 0, tug = Math.abs(a - b - (this._tug ?? 0)); this._tug = damp(this._tug ?? 0, a - b, 5, dt); this._hitT = (this._hitT ?? 1) - dt * (0.15 + smoothstep(1, 22, sp) * (1 + 1.6 * soft) + Math.abs(tr.sway || 0) * 10);
+      if (sp > 0.8 && (this._hitT <= 0 || tug > 0.7 && t - (this._hitP ?? -9) > 0.7)) { this._hitT = 0.45 + Math.random() * 1.3; this._hitP = t; this._play('rattle', { position: tr.position, volume: clamp(0.3 + sp / 40 + tug * 0.4, 0.3, 0.95) }, true); }
     }
   }
 
-  _updateEngine(dt, v, playing) {
-    const E = this.engine, P = E.P, c = this.ctx, t = c.currentTime;
-    const drive = playing ? (this.G.input?.drive?.() || { throttle: 0, steer: 0 }) : { throttle: 0, steer: 0 };
-    const spd = Number(v.speed) || 0, aspd = Math.abs(spd);
-    const vmax = v.maxSpeed || v.topSpeed || P.vmax;
-    const sf = clamp(aspd / vmax, 0, 1.05);
-    let load = 0;
-    if (spd >= -0.3) load = Math.max(0, drive.throttle); else load = Math.max(0, -drive.throttle);
-    if (v.wrecked || (v.health !== undefined && v.health <= 0)) { this._engineStop(); return; }
-    // gearbox
-    let g = E.gear;
-    const reverse = spd < -0.5;
-    if (reverse) g = 0;
-    else {
-      if (g < 4 && sf > GEAR_TOPS[g] * 0.97) { g++; E.shiftT = 0.17; if (load > 0.5 && P.turbo) this.noise(this.engineBus, t + 0.02, { dur: 0.22, a: 0.01, peak: 0.08, filt: { type: 'highpass', f: 3000 } }); }
-      else if (g > 0 && sf < GEAR_TOPS[g - 1] * 0.82) { g--; if (load < 0.3) E.shiftT = -0.12; }
-    }
-    E.gear = g;
-    const lo = g === 0 ? 0 : GEAR_TOPS[g - 1] * 0.52;
-    let rf = clamp((sf - lo) / (GEAR_TOPS[g] - lo), 0, 1);
-    if (reverse) rf = clamp(aspd / 9, 0, 1);
-    // clutch slip / free revving at standstill
-    const slip = 1 - smoothstep(0.02, 0.1, sf);
-    rf = Math.max(rf, load * 0.55 * slip);
-    if (E.shiftT > 0) { rf *= 0.72; E.shiftT -= dt; }
-    else if (E.shiftT < 0) { rf = Math.min(1, rf + 0.18); E.shiftT += dt; if (E.shiftT > 0) E.shiftT = 0; }
-    // limiter bounce at the top of the last gear
-    if (g === 4 && rf > 0.98 && load > 0.5) rf -= Math.random() * 0.04;
-    const target = P.idle + (P.max - P.idle) * Math.pow(rf, 0.9);
-    if (E.startT > 0) { E.startT -= dt; E.rpm = lerp(E.rpm, P.idle * 1.35, 1 - Math.exp(-6 * dt)); }
-    else E.rpm = damp(E.rpm, target, E.shiftT > 0 ? 20 : 9, dt);
-    const rpmF = (E.rpm - P.idle) / (P.max - P.idle);
-    const f = (E.rpm / 30) * P.mult;
-    const tc = 0.03;
-    E.o1.frequency.setTargetAtTime(f, t, tc);
-    E.o2.frequency.setTargetAtTime(f * 2, t, tc);
-    E.o3.frequency.setTargetAtTime(f * 0.5, t, tc);
-    E.lfo.frequency.setTargetAtTime(f * (P.lope > 0.2 ? 0.25 : 0.5), t, tc);
-    E.o4.frequency.setTargetAtTime(reverse ? 600 + aspd * 90 : f * 6.5, t, tc);
-    E.g4.gain.setTargetAtTime(reverse ? 0.05 : 0.012 * sf * load, t, 0.05);
-    E.lp.frequency.setTargetAtTime(P.cut + 950 * rpmF + 1700 * load + (P.turbo ? 500 * rpmF : 0), t, 0.04);
-    E.nbp.frequency.setTargetAtTime(180 + f * 3, t, 0.05);
-    E.ng.gain.setTargetAtTime(0.04 + 0.1 * load, t, 0.05);
-    const dip = E.shiftT > 0 ? 0.5 : 1;
-    const damaged = v.health !== undefined && v.health < 300 ? (Math.random() < 0.08 ? 0.35 : 1) : 1;
-    const vol = (0.13 + 0.11 * load + 0.07 * rpmF) * P.gain * dip * damaged * (E.startT > 0 ? 0.6 : 1);
-    E.out.gain.setTargetAtTime(vol, t, E.shiftT > 0 ? 0.015 : 0.05);
-    // lift-off backfire
-    if (this._prevThr > 0.6 && drive.throttle <= 0.05 && rpmF > 0.55 && Math.random() < 0.55) this._backfire(t + 0.05, 1 + Math.floor(Math.random() * 3));
-    if (v.health !== undefined && v.health < 250 && Math.random() < dt * 0.6) this._backfire(t, 1);
-    this._prevThr = drive.throttle;
-    this.debugEngine = { rpm: Math.round(E.rpm), gear: reverse ? 'R' : g + 1 };
-    return drive;
+  // ---------------------------------------------------------------------------
+  // places: the island, the harbour, the cave; and sounds that last (a shower, a fire, a lift)
+  // ---------------------------------------------------------------------------
+  // How near the sea is and where, by asking the ground around him. Slow and cheap: sixteen questions at a time
+  _shore(px, pz) {
+    const W = this.G.world, H = this._sea, a0 = H.i++ % 2 ? 0.39 : 0; if (!W?.isWater) return; if (H.i % 2) { H.nd = 1e9; H.sx = H.sz = 0; }
+    for (let k = 0; k < 8; k++) { const a = a0 + k * 0.7854, c = Math.cos(a), s = Math.sin(a); for (const r of SHORE) if (W.isWater(px + c * r, pz + s * r)) { const w = 1 / r; H.sx += c * w; H.sz += s * w; if (r < H.nd) H.nd = r; break; } }
+    if (!(H.i % 2)) { H.d = H.nd; const l = Math.hypot(H.sx, H.sz) || 1; H.x = H.sx / l; H.z = H.sz / l; }
   }
+  _buildIsland() { // cicadas: two trees full of them, each with its own tooth and its own patience
+    const c = this.ctx, out = this._gain(0), I = this.cicadas = { g: out, on: false };
+    for (const [f, rate, slow, pan] of [[5200, 118, 0.21, -0.6], [6300, 143, 0.13, 0.55]]) {
+      const n = this._loopNoise('white', 0.9), b = this._filter('bandpass', f, 5), a = this._gain(0.5), s = this._gain(0.62), p = c.createStereoPanner(); p.pan.value = pan;
+      this._lfo('sawtooth', rate, 0.5, a.gain); this._lfo('sine', slow, 0.36, s.gain); n.connect(b); b.connect(a); a.connect(s); s.connect(p); p.connect(out);
+    }
+    return I;
+  }
+  _updateIsland(dt, t, night, out, px, pz, alt) {
+    const G = this.G, W = G.world, P = W?.places, L = this._lis, H = this._sea, isl = px > 640 && px < 1010 && pz > 285 && pz < 575; this._isl = isl;
+    if ((this._shT = (this._shT || 0) - dt) <= 0) { this._shT = 0.3; if (px > 300) this._shore(px, pz); else H.d = 1e9; }
+    H.k = damp(H.k, isl ? Math.exp(-Math.max(0, H.d - 6) / 38) : 0, 1.6, dt);
+    // cicadas: midday, warm, dry; never by the water's edge
+    const h = G.time?.hour ?? 12, rain = G.gfx?.weather?.rain || 0, green = isl ? 1 : W?.surfaceAt && this._surfHere === 5 ? 0.45 : 0, heat = smoothstep(9.2, 11.5, h) * (1 - smoothstep(18.6, 20.2, h)) * (1 - rain) * (1 - night), want = out * green * heat * (1 - 0.65 * H.k) * alt;
+    if ((this._shK = (this._shK || 0) - dt) <= 0) { this._shK = 0.8; this._surfHere = W?.surfaceAt ? W.surfaceAt(px, pz) : 0; }
+    let I = this.cicadas; if (!I && want > 0.02) I = this._buildIsland();
+    if (I) { if (want > 0.01 && !I.on) { I.on = true; I.g.connect(this.ambBus); } this._setP(I.g.gain, want * 0.15, t, 1.2); if (want > 0.01) I.off = 0; else if (I.on && (I.off = (I.off || 0) + dt) > 7) { I.on = false; I.g.disconnect(); } }
+    if (!out || !P) return;
+    const A = this._ambT, r = this.rng, at = this._ap || (this._ap = { x: 0, y: 0, z: 0 }), put = (x, y, z) => { at.x = x; at.y = y; at.z = z; return at; }, wind = 0.55 + 0.45 * Math.sin(t * 0.11) + (rain > 0.2 ? 0.5 : 0);
+    // halyards against the masts: the wind counts them
+    if ((A.mast = (A.mast ?? 2) - dt) <= 0) { A.mast = (1.1 + r() * 2.6) / Math.max(0.4, wind); const q = P.puertoIsla, b = isl && q ? q : HARBOUR; if (Math.hypot(b.x - px, b.z - pz) < 85) this._play('halyard', { position: put(b.x + (r() - 0.5) * 26, 5, b.z + (r() - 0.5) * 20), volume: 0.35 + 0.4 * wind, pitch: 0.85 + r() * 0.35 }, true); }
+    // waves that go into the cave and find no way out
+    const C = isl && P.cueva; if (C && (A.cave = (A.cave ?? 3) - dt) <= 0) { A.cave = 5.5 + r() * 4; const d = Math.hypot(C.x - px, C.z - pz); if (d < 60) { this._play('cave', { position: put(C.x, 1, C.z), volume: 0.9 }, true); if (d < 26) this._play('drip', { position: put(C.x + (r() - 0.5) * 9, 4, C.z + (r() - 0.5) * 9), volume: 0.5, delay: 1 + r() * 2 }, true); } }
+    if (isl && night > 0.6 && (A.owl = (A.owl ?? 5) - dt) <= 0) { A.owl = 2.7 + (r() < 0.12 ? 25 * r() : 0); if (!this._owlAt || Math.hypot(this._owlAt.x - px, this._owlAt.z - pz) > 80) { const a = r() * 6.283; this._owlAt = { x: px + Math.cos(a) * 42, y: 8, z: pz + Math.sin(a) * 42 }; } this._play('owl', { position: this._owlAt, volume: 0.5 }, true); }
+    // the church gives the hour, whoever is listening
+    const hh = Math.floor(h); if (this._bellH !== undefined && hh !== this._bellH && (hh === (this._bellH + 1) % 24) && isl && P.pueblo) this._bells = { n: hh % 12 || 12, t: 0 }; this._bellH = hh;
+    const K = this._bells; if (K && (K.t -= dt) <= 0) { K.t = 1.75; if (--K.n < 0) this._bells = null; else this._play('campana', { position: put(P.pueblo.x, (P.pueblo.y || 14) + 14, P.pueblo.z), volume: 0.9 }, true); }
+  }
+
+  /**
+   * A sound that lasts, under a name of its own: loop('ducha', 'shower', { x, y, z, level, range, secs }). Call it again to move it or change it;
+   * endLoop('ducha') stops it. Without a position it is all around him. kinds: fire, shower, tap, fry, boil, wash, lift, bench, fan, heater, pump, welder, sand.
+   */
+  loop(id, kind, o = {}) {
+    if (!this.ctx || !this._live()) return false; const M = this._loops; let q = M.get(id), t = this.ctx.currentTime;
+    if (!q || q.kind !== kind) {
+      const D = LOOPS[kind]; if (!D) return false; if (q) this.endLoop(id, 0.1); const c = this.ctx; q = { kind, src: [], out: this._gain(0), lp: this._filter('lowpass', 16000, 0.4), pan: c.createStereoPanner(), send: this._gain(0), t0: t, bus: null };
+      const add = (s) => { q.src.push(s); return s; }; D.build(this, q.out, add); q.out.connect(q.lp); q.lp.connect(q.pan); q.lvl = D.lvl; q.ref = D.ref || 4; q.tick = D.tick; M.set(id, q);
+    }
+    q.x = o.x ?? o.position?.x; q.y = o.y ?? o.position?.y ?? 1; q.z = o.z ?? o.position?.z; q.level = o.level ?? 1; q.range = o.range || 60; q.end = o.secs ? t + o.secs : Infinity; this._loopPlace(q, t); return true;
+  }
+  endLoop(id, fade = 0.35) { const q = this._loops.get(id); if (!q) return; this._loops.delete(id); const t = this.ctx.currentTime; q.out.gain.cancelScheduledValues(t); q.out.gain.setTargetAtTime(0, t, fade / 3); for (const s of q.src) { try { s.stop(t + fade * 2 + 0.1); } catch (e) {} } this._later(() => { try { q.pan.disconnect(); q.send.disconnect(); for (const s of q.src) s.disconnect(); } catch (e) {} }, fade * 2 + 0.4); }
+  _loopPlace(q, t) {
+    const space = !!this.G.world?.space, room = space && (q.x === undefined || q.y > 500), bus = room || q.x === undefined ? 'in' : 'out';
+    if (bus !== q.bus) { q.bus = bus; q.pan.disconnect(); q.pan.connect(bus === 'in' ? this.fxBus : this.sfxBus); q.pan.connect(q.send); q.send.disconnect(); q.send.connect(room ? this.roomVerbIn : this.verbIn); }
+    let g = 1, pan = 0, lp = 16000; if (q.x !== undefined) { const S = this._spatial(q.x, q.y, q.z, q.ref, q.range); g = S.gain; pan = S.pan; lp = S.lp || 16000; } this._setP(q.out.gain, q.lvl * q.level * g, t, t - q.t0 < 0.05 ? 0.12 : 0.1); this._setP(q.pan.pan, pan, t, 0.08); this._setP(q.lp.frequency, lp, t, 0.1); this._setP(q.send.gain, room ? 0.5 : 0.08, t, 0.2);
+  }
+  _updateLoops(dt, t) { for (const [id, q] of this._loops) { if (t > q.end) { this.endLoop(id); continue; } this._loopPlace(q, t); q.tick?.(this, q, dt, t); } }
 
   // ---------------------------------------------------------------------------
   // per-frame update
@@ -1775,31 +2210,12 @@ export class Audio {
     // ---- vehicle sounds ----
     const inCar = !!veh;
     let speed = 0;
+    this._updateMotors(dt, t, veh, phase);
+    this._updateTyres(dt, t, veh, playing);
+    if (this._lids.length) this._updateLids();
+    if (this._loops.size) this._updateLoops(dt, t);
     if (veh) {
       speed = Math.abs(Number(veh.speed) || 0);
-      if (!this.engine && !veh.air && !veh.wrecked && !(veh.health <= 0) && phase !== 'title') this._engineStart(veh);
-      let drive = null;
-      if (this.engine) drive = this._updateEngine(dt, veh, playing);
-      // tyres
-      let slip = 0;
-      const vel = veh.air || veh.boat ? null : veh.velocity;
-      if (vel && speed > 5) {
-        const vl = Math.hypot(vel.x, vel.z);
-        if (vl > 4) {
-          const h = veh.heading || 0;
-          const lat = Math.abs((vel.x * Math.cos(h) - vel.z * Math.sin(h)) / vl);
-          slip = smoothstep(0.18, 0.55, lat);
-        }
-      }
-      const hb = playing && !veh.air && !veh.boat && G.input?.held?.('handbrake');
-      if (hb && speed > 7) slip = Math.max(slip, 0.65);
-      const thr = drive?.throttle ?? 0;
-      if (playing && !veh.air && thr < -0.5 && (Number(veh.speed) || 0) > 14) slip = Math.max(slip, 0.45);
-      if (playing && thr > 0.8 && speed < 4 && this.engine && this.engine.P.vmax > 45) slip = Math.max(slip, 0.25 * (1 - speed / 4));
-      if (veh.drifting || veh.drift) slip = Math.max(slip, 0.7);
-      const scr = slip * clamp(speed / 14, 0.3, 1) * 0.3;
-      this._setP(this.screech.g.gain, phase === 'playing' ? scr : 0, t, 0.06);
-      this._setP(this.screech.b1.frequency, 1700 + speed * 12, t, 0.1);
       // horn
       const hornHeld = playing && !veh.air && !G.player?.passenger && G.input?.held?.('horn');
       if (hornHeld !== this._hornOn) { this._hornOn = hornHeld; this._setP(this.horn.g.gain, hornHeld ? 0.11 : 0, t, 0.012, true); }
@@ -1808,8 +2224,6 @@ export class Audio {
       if (playing && !veh.air && dv > 5 && t - this._lastCrash > 0.4) this._play('crash', { volume: clamp(dv / 15, 0.3, 1), position: veh.position }, true);
       this._prevSpeed = speed;
     } else {
-      if (this.engine) this._engineStop();
-      this._setP(this.screech.g.gain, 0, t, 0.05);
       if (this._hornOn) { this._hornOn = false; this._setP(this.horn.g.gain, 0, t, 0.02, true); }
       this._prevSpeed = 0;
       // on-foot speed for wind
@@ -1825,9 +2239,8 @@ export class Audio {
     // ---- aircraft ----
     this._updateAir(dt, t, veh, phase);
 
-    // ---- sirens & traffic engines ----
+    // ---- sirens ----
     this._updateSirens(t, veh);
-    this._updateTraffic(t, veh);
 
     // ---- ambience ----
     const hour = G.time?.hour ?? 12;
@@ -1835,15 +2248,17 @@ export class Audio {
     this._night = damp(this._night, nightTarget, 0.5, dt);
     const night = this._night;
     const px = G.player?.position?.x ?? L.px, pz = G.player?.position?.z ?? L.pz;
-    const beach = smoothstep(360, 445, px);
+    const beach = smoothstep(360, 445, px);                      // the coast of the city; the island asks its own ground (_updateIsland)
     const urban = 1 - smoothstep(380, 480, px);
     const alt = 1 - smoothstep(14, 130, L.oy), ambOn = (phase === 'title' ? 0.7 : 1) * alt; // the city falls away with height
     this._setP(this.ambFilter.frequency, this._inCabin ? 700 : inCar ? 1500 : 18000, t, 0.3);
     this._setP(this.city.g.gain, (0.11 * (1 - night) + 0.05 * night) * urban * ambOn, t, 0.5);
-    this._setP(this.crickets.g.gain, night * 0.045 * (1 - beach * 0.6) * ambOn * alt * alt, t, 0.8);
-    this._setP(this.waves.g.gain, beach * 0.5 * ambOn, t, 0.5);
-    // ocean is to the east (+x): pan waves by camera orientation
-    this._setP(this.waves.pan.pan, clamp(L.rx * 0.8, -0.8, 0.8), t, 0.2);
+    this._updateIsland(dt, t, night, phase === 'playing' && !space ? 1 : 0, px, pz, alt);
+    const isl = this._isl, sea = this._sea;
+    this._setP(this.crickets.g.gain, night * 0.045 * (1 - (isl ? sea.k : beach) * 0.6) * ambOn * alt * alt, t, 0.8);
+    this._setP(this.waves.g.gain, (isl ? 0.06 + 0.5 * sea.k : beach * 0.5) * ambOn, t, 0.5);
+    // the ocean is to the east of the city (+x); round the island it is wherever the ground says: pan the waves by where the camera looks
+    this._setP(this.waves.pan.pan, clamp((isl ? L.rx * sea.x + L.rz * sea.z : L.rx) * 0.8, -0.8, 0.8), t, 0.2);
     const rain = clamp(G.gfx?.weather?.rain || 0, 0, 1);
     this._setP(this.rain.g.gain, rain * 0.16, t, 0.6);
     this._setP(this.rain.roof.gain, inCar && !space ? rain * 0.03 : 0, t, 0.4);
@@ -1940,41 +2355,7 @@ export class Audio {
     }
   }
 
-  _updateTraffic(t, playerVeh) {
-    const list = this.G.vehicles?.list;
-    const L = this._lis;
-    let a = null, b = null, da = 1e9, db = 1e9;
-    if (Array.isArray(list)) {
-      for (const v of list) {
-        if (!v || v === playerVeh || v.air || v.wrecked || !v.position || !v.driver) continue;
-        const dx = v.position.x - L.px, dz = v.position.z - L.pz;
-        const d = dx * dx + dz * dz;
-        if (d > 38 * 38) continue;
-        if (d < da) { b = a; db = da; a = v; da = d; } else if (d < db) { b = v; db = d; }
-      }
-    }
-    const pick = [a, b];
-    if (this.traffic[0].v === b || this.traffic[1].v === a) { pick[0] = b; pick[1] = a; }
-    for (let k = 0; k < 2; k++) {
-      const T = this.traffic[k], v = pick[k];
-      T.v = v;
-      if (!v || this.G.state.phase === 'title') { this._setP(T.g.gain, 0, t, 0.2); continue; }
-      const sp = this._spatial(v.position.x, 0.8, v.position.z, 5, 40);
-      const s = Math.abs(Number(v.speed) || 0);
-      const P = ENGINE_PROFILES[v.type] || ENGINE_PROFILES.sedan;
-      const sf = clamp(s / P.vmax, 0, 1);
-      let g = 0; while (g < 4 && sf > GEAR_TOPS[g]) g++;
-      const lo = g === 0 ? 0 : GEAR_TOPS[g - 1] * 0.52;
-      const rf = clamp((sf - lo) / (GEAR_TOPS[g] - lo), 0, 1);
-      const f = ((P.idle + (P.max - P.idle) * rf * 0.8) / 30) * P.mult;
-      this._setP(T.o1.frequency, f, t, 0.08);
-      this._setP(T.o2.frequency, f * 0.5, t, 0.08);
-      this._setP(T.lp.frequency, 300 + rf * 700 + (P.diesel ? 0 : 200), t, 0.1);
-      this._setP(T.g.gain, 0.12 * sp.gain * (0.35 + 0.65 * clamp(s / 12, 0, 1)) * P.gain, t, 0.12);
-      this._setP(T.p.pan, sp.pan, t, 0.08);
-    }
-  }
-
+  // passing things of the city and the coast, at random
   _ambientEvents(dt, night, beach, urban, inCar) {
     const A = this._ambT, phase = this.G.state.phase;
     if (phase !== 'playing' && phase !== 'title') return;
@@ -1989,12 +2370,12 @@ export class Audio {
     A.bird -= dt;
     if (A.bird <= 0) {
       A.bird = 2.5 + r() * 7;
-      if (night < 0.5 && !inCar) this._play('bird', { position: far(12, 40), volume: 0.5 * (1 - night) * urban }, true);
+      if (night < 0.5 && !inCar) this._play('bird', { position: far(12, 40), volume: 0.5 * (1 - night) * Math.max(urban, this._isl ? 1 - 0.7 * this._sea.k : 0) }, true);
     }
     A.gull -= dt;
     if (A.gull <= 0) {
       A.gull = 4 + r() * 9;
-      if (beach > 0.2 && night < 0.6) this._play('gull', { position: far(15, 60), volume: 0.6 * beach * inside }, true);
+      if (beach > 0.2 && night < 0.6 && !(this._isl && this._sea.k < 0.15)) this._play('gull', { position: far(15, 60), volume: 0.6 * (this._isl ? this._sea.k : beach) * inside }, true);
     }
     A.siren -= dt;
     if (A.siren <= 0) {
@@ -2219,7 +2600,7 @@ export class Audio {
       }
       V.update(dt, t, near, v === own && this.G.cameraRig?.airView === 2, S, dop);
     }
-    // stall horn, only in Telmo's aircraft
+    // stall horn, only in Gael's aircraft
     const st = !!own?.air?.stalled && !own.air.onGround && phase === 'playing';
     this._stallT = st ? 0.25 : (this._stallT || 0) - dt;
     this._setP(this.stall.gain, this._stallT > 0 ? 0.07 : 0, t, 0.015);
@@ -2308,13 +2689,20 @@ export class Audio {
       const S = this._spatial(v.x, v.y, v.z, v.ref, v.range), g = S.gain * v.level;
       if (g > bg) { bg = g; bv = v; W.pan = S.pan; W.lp = Math.min(v.lp, S.lp || 20000); }
     }
-    if (!bv) return null;
+    if (!bv) return this._isleM.on > 0 ? Object.assign(W, { id: 'islacandela', key: 'isla' + this._isleM.n, level: 0.52, restart: true, fade: 1.6 }) : null;
     const isClub = bv === V;
     W.id = isClub ? this.clubTrack : bv.track; W.key = isClub || W.id === this.clubTrack ? 'club' + this._clubN : 'v' + W.id; W.level = bg; W.sync = isClub; W.restart = isClub && this._clubN > 0; W.shelf = isClub ? 5 : 2; W.fade = 0.4;
     return W;
   }
 
+  // Isla Candela has a tune of its own. It comes when he is walking about with nothing to do, plays once and lets the cicadas speak
+  _isleTune(dt, space, phase) {
+    const I = this._isleM, G = this.G; if (phase !== 'playing') return; const free = this._isl && !space && !this.radioActive && !this._score && !G.missions?.run && !G.missions?.side && !G.state.uiOpen && !(G.police?.wanted > 0) && this._lis.py < 60;
+    if (I.on > 0) { I.on = free ? I.on - dt : Math.min(I.on - dt, 0); if (I.on <= 0) I.t = free ? 200 + this.rng() * 160 : 70 + this.rng() * 40; } else if (free && (I.t -= dt) <= 0) { I.n++; I.on = ISLE_SECS; }
+  }
+
   _updateMusic(dt, t, space, phase, music, veh) {
+    this._isleTune(dt, space, phase);
     const M = this._mus, club = this.G.club, W = this._wantMusic(space, phase);
     if (W && !this._track(W.id)) return;
     const key = W ? W.key : null, spbOf = (st) => st.stepDur * 4;
@@ -2453,6 +2841,11 @@ const SFX_META = {
   clunk: { vol: 1.0, ref: 4, max: 60, wet: 0.05, jitter: 0.05 },
   danceHit: { vol: 1.1, ref: 4, max: 60, wet: 0.05, jitter: 0.05 },
   danceMiss: { vol: 1.1, ref: 4, max: 60, wet: 0.05, jitter: 0.05 },
+  shift: { vol: 0.9, ref: 3, max: 30, wet: 0, jitter: 0.05 }, evOn: { vol: 0.6, ref: 4, max: 40, wet: 0.03, jitter: 0 }, airbrake: { vol: 0.7, ref: 7, max: 110, wet: 0.1, jitter: 0.06 },
+  bump: { vol: 0.8, ref: 5, max: 60, wet: 0, jitter: 0.08 }, flap: { vol: 0.9, ref: 5, max: 50, wet: 0, jitter: 0.08 }, hull: { vol: 0.8, ref: 5, max: 60, wet: 0, jitter: 0.12 }, stall: { vol: 1, ref: 5, max: 50, wet: 0.02, jitter: 0.04 },
+  hoodOpen: { vol: 1.1, ref: 4, max: 45, wet: 0.03, jitter: 0.04 }, hoodSlam: { vol: 1.1, ref: 5, max: 70, wet: 0.08, jitter: 0.04 }, hitch: { vol: 1.1, ref: 5, max: 70, wet: 0.05, jitter: 0.03 }, unhitch: { vol: 1.1, ref: 5, max: 70, wet: 0.05, jitter: 0.03 },
+  rattle: { vol: 0.8, ref: 7, max: 50, wet: 0.02, jitter: 0.12 }, tooth: { vol: 1, ref: 5, max: 50, wet: 0.08, jitter: 0.02 }, halyard: { vol: 0.5, ref: 14, max: 130, wet: 0.06, jitter: 0.03 }, owl: { vol: 0.45, ref: 16, max: 160, wet: 0.35, jitter: 0.01 },
+  campana: { vol: 0.6, ref: 45, max: 420, wet: 0.4, jitter: 0 }, cave: { vol: 0.75, ref: 11, max: 70, wet: 0.7, jitter: 0.08 }, drip: { vol: 0.6, ref: 4, max: 40, wet: 0.5, jitter: 0.08 }, hoist: { vol: 0.9, ref: 5, max: 60, wet: 0.08, jitter: 0.02 },
 };
 
 const gunCore = (A, o, t, p, s) => {
@@ -2503,6 +2896,34 @@ const SFX = {
   airgun: (A, o, t, p) => { let e = t; for (let r = 0; r < 2; r++) for (let k = 0; k < 16; k++) { const tt = t + r * 0.75 + k * 0.031; e = Math.max(e, A.noise(o, tt, { type: 'pink', dur: 0.02, peak: 0.8, filt: { type: 'bandpass', f: 1300 * p, Q: 1.2 } })); A.tone(o, tt, { type: 'sawtooth', f: 165 * p, dur: 0.02, peak: 0.16 }); } return e; },
   needle: (A, o, t, p) => { const d = 0.8 + Math.random() * 2; A.noise(o, t, { dur: 0.05, a: 0.03, hold: d, peak: 0.06, filt: { type: 'bandpass', f: 3000, Q: 2 } }); return A.tone(o, t, { type: 'sawtooth', f: 112 * p, f2: 118 * p, a: 0.04, hold: d, dur: 0.06, peak: 0.3, filt: { type: 'bandpass', f: 1500, Q: 1.1 } }); },
   hanger: (A, o, t, p) => { let e = t; for (let k = 0; k < 3; k++) e = Math.max(e, A.tone(o, t + k * 0.05 + Math.random() * 0.02, { type: 'triangle', f: (3400 + Math.random() * 900) * p, dur: 0.08, peak: 0.16 })); return Math.max(e, A.noise(o, t, { dur: 0.2, a: 0.08, peak: 0.25, filt: { type: 'bandpass', f: 4200, Q: 1.4 } })); },
+  // ---- v4: cars, workshop, island --------------------------------------------
+  shift: (A, o, t, p) => { A.noise(o, t, { dur: 0.018, peak: 0.55, filt: { type: 'bandpass', f: 1700 * p, Q: 2 } }); A.tone(o, t, { type: 'triangle', f: 280 * p, f2: 170, dur: 0.04, peak: 0.35 }); return A.noise(o, t + 0.07, { dur: 0.03, peak: 0.75, filt: { type: 'bandpass', f: 1150 * p, Q: 1.6 } }); },
+  evOn: (A, o, t, p) => { [[0, 74, 0.5], [0.11, 81, 0.9]].forEach(([d, m, l]) => { A.tone(o, t + d, { f: mtof(m) * p, a: 0.01, dur: l, peak: 0.3 }); A.tone(o, t + d, { f: mtof(m) * 2.005 * p, a: 0.01, dur: l * 0.6, peak: 0.08 }); }); return A.noise(o, t, { dur: 0.03, peak: 0.4, filt: { type: 'lowpass', f: 700 } }); },
+  airbrake: (A, o, t, p) => { A.noise(o, t, { dur: 0.05, peak: 0.6, filt: { type: 'bandpass', f: 900, Q: 0.8 } }); return A.noise(o, t + 0.02, { dur: 0.75, a: 0.01, peak: 0.55, filt: { type: 'bandpass', f: 3900 * p, f2: 2300, glide: 0.6, Q: 0.7 }, filt2: { type: 'highpass', f: 900 } }); },
+  bump: (A, o, t, p) => { A.noise(o, t, { type: 'brown', dur: 0.09, peak: 0.9, filt: { type: 'lowpass', f: 330 * p } }); A.noise(o, t + 0.015, { dur: 0.04, peak: 0.12, filt: { type: 'bandpass', f: 2100, Q: 1.5 } }); return A.tone(o, t, { f: 92 * p, f2: 44, dur: 0.13, peak: 0.9 }); },
+  flap: (A, o, t, p) => { A.noise(o, t, { dur: 0.05, peak: 0.5, filt: { type: 'bandpass', f: 520 * p, Q: 0.9 } }); return A.tone(o, t, { f: 120 * p, f2: 60, dur: 0.07, peak: 0.6 }); },
+  hull: (A, o, t, p) => { A.noise(o, t, { type: 'brown', dur: 0.2, a: 0.006, peak: 0.9, filt: { type: 'lowpass', f: 420 * p } }); return A.noise(o, t + 0.03, { type: 'pink', dur: 0.45, a: 0.05, peak: 0.35, filt: { type: 'bandpass', f: 1500 * p, f2: 600, glide: 0.4, Q: 0.7 } }); },
+  // the catch, two dry hinges, and the stay finding its hole
+  hoodOpen: (A, o, t, p) => { A.noise(o, t, { dur: 0.02, peak: 0.7, filt: { type: 'bandpass', f: 1500 * p, Q: 1.8 } }); A.tone(o, t, { type: 'triangle', f: 520 * p, f2: 380, dur: 0.05, peak: 0.3 }); for (let k = 0; k < 7; k++) A.tone(o, t + 0.16 + k * 0.055, { type: 'sawtooth', f: (330 + k * 24) * p, f2: (350 + k * 26) * p, a: 0.012, dur: 0.05, peak: 0.13 * Math.sin(Math.PI * (k + 1) / 8), filt: { type: 'bandpass', f: 1300, Q: 5 } }); A.noise(o, t + 0.78, { dur: 0.02, peak: 0.4, filt: { type: 'bandpass', f: 2900, Q: 3 } }); return A.tone(o, t + 0.78, { type: 'triangle', f: 1480 * p, dur: 0.16, peak: 0.12 }); },
+  // sheet steel coming home on its rubbers
+  hoodSlam: (A, o, t, p) => { let e = A.tone(o, t, { f: 104 * p, f2: 48, dur: 0.2, peak: 1 }); A.noise(o, t, { dur: 0.05, peak: 0.6, filt: { type: 'bandpass', f: 1300, Q: 0.8 } }); for (const [f, d, k] of [[186, 0.34, 0.26], [297, 0.26, 0.18], [441, 0.2, 0.12], [688, 0.14, 0.08]]) e = Math.max(e, A.tone(o, t + 0.004, { type: 'triangle', f: f * p, f2: f * 0.97 * p, dur: d, peak: k })); A.noise(o, t + 0.045, { dur: 0.02, peak: 0.35, filt: { type: 'bandpass', f: 2400, Q: 2.5 } }); return e; },
+  hitch: (A, o, t, p) => { let e = SFX.clank(A, o, t, 0.62 * p); A.tone(o, t, { f: 88, f2: 46, dur: 0.18, peak: 0.9 }); for (let k = 0; k < 5; k++) A.tone(o, t + 0.2 + k * 0.045 + Math.random() * 0.02, { type: 'triangle', f: 2100 + Math.random() * 1500, dur: 0.06, peak: 0.08 }); A.noise(o, t + 0.46, { dur: 0.02, peak: 0.6, filt: { type: 'bandpass', f: 1900, Q: 2 } }); for (let k = 0; k < 6; k++) e = Math.max(e, A.noise(o, t + 0.62 + k * 0.11, { dur: 0.02, peak: 0.28, filt: { type: 'bandpass', f: 2500 * p, Q: 3 } })); return e; },
+  unhitch: (A, o, t, p) => { for (let k = 0; k < 6; k++) A.noise(o, t + k * 0.1, { dur: 0.02, peak: 0.28, filt: { type: 'bandpass', f: 2700 * p, Q: 3 } }); A.noise(o, t + 0.64, { dur: 0.03, peak: 0.7, filt: { type: 'bandpass', f: 1500, Q: 1.6 } }); for (let k = 0; k < 5; k++) A.tone(o, t + 0.7 + k * 0.05, { type: 'triangle', f: 2000 + Math.random() * 1400, dur: 0.06, peak: 0.08 }); return SFX.clank(A, o, t + 0.8, 0.7 * p); },
+  rattle: (A, o, t, p) => { let e = t; const n = 1 + (Math.random() * 3 | 0); for (let k = 0; k < n; k++) { const tt = t + k * (0.05 + Math.random() * 0.05), f = (520 + Math.random() * 380) * p; for (const [r, g] of [[1, 0.24], [2.31, 0.13], [3.87, 0.07]]) e = Math.max(e, A.tone(o, tt, { type: 'triangle', f: f * r, a: 0.001, dur: 0.09, peak: g })); A.noise(o, tt, { dur: 0.018, peak: 0.45, filt: { type: 'bandpass', f: 1800, Q: 1.3 } }); } A.tone(o, t, { f: 96, f2: 60, dur: 0.08, peak: 0.4 }); return e; },
+  tooth: (A, o, t, p) => { A.tone(o, t, { type: 'triangle', f: 760 * p, dur: 0.05, peak: 0.22 }); return A.noise(o, t, { dur: 0.022, peak: 0.7, filt: { type: 'bandpass', f: 1650 * p, Q: 1.8 } }); },
+  hiss: (A, o, t, p) => A.noise(o, t, { dur: 0.9, a: 0.02, peak: 0.4, filt: { type: 'bandpass', f: 4300 * p, f2: 2600, glide: 0.8, Q: 0.6 } }),
+  // a chain hoist with an engine on the end of it
+  hoist: (A, o, t, p) => { let e = t; for (let k = 0; k < 22; k++) { const tt = t + k * 0.085; e = Math.max(e, A.noise(o, tt, { dur: 0.02, peak: 0.4, filt: { type: 'bandpass', f: (k % 2 ? 2300 : 1900) * p, Q: 2.4 } })); A.tone(o, tt, { type: 'triangle', f: 940 * p, dur: 0.03, peak: 0.09 }); } A.tone(o, t + 1.95, { f: 84, f2: 40, dur: 0.3, peak: 1 }); return Math.max(e, SFX.clank(A, o, t + 1.95, 0.55)); },
+  spanner: (A, o, t, p) => { let e = t; for (let r = 0; r < 2; r++) { const tt = t + r * 0.55; A.tone(o, tt, { type: 'sawtooth', f: 190 * p, f2: 240 * p, a: 0.05, dur: 0.12, peak: 0.12, filt: { type: 'bandpass', f: 1100, Q: 4 } }); e = Math.max(e, SFX.clink(A, o, tt + 0.2, 0.62 * p)); } return e; },
+  filings: (A, o, t, p) => { let e = t; for (let k = 0; k < 5; k++) e = Math.max(e, A.noise(o, t + k * 0.21, { dur: 0.13, a: 0.05, peak: 0.45, filt: { type: 'bandpass', f: (k % 2 ? 3300 : 2700) * p, Q: 1.6 } })); return e; },
+  tyreOn: (A, o, t, p) => { A.tone(o, t, { f: 130 * p, f2: 62, dur: 0.22, peak: 1 }); A.noise(o, t, { type: 'brown', dur: 0.16, peak: 0.8, filt: { type: 'lowpass', f: 520 } }); A.tone(o, t + 0.17, { f: 118 * p, f2: 60, dur: 0.16, peak: 0.55 }); return SFX.airgun(A, o, t + 0.5, p); },
+  halyard: (A, o, t, p) => { let e = t, tt = t; const n = 2 + (Math.random() * 5 | 0); for (let k = 0; k < n; k++) { const g = 0.16 + Math.random() * 0.16; for (const [f, a, d] of [[1870, 1, 0.5], [3115, 0.5, 0.3], [4760, 0.22, 0.18]]) e = Math.max(e, A.tone(o, tt, { f: f * p, a: 0.001, dur: d, peak: g * a })); A.noise(o, tt, { dur: 0.008, peak: g, filt: { type: 'bandpass', f: 3600, Q: 1.5 } }); tt += 0.13 + Math.random() * 0.24; } return e; },
+  owl: (A, o, t, p) => { A.noise(o, t, { dur: 0.1, a: 0.03, peak: 0.02, filt: { type: 'bandpass', f: 1340, Q: 6 } }); return A.tone(o, t, { f: 1290 * p, f2: 1345 * p, glide: 0.08, a: 0.035, hold: 0.09, dur: 0.12, peak: 0.42 }); },
+  // bronze: hum, prime, tierce, quint and nominal, each dying at its own pace
+  campana: (A, o, t, p) => { let e = t; for (const [r, a, d] of [[0.5, 0.3, 3.2], [1, 0.34, 2.4], [1.19, 0.26, 1.9], [1.5, 0.14, 1.4], [2.01, 0.3, 1.1], [2.74, 0.12, 0.7], [4.1, 0.08, 0.35]]) { e = Math.max(e, A.tone(o, t, { f: 415 * r * p, a: 0.002, dur: d, peak: a })); } A.noise(o, t, { dur: 0.03, peak: 0.3, filt: { type: 'bandpass', f: 2300, Q: 1 } }); return e; },
+  // a wave that goes in, hits the end and comes back out over the pebbles
+  cave: (A, o, t, p) => { A.noise(o, t, { type: 'brown', dur: 1.2, a: 1.1, peak: 0.8, filt: { type: 'lowpass', f: 260, f2: 620, glide: 1.1, Q: 1.2 } }); A.tone(o, t + 1.12, { f: 58 * p, f2: 33, glide: 0.5, dur: 1.1, a: 0.02, peak: 1 }); A.noise(o, t + 1.12, { type: 'brown', dur: 1.8, a: 0.03, peak: 1.2, filt: { type: 'bandpass', f: 175 * p, Q: 1.8 } }); A.noise(o, t + 1.3, { dur: 1.9, a: 0.5, peak: 0.12, filt: { type: 'bandpass', f: 2300, f2: 1100, glide: 1.8, Q: 0.7 } }); return A.noise(o, t + 1.55, { type: 'brown', dur: 1.5, a: 0.1, peak: 0.6, filt: { type: 'bandpass', f: 122 * p, Q: 3 } }); },
+  stall: (A, o, t, p) => { for (const [d, k] of [[0, 1], [0.13, 0.75], [0.31, 0.45]]) { A.tone(o, t + d, { f: 74 * p, f2: 38, dur: 0.12, peak: 0.9 * k }); A.noise(o, t + d, { type: 'brown', dur: 0.09, peak: 0.6 * k, filt: { type: 'lowpass', f: 360 } }); } return A.noise(o, t + 0.36, { dur: 0.12, a: 0.03, peak: 0.12, filt: { type: 'bandpass', f: 900, Q: 0.8 } }); },
   // ---- v2: crowd ------------------------------------------------------------
   cheer: (A, o, t, p, opts) => {
     const c = A.ctx, d = opts.duration ?? 2.6; let e = t + d;

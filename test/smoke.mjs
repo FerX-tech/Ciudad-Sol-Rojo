@@ -150,6 +150,9 @@ const scenarios = {
     await page.waitForTimeout(2500);
     await shot('31-wanted');
   },
+  async combat() { await scenarios.shoot(); },
+  async map() { await page.evaluate(() => { G.setPhase('map'); }); await page.waitForTimeout(900); await shot('42-map'); await page.evaluate(() => { G.setPhase('playing'); }); },
+  async pause() { await page.evaluate(() => { G.setPhase('paused'); }); await page.waitForTimeout(900); await shot('43-pause'); await page.evaluate(() => { G.setPhase('playing'); }); },
   async night() {
     await page.evaluate(() => { G.time.hour = 22; });
     await page.waitForTimeout(1500);

@@ -21,7 +21,22 @@ const ACTIONS = {
   accelerate: { keys: ['KeyW', 'ArrowUp'], pad: [] },
   brake: { keys: ['KeyS', 'ArrowDown'], pad: [] },
   mission: { keys: ['Enter', 'NumpadEnter'], pad: [14] }, // D-pad left (A also skips cutscenes)
+  gearUp: { keys: ['KeyX'], pad: [] },          // at the wheel only (on foot X swaps the shoulder). Controller: see SHIFT
+  gearDown: { keys: ['KeyZ'], pad: [] },
 };
+// Other names of "use what is in front of you" (G, B, USAR). They are one press: whoever consumes it first (a door, a bonnet, a
+// coupling) takes it from the others.
+const SAME = { hood: 'interact', tow: 'interact' };
+const SHIFT = { gearUp: 5, gearDown: 4 };       // RB / LB, with settings.gearbox 'manual': then they do not change weapons
+// Keys the player may move to another place (settings.keys: { usual code: his code }). The change is made as the key arrives, so
+// every reader keeps asking for the usual code. Menus, phone and dialogues listen to the page and keep their own keys.
+export const BINDABLE = [
+  ['KeyW', 'Adelante, acelerar'], ['KeyS', 'Atrás, frenar'], ['KeyA', 'Izquierda'], ['KeyD', 'Derecha'], ['Space', 'Saltar, freno de mano'], ['ShiftLeft', 'Correr'],
+  ['KeyF', 'Subir y bajar de un vehículo'], ['KeyG', 'Usar: puertas, capó, enganche'], ['KeyX', 'Subir marcha, cambiar de hombro'], ['KeyZ', 'Bajar marcha'],
+  ['KeyC', 'Cámara'], ['KeyV', 'Mirar atrás'], ['KeyH', 'Claxon'], ['KeyR', 'Emisora'], ['KeyT', 'Recargar'], ['KeyE', 'Arma siguiente'], ['KeyQ', 'Arma anterior'], ['KeyM', 'Mapa'], ['KeyP', 'Pausa'],
+];
+const FIXED = /^(Escape|Enter|NumpadEnter|Tab|Digit\d|Arrow\w+|KeyN|F\d+|Control\w+|Meta\w+|Alt\w+|ContextMenu|CapsLock)$/; // cannot be chosen: other uses, or the browser's own
+const KEY_ES = { Space: 'Espacio', ShiftLeft: 'Mayús', ShiftRight: 'Mayús der.', Backspace: 'Retroceso', Delete: 'Supr', Insert: 'Ins', Home: 'Inicio', End: 'Fin', PageUp: 'Re Pág', PageDown: 'Av Pág', Comma: ',', Period: '.', Slash: '-', Minus: "'", Equal: '¡', Semicolon: 'Ñ', Quote: '´', BracketLeft: '`', BracketRight: '+', Backslash: 'Ç', Backquote: 'º', IntlBackslash: '<' };
 
 // At the wheel the triggers are the pedals: shooting from the car is X, and LT does not aim.
 const PAD_DRIVING = { fire: [2], aim: [], reload: [] };
@@ -64,6 +79,8 @@ export class Input {
     this._buf = {};               // name -> { t, used: frame it fired on (-1 = not yet) }
     this._digitBuf = null;        // { d, t, used }
     this._consumed = new Set();   // actions consumed for the rest of this frame (input.consume)
+    this._gearPad = new Set();    // gear changes from the controller this frame
+    this._readKeys();
   }
 
   async init() {
@@ -71,17 +88,18 @@ export class Input {
     addEventListener('gamepadconnected', () => this.G.events?.emit?.('input:pad', { on: true }));
     addEventListener('gamepaddisconnected', () => this.G.events?.emit?.('input:pad', { on: false, used: this.device === 'pad' }));
     // capture: menus stop the events they use. Browsers send fake mouse events after a touch: they do not count.
-    const seen = (d) => () => { if (d === 'touch') this._touchMs = performance.now(); else if (performance.now() - this._touchMs < 900) return; this._setDevice(d); };
+    const seen = (d) => (e) => { if (d === 'kb' && e?.sourceCapabilities?.firesTouchEvents) return; /* the mouse press a browser makes up after a tap, late on a slow phone */ if (d === 'touch') this._touchMs = performance.now(); else if (performance.now() - this._touchMs < 900) return; this._setDevice(d); };
     addEventListener('keydown', seen('kb'), true); addEventListener('mousedown', seen('kb'), true); addEventListener('touchstart', seen('touch'), { capture: true, passive: true });
     addEventListener('keydown', (e) => {
       if (e.target && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
-      if (!this.keys.has(e.code)) this.justDown.add(e.code);
-      this.keys.add(e.code);
+      const code = this._from[e.code] || e.code;
+      if (!this.keys.has(code)) this.justDown.add(code);
+      this.keys.add(code);
       const m = /^Digit([1-6])$/.exec(e.code);
       if (m) this._digitAcc = +m[1];
       if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code)) e.preventDefault();
     });
-    addEventListener('keyup', (e) => { this.keys.delete(e.code); this.justUp.add(e.code); });
+    addEventListener('keyup', (e) => { const code = this._from[e.code] || e.code; this.keys.delete(code); this.justUp.add(code); });
     addEventListener('blur', () => { this.keys.clear(); this.mouse.left = this.mouse.right = false; this._swallow = false; });
     canvas.addEventListener('mousedown', (e) => {
       const G = this.G;
@@ -115,6 +133,27 @@ export class Input {
     document.addEventListener('pointerlockerror', () => this._lockError());
     this._setupTouch();
   }
+
+  // ---- keys chosen by the player
+  _readKeys() {
+    const K = this.G.settings?.keys || {}; this._from = {};
+    for (const usual in K) if (typeof K[usual] === 'string' && K[usual] !== usual) this._from[K[usual]] = usual;
+  }
+  /** The key on the keyboard that does what `usual` does (its code). */
+  keyOf(usual) { return this.G.settings.keys?.[usual] || usual; }
+  keyLabel(code) { return KEY_ES[code] || code.replace(/^Key|^Digit/, '').replace(/^Numpad/, 'Num '); }
+  /** Puts what `usual` does on the key `code`; the action that was there takes the key that is left free. false = not allowed. */
+  bind(usual, code) {
+    if (FIXED.test(code) || !BINDABLE.some(([k]) => k === usual)) return false;
+    const S = this.G.settings, K = { ...(S.keys || {}) }, old = K[usual] || usual, other = BINDABLE.find(([k]) => k !== usual && (K[k] || k) === code)?.[0];
+    K[usual] = code; if (other) K[other] = old;
+    for (const k in K) if (K[k] === k) delete K[k];
+    S.keys = K; this._readKeys(); this.keys.clear(); this.G.saveSettings?.(); this.G.events?.emit?.('input:keys', {});
+    return true;
+  }
+  resetKeys() { delete this.G.settings.keys; this._readKeys(); this.keys.clear(); this.G.saveSettings?.(); this.G.events?.emit?.('input:keys', {}); }
+  /** True while the shoulder buttons of the controller are a gear lever. */
+  get shifting() { const v = this.G.player?.vehicle; return !!v && !v.air && !v.boat && !this.G.player.passenger && this.G.settings.gearbox === 'manual'; }
 
   lock() {
     const c = this.G.renderer.domElement;
@@ -168,6 +207,8 @@ export class Input {
     this.padMenu = new Set(this.padPressed);
     this._updateNav();
     if (this.G.state?.uiOpen) { this.pad = null; this.padPressed.clear(); }
+    this._gearPad.clear();
+    if (this.shifting) for (const k in SHIFT) if (this.padPressed.delete(SHIFT[k])) this._gearPad.add(k);
     this._recordPresses();
     const ctl = this.context();
     if (ctl !== this._ctl) { this._ctl = ctl; document.body.dataset.ctl = ctl; }
@@ -225,7 +266,8 @@ export class Input {
   // that skipped a cutscene must not also jump / skip again once control returns. No names = every action.
   consume(...names) {
     if (!names.length) names = Object.keys(ACTIONS);
-    for (const n of names) {
+    for (let n of names) {
+      n = SAME[n] || n;
       this._consumed.add(n);
       const e = this._buf[n];
       if (e) e.used = -2;
@@ -258,13 +300,14 @@ export class Input {
     this._muted = on;
   }
 
+  get actions() { return ACTIONS; }   // names that exist (vehicles.js asks before using a new one)
   down(code) { return this.keys.has(code); }
   pressed(code) { return !this._muted && !!this._pressedNow?.has(code); }
   released(code) { return !this._muted && !!this._releasedNow?.has(code); }
 
   _padOf(name) { return (this.G.player?.vehicle && PAD_DRIVING[name]) || ACTIONS[name].pad; }
   _padAxis(i) { const v = this.pad?.axes?.[i] || 0; return Math.abs(v) < 0.15 ? 0 : v; }
-  _padBtn(i) { return !!this.pad?.buttons?.[i]?.pressed || (this.pad?.buttons?.[i]?.value || 0) > 0.5; }
+  _padBtn(i) { if ((i === 4 || i === 5) && this.shifting) return false; return !!this.pad?.buttons?.[i]?.pressed || (this.pad?.buttons?.[i]?.value || 0) > 0.5; }
 
   axis() {
     let x = 0, y = 0;
@@ -289,8 +332,10 @@ export class Input {
   }
 
   action(name) {
+    name = SAME[name] || name;
     const a = ACTIONS[name];
     if (!a) return false;
+    if (SHIFT[name]) { if (this._muted || this.context() !== 'car') return false; if (this._gearPad.has(name)) return true; }
     if (this._consumed.has(name)) return false;
     if (BUFFERED[name] && !this._muted) {
       const e = this._buf[name];
@@ -309,6 +354,7 @@ export class Input {
   }
 
   held(name) {
+    name = SAME[name] || name;
     const a = ACTIONS[name];
     if (!a) return false;
     if (this._swallow && a.mouse) return false;
@@ -390,6 +436,7 @@ export class Input {
   // Feed a one-shot press of a named action, as if its touch button was tapped (used by on-screen UI such as the
   // HUD's "tap to skip" / "tap here" prompts). It is seen on the next frame, like any other press.
   touchPress(name) {
+    name = SAME[name] || name;
     if (!ACTIONS[name]) return;
     this._touchAccPressed.add(name);
   }

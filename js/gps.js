@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { clamp, lerp, smoothstep } from './util.js';
 
 const AHEAD = 150, MAXP = 190, STEP = 2.2;
+const A0 = [0, 0], A1 = [0, 0], A2 = [0, 0], B0 = [0, 0], B1 = [0, 0], B2 = [0, 0]; // points of the line, written over and over
 export class Gps {
   constructor(G) { this.G = G; this.route = []; this.dist = 0; this.turn = null; this.t = 0; this.key = ''; this.color = '#ffd23f'; this.fade = 0; }
   init() {
@@ -73,10 +74,10 @@ export class Gps {
     const len = v ? AHEAD : 70, w = v ? 0.95 : 0.42; this.mat.uniforms.uL.value = Math.min(len, this.dist);
     // walk along the route with rounded corners, keeping to the right-hand lane when driving
     const pos = this.geo.attributes.position, uv = this.geo.attributes.uv, lane = v ? (G.world.laneOffset || 3) : 0; let n = 0, s = 0, px = 0, pz = 0;
-    const pt = (d) => { let q = d; for (let i = 2; i < R.length; i += 2) { const ax = R[i] - R[i - 2], az = R[i + 1] - R[i - 1], l = Math.hypot(ax, az) || 1e-3; if (q <= l || i + 2 >= R.length) { const k = Math.min(1, q / l); return [R[i - 2] + ax * k, R[i - 1] + az * k]; } q -= l; } return [R[0], R[1]]; };
-    const mid = (d) => { const a = pt(Math.max(0, d - 4.5)), b = pt(d), c = pt(d + 4.5); return [(a[0] + b[0] * 2 + c[0]) / 4, (a[1] + b[1] * 2 + c[1]) / 4]; };
+    const pt = (d, o) => { let q = d; for (let i = 2; i < R.length; i += 2) { const ax = R[i] - R[i - 2], az = R[i + 1] - R[i - 1], l = Math.hypot(ax, az) || 1e-3; if (q <= l || i + 2 >= R.length) { const k = Math.min(1, q / l); o[0] = R[i - 2] + ax * k; o[1] = R[i - 1] + az * k; return o; } q -= l; } o[0] = R[0]; o[1] = R[1]; return o; };
+    const mid = (d, o) => { const a = pt(Math.max(0, d - 4.5), A0), b = pt(d, A1), c = pt(d + 4.5, A2); o[0] = (a[0] + b[0] * 2 + c[0]) / 4; o[1] = (a[1] + b[1] * 2 + c[1]) / 4; return o; };
     for (let d = 0; n < MAXP && d <= Math.min(len, this.dist); d += STEP) {
-      const [x, z] = mid(d), a = mid(Math.max(0, d - 2)), b = mid(d + 2); let tx = b[0] - a[0], tz = b[1] - a[1]; const l = Math.hypot(tx, tz) || 1; tx /= l; tz /= l;
+      mid(d, B0); const x = B0[0], z = B0[1], a = mid(Math.max(0, d - 2), B1), b = mid(d + 2, B2); let tx = b[0] - a[0], tz = b[1] - a[1]; const l = Math.hypot(tx, tz) || 1; tx /= l; tz /= l;
       const near = smoothstep(4, 16, d) * (1 - smoothstep(this.dist - 14, this.dist - 3, d)), nx = -tz, nz = tx, cx = x + nx * lane * near, cz = z + nz * lane * near; if (n) s += Math.hypot(cx - px, cz - pz); px = cx; pz = cz;
       const y = (G.world.groundHeightAt?.(cx, cz) || 0) + 0.05; pos.setXYZ(n * 2, cx - nx * w, y, cz - nz * w); pos.setXYZ(n * 2 + 1, cx + nx * w, y, cz + nz * w); uv.setXY(n * 2, -1, s); uv.setXY(n * 2 + 1, 1, s); n++;
     }
