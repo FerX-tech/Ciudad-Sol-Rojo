@@ -1426,6 +1426,7 @@ export class NPCs {
   }
 
   damage(ped, amount, source, hitPoint, dir) {
+    if (ped?.net) { this.G.net.hitPed(ped, amount, source, dir); return; } // another player: his own game decides
     if (!ped || !ped.alive || amount <= 0 || ped.removed || ped.seat) return;
     const G = this.G;
     const fromPlayer = this._isPlayer(source);
@@ -1462,7 +1463,7 @@ export class NPCs {
   }
 
   hitByVehicle(ped, v) {
-    if (!ped || ped.removed || !v || ped.seat || (!ped.indoor && this.G.world?.space)) return;
+    if (!ped || ped.removed || ped.net || !v || ped.seat || (!ped.indoor && this.G.world?.space)) return;
     const G = this.G;
     const vel = v.velocity;
     let vx = vel ? vel.x : Math.sin(v.heading || 0) * (v.speed || 0);

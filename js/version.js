@@ -15,6 +15,7 @@ export const VERSION = {
   num: '4.0', name: 'Línea Roja', date: '27 de diciembre de 2026',
   about: 'Un mecánico vuelve a casa con un pistón que no debería existir. Esta versión va de motores: se oyen, se abren, se mejoran y se rompen.',
   changes: [
+    ['gente', 'Multijugador', 'Salas privadas con código para seis amigos: os veis en la ciudad, subís al mismo coche, voláis juntos y os habláis con frases.'],
     ['historia', 'Una historia nueva', 'Treinta y un encargos en tres actos y un epílogo, con reparto nuevo, un taller quemado y una culpa que cambia de dueño.'],
     ['motor', 'Capós que se abren', 'Debajo hay un motor de verdad: bloque, correa, colectores, bujías. Gira, tiembla y humea cuando lo tratas mal.'],
     ['taller', 'Talleres que mejoran', 'Admisión, escape, turbo, centralita, frenos o un motor entero con más cilindros. Los CV se miden en el banco.'],

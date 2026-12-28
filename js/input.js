@@ -91,7 +91,7 @@ export class Input {
     const seen = (d) => (e) => { if (d === 'kb' && e?.sourceCapabilities?.firesTouchEvents) return; /* the mouse press a browser makes up after a tap, late on a slow phone */ if (d === 'touch') this._touchMs = performance.now(); else if (performance.now() - this._touchMs < 900) return; this._setDevice(d); };
     addEventListener('keydown', seen('kb'), true); addEventListener('mousedown', seen('kb'), true); addEventListener('touchstart', seen('touch'), { capture: true, passive: true });
     addEventListener('keydown', (e) => {
-      if (e.target && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+      if (e.target && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName) || this.G.net?.keyTrap?.(e)) return;
       const code = this._from[e.code] || e.code;
       if (!this.keys.has(code)) this.justDown.add(code);
       this.keys.add(code);

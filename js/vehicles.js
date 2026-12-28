@@ -650,7 +650,7 @@ export class Vehicles {
 
   damage(v, amount, source) {
     if (!v || v.exploded || !(amount > 0)) return;
-    const G = this.G;
+    const G = this.G; if (v.net) { G.net.hitCar(v, amount, source); return; }
     v.health = Math.max(0, v.health - amount);
     v.sleep = false;
     const fromPlayer = source === 'player' || source === G.player || source?.shooter === G.player || source?.shooter === 'player' || source?.player;
@@ -860,6 +860,7 @@ export class Vehicles {
       const v = list[i];
       v.lightsOn = lightsOn && !v.wrecked && !v.shop && !(v.meta.hitch && !v.towedBy) && (v.driver !== null || v.lastPlayerT > this.t - 8);
       v.distP = Math.hypot(v.position.x - c.x, v.position.z - c.z);
+      if (v.net) { v.net.move(v, dt); continue; } // another player's: net.js says where it is
       if (v.ext) continue;
       if (v.wrecked) { this._ctrlIdle(v, 1); continue; }
       // scripted drive (taxi of the opening, convoys): v.autopilot(v, dt) writes v.ctrl; needs v.driver = 'script'
@@ -871,6 +872,7 @@ export class Vehicles {
     // physics
     for (let i = 0; i < list.length; i++) {
       const v = list[i];
+      if (v.net) continue;
       if (v.ext) {
         try { v.ext.update?.(v, dt); } catch (e) { if (!v._extErr) { v._extErr = true; console.error(`[vehicles update ${v.type}]`, e); } }
         v.position.y = v.y;
@@ -1976,7 +1978,7 @@ export class Vehicles {
   _align(v) { const W = v.meta.wheels; let p = 0; for (let i = 0; i < W.length; i++) { const k = (v.bent?.[i] || 0) * 0.5 + (v.flat?.[i] || 0) * 0.09; if (k && (W[i].steer || v.flat?.[i])) p += Math.sign(W[i].x || 0) * k; } v.pull = clamp(p, -0.16, 0.16); }
   /** Lets the air out of a wheel (index, or the nearest to a point). */
   puncture(v, i) {
-    if (!v || v.ext || v.exploded || !v.meta.wheels.length) return false; const W = v.meta.wheels;
+    if (!v || v.ext || v.net || v.exploded || !v.meta.wheels.length) return false; const W = v.meta.wheels;
     if (typeof i !== 'number') { const s = Math.sin(v.heading), c = Math.cos(v.heading), dx = i.x - v.position.x, dz = i.z - v.position.z, lx = dx * c - dz * s, lz = dx * s + dz * c; let b = 1e9, k = -1; W.forEach((w, q) => { const d = Math.hypot(w.x - lx, w.z - lz, w.r - (i.y - v.y)); if (d < b) { b = d; k = q; } }); if (b > W[k].r + 0.22) return false; i = k; }
     const F = v.flat || (v.flat = new Float32Array(W.length)); if (F[i]) return false; F[i] = 1; this._align(v); this.G.audio?.play?.('punch', { position: v.position, volume: 0.9, pitch: 2 }); if (v.driver === 'player') this.G.hud?.notify?.('¡Pinchazo! El coche se va a un lado', 2400);
     return true;

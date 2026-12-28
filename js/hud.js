@@ -75,7 +75,7 @@ const CONTROLS = [
   ['A pie', [
     ['Moverse', 'W A S D', 'Stick_izq.', 'Joystick'], ['Mirar', 'Ratón', 'Stick_der.', 'Arrastrar'], ['Correr', 'Mayús', 'L3', 'CORRER'], ['Saltar', 'Espacio', 'A', 'SALTO'],
     ['Subir a un vehículo', 'F', 'Y', 'COCHE'], ['Puertas, ascensores, gente', 'G', 'B', 'USAR'], ['Capó, enganche de una caravana', 'G', 'B', 'USAR'], ['Disparar o golpear', 'Clic_izq.', 'RT', 'DISP.'], ['Apuntar', 'Clic_der.', 'LT', 'APUNT.'],
-    ['Cambiar de arma', '1-6 Rueda Q E', 'LB RB', 'ARMA'], ['Rueda de armas', 'Tab', 'LB_(mantener)', ''], ['Recargar', 'T', 'X', 'Automático'], ['Abrir el paracaídas', 'Espacio', 'A', 'SALTO'], ['Móvil', 'N', '', 'Botón_del_móvil'],
+    ['Cambiar de arma', '1-6 Rueda Q E', 'LB RB', 'ARMA'], ['Rueda de armas', 'Tab', 'LB_(mantener)', ''], ['Recargar', 'T', 'X', 'Automático'], ['Abrir el paracaídas', 'Espacio', 'A', 'SALTO'], ['Móvil', 'N', '', 'Botón_del_móvil'], ['Frases, en multijugador', 'B 1-9', '', 'Frases'],
   ]],
   ['Al volante', [
     ['Acelerar y frenar', 'W S', 'RT LT', 'Joystick'], ['Girar', 'A D', 'Stick_izq.', 'Joystick'], ['Freno de mano', 'Espacio', 'A', 'FRENO_M.'], ['Salir', 'F', 'Y', 'COCHE'], ['Cambio manual: subir y bajar marcha', 'X Z', 'RB LB', '+ −'], ['Repostar en un surtidor (mantener)', 'G', 'B', 'USAR'],
@@ -1339,6 +1339,8 @@ function drawAltimeter(c, W, H, o) {
 // waterline under the chosen one); otherwise the rows of the settings.
 // item: { label, sub, type: 'slider'|'toggle'|'choice'|'key', desc, options, get, set, format, hidden(), disabled(), hint, action }
 // ------------------------------------------------------------------------------------------
+// another player on the radar and the map
+function friendDot(ctx, x, y, r, color) { ctx.beginPath(); ctx.arc(x, y, r + 2.5, 0, TAU); ctx.fillStyle = '#0e1b20'; ctx.fill(); ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fillStyle = color; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = '#fff'; ctx.stroke(); }
 class MenuList {
   constructor(el, hud, root = false) { this.el = el; this.hud = hud; this.root = root; this.items = []; this.sel = 0; this.onSel = null; el.classList.add(root ? 'raiz' : 'lista'); }
   /** head: markup of a question over the options. */
@@ -1732,6 +1734,7 @@ export class HUD {
     this.titleMenu.set([
       { label: 'Continuar', sub: s ? (s.old ? 'Historia nueva desde el principio. Lo tuyo sigue siendo tuyo' : `${s.title}${s.when ? ' · ' + s.when : ''}`) : '', hidden: () => !has, action: () => this._startGame(true) },
       { label: 'Nueva partida', action: () => this._startGame(false) },
+      { label: 'Multijugador', action: () => G.net?.open() },
       { label: 'Ajustes', action: () => this._pageOpen('ajustes', 0) },
       { label: 'Controles', action: () => this._pageOpen('controles', 0) },
       { label: 'Versión ' + VERSION.num, action: () => this._pageOpen('ajustes', 'version') },
@@ -2088,6 +2091,7 @@ export class HUD {
     this.pauseMain.set([
       { label: 'Seguir', action: () => G.setPhase?.('playing') },
       { label: 'Mapa', action: () => G.setPhase?.('map') },
+      { label: 'Multijugador', action: () => G.net?.open() },
       { label: 'Guardar', disabled: () => !this._canSave(), action: () => {
         let ok = false; try { G.save?.(); ok = true; } catch (e) { console.error('[hud save]', e); }
         this.notify(ok ? 'Partida guardada · ' + this._clockText() : 'No se pudo guardar la partida', 2500); this._pauseSide(ok ? 'Partida guardada' : 'No se pudo guardar');
@@ -2132,6 +2136,7 @@ ${by.size ? `<h4>Conchas doradas por barrio</h4><div class="stats">${[...by.entr
   _onKey(e) {
     const G = this.G, ph = G.state.phase, code = e.code;
     const consume = () => { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.(); };
+    if (G.net?.keyTrap?.(e)) return;
     // shop: WASD auto-repeat (W is usually still held from walking into the marker) must not spin the list
     if (e.repeat && this._shop && /^Key[WASD]$/.test(code)) { consume(); return; }
     if (e.repeat && !/Arrow|Key[WASD]|Page/.test(code)) { if (this._shop || ph === 'title' || ph === 'paused' || (ph === 'map' && code === 'Tab')) consume(); return; }
@@ -3125,6 +3130,7 @@ ${by.size ? `<h4>Conchas doradas por barrio</h4><div class="stats">${[...by.entr
       if (kind) pin(mk.x, mk.z, rim, (x, y, sz) => drawBadge(ctx, kind, x, y, sz, mk.color || ICON_COLORS[kind]));
       else pin(mk.x, mk.z, rim, (x, y, sz) => drawLetterBadge(ctx, mk.icon || 'M', x, y, sz * (mk.icon === 'M' ? 1.12 : 1), mk.color || C.gold));
     }
+    for (const f of G.net?.blips?.() || []) pin(f.x, f.z, true, (x, y, sz) => friendDot(ctx, x, y, sz * 0.42, f.color));
     // other aircraft, and the pads while flying a helicopter
     const planes = G.aircraft?.list;
     if (planes?.length) for (const a of planes) {
@@ -3602,6 +3608,7 @@ ${by.size ? `<h4>Conchas doradas por barrio</h4><div class="stats">${[...by.entr
       if (!pos || !Number.isFinite(pos.x)) return;
       ctx.beginPath(); ctx.arc(X(pos.x), Y(pos.z), 5 * u, 0, TAU); ctx.fillStyle = ((ph + i) & 1) ? '#ff2848' : '#2f6bff'; ctx.fill();
     });
+    for (const f of G.net?.blips?.() || []) { friendDot(ctx, X(f.x), Y(f.z), 8 * u, f.color); icon(X(f.x), Y(f.z), 9 * u); addLabel({ text: f.name, x: X(f.x), y: Y(f.z), r: 9 * u, pri: 105, force: true, size: 15, col: '#fff', plate: true }); }
     // target & waypoint
     if (this.waypoint) { drawBadge(ctx, 'flag', X(this.waypoint.x), Y(this.waypoint.z), 24 * u, ICON_COLORS.waypoint); icon(X(this.waypoint.x), Y(this.waypoint.z), 12 * u); }
     if (tgt && tgt !== this.waypoint) { ctx.save(); ctx.translate(X(tgt.x), Y(tgt.z)); targetBlip(ctx, 26 * u, tcol, this._t); ctx.restore(); icon(X(tgt.x), Y(tgt.z), 14 * u); }

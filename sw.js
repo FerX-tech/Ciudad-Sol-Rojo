@@ -3,7 +3,7 @@
 // - Archivos propios: primero red (para recibir actualizaciones), y caché si no hay conexión.
 // - three.js (URL con versión fija) y fuentes: primero caché.
 // Sube CACHE_VERSION cuando cambie la lista de archivos.
-const CACHE_VERSION = 'sol-rojo-v12';
+const CACHE_VERSION = 'sol-rojo-v13';
 const THREE_CDN = 'https://cdn.jsdelivr.net/npm/three@0.160.0/';
 
 const APP_SHELL = [
@@ -14,7 +14,7 @@ const APP_SHELL = [
   'icons/icon-512.png',
   'icons/icon-maskable-512.png',
   'icons/apple-touch-icon.png',
-  'js/main.js', 'js/averia.js', 'js/surtidor.js', 'js/senales.js', 'js/util.js', 'js/input.js', 'js/world.js', 'js/camera.js', 'js/player.js',
+  'js/main.js', 'js/net.js', 'js/vendor/peerjs.min.js', 'js/averia.js', 'js/surtidor.js', 'js/senales.js', 'js/util.js', 'js/input.js', 'js/world.js', 'js/camera.js', 'js/player.js',
   'js/vehicles.js', 'js/npcs.js', 'js/police.js', 'js/combat.js', 'js/missions.js',
   'js/hud.js', 'js/audio.js',
   // v2

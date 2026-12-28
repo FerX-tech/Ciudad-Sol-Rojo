@@ -32,6 +32,7 @@ import { setup as setupQuality } from './quality.js';
 import { Story3 } from './story3.js';
 import { Story2 } from './story2.js';
 import { Intro } from './intro.js';
+import { Net } from './net.js';
 
 const SAVE_KEY = 'solrojo.save.v1';
 const SETTINGS_KEY = 'solrojo.settings.v1';
@@ -173,6 +174,7 @@ async function boot(hotData) {
     ['workshop', Workshop, 'Subiendo el elevador'],
     ['averia', Averia, 'Llenando los extintores'],
     ['surtidor', Surtidor, 'Abriendo la gasolinera'],
+    ['net', Net, 'Tendiendo cables'],
     ['intro', Intro, 'Ensayando la entrada'],
     ['gps', Gps, 'Desplegando el mapa'],
     ['hud', HUD, 'Pintando la interfaz'],
@@ -454,7 +456,7 @@ async function boot(hotData) {
   // ---- loop ----
   const clock = new THREE.Clock();
   const simOrder = ['world', 'player', 'vehicles', 'tuning', 'aircraft', 'boats', 'physics', 'npcs', 'police', 'combat', 'interiors', 'club', 'fronts', 'missions', 'story2', 'vida', 'story3', 'story4', 'surtidor', 'averia', 'ruta', 'workshop', 'intro'];
-  const alwaysOrder = ['cameraRig', 'gfx', 'hud', 'gps', 'audio'];
+  const alwaysOrder = ['net', 'cameraRig', 'gfx', 'hud', 'gps', 'audio'];
   let fpsAcc = 0, fpsN = 0;
   G.fps = 60;
   G.time.scale = 1;          // gameplay time scale (other modules may set it, e.g. the weapon wheel)

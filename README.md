@@ -23,6 +23,16 @@ npx serve .
 
 Three.js 0.160 se carga desde jsDelivr mediante un import map.
 
+### Multijugador
+
+En el menú del título o en la pausa, **Multijugador**. Uno crea la sala y pasa el código (o el enlace) a los demás; caben seis.
+
+- Os veis andar, conducir, volar, navegar y disparar. **F** junto al coche de un amigo para subir con él y **B** para las frases.
+- Hora y tiempo son los del anfitrión, que también decide si podéis haceros daño.
+- Cada uno conserva su propio tráfico, policía, misiones, dinero y partida guardada.
+- No hay servidor propio: los navegadores se conectan entre sí (WebRTC). El servicio público de [PeerJS](https://peerjs.com) solo los presenta con el código. Los jugadores de una sala pueden llegar a ver la dirección IP de los demás: juega con gente que conozcas.
+- No hay chat de texto, solo frases ya escritas.
+
 ### Controles
 | Acción | Teclado / ratón |
 |---|---|

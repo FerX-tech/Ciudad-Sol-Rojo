@@ -910,7 +910,7 @@ export class Player {
     if (!v || !this.alive || v.wrecked || v.driver === 'player' || this.G.world?.space || this.G.interiors?.busy) return false;
     if (this._enter) this._cancelEnter();
     if (this.vehicle) this.exitVehicle(true);
-    const M = v.meta || {}, pos = M.seats?.[opts.seat || 0] || M.pass;
+    const M = v.meta || {}, pos = M.seats?.[opts.seat || 0] || (opts.seat === 1 && M.rearPass) || M.pass;
     if (!pos) return false;
     this.setAiming(false);
     this.motion = null; this.climb = null; this.swimming = false; this.onVehicle = null; this._exit = null;
@@ -925,6 +925,7 @@ export class Player {
   }
 
   enterVehicle(v, opts = {}) {
+    if (v?.net) return !!v.driver && this.alive && !this.vehicle && this.G.net.ride(v); // a friend's car: as a passenger
     if (!v || this.vehicle || this._enter || !this.alive || v.wrecked || v.driver === 'script' || this.G.interiors?.busy) return false;
     if (v.driver === 'player') return false;
     const hadDriver = v.driver === 'ai' || v.driver === 'police';
@@ -1600,12 +1601,12 @@ export class Player {
     const G = this.G, input = G.input;
     // ---------- vehicle enter
     if (canControl && this.state === 'foot' && !this.climb && !this.motion && !G.world?.space && (this.grounded || this.swimming || this.airPose !== 'fall' && !(G.aircraft?.pack > 0) && this.position.y - this.supportY < 2)) {
-      const near = G.vehicles?.nearest?.(this.position, this.swimming ? 4.5 : 3.5, (v) => (!this.swimming || v.boat) && !v.wrecked && v.driver !== 'player' && v.driver !== 'script') || null;
+      const near = G.vehicles?.nearest?.(this.position, this.swimming ? 4.5 : 3.5, (v) => (!this.swimming || v.boat) && !v.wrecked && v.driver !== 'player' && v.driver !== 'script' && (!v.net || v.driver)) || null;
       this.nearVehicle = near;
       this._helpCooldown -= dt;
       if (near && near !== this._helpVeh && this._helpCooldown <= 0) {
         this._helpVeh = near; this._helpCooldown = 6;
-        G.hud?.help?.(near.boat ? 'Pulsa F para subir a la embarcación' : near.driver === 'ai' || near.driver === 'police' ? 'Pulsa F para sacar al conductor y robar el vehículo' : G.vehicles.shut?.(near) ? (near.meta?.bike ? 'Pulsa [G] para hacerle el puente a la moto' : 'Cerrado. {[F]} romper el cristal · {[G]} forzar la cerradura sin ruido') : 'Pulsa F para entrar al vehículo', 3600);
+        G.hud?.help?.(near.net ? `Pulsa F para subir con ${near.net.name}` : near.boat ? 'Pulsa F para subir a la embarcación' : near.driver === 'ai' || near.driver === 'police' ? 'Pulsa F para sacar al conductor y robar el vehículo' : G.vehicles.shut?.(near) ? (near.meta?.bike ? 'Pulsa [G] para hacerle el puente a la moto' : 'Cerrado. {[F]} romper el cristal · {[G]} forzar la cerradura sin ruido') : 'Pulsa F para entrar al vehículo', 3600);
       }
       if (!near) this._helpVeh = null;
       if (near && input.action('enter')) this.enterVehicle(near);

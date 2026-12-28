@@ -1636,6 +1636,7 @@ export class Combat {
       if (shooter === 'player') G.events.emit('combat:hit', { kill: hit.killed, headshot: hit.headshot, target: ped, type: 'ped' });
     } else if (hit.type === 'vehicle') {
       const v = hit.target;
+      if (opts.ghost) { this._sparks(p, n, dir, 4, true); return; } // a friend's shot, already counted in his game
       if (p.y - (v.y || 0) < 0.75 && G.vehicles?.puncture?.(v, p)) damage *= 0.4;
       G.averia?.hit?.(v, p, dir, damage * (opts.vehicleMul || 1), shooter);
       G.vehicles?.damage?.(v, damage * (opts.vehicleMul || 1), shooter);
