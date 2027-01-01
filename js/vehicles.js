@@ -919,6 +919,7 @@ export class Vehicles {
     if (t > 0.05) { if (vF < -0.6) c.brake = t; else c.accel = t; }
     else if (t < -0.05) { if (vF > 0.6) c.brake = -t; else c.reverse = -t; }
     c.handbrake = hb;
+    if (v.noBrakes) { c.brake = 0; c.handbrake = false; if (vF > 0.6) c.reverse = 0; } // a cut brake line: only the engine and the road slow it down
     const sp = Math.abs(vF);
     // gearbox: by itself, or X up / Z down. The car holds itself on a slope with nobody on the pedals (not with a manual one in 'sim')
     const man = v.manual = G.settings.gearbox === 'manual' && !(v.meta.wheels.length && this._power(v)?.gears < 2);
@@ -2470,6 +2471,7 @@ export class Vehicles {
     for (const v of this.list) if (v.driver === 'ai' && !v.isPolice && !v.persistent) n++;
     this.trafficCount = n;
     // budget scales with the district (busy downtown / deco, quiet hills and suburbs)
+    if (this.G.net?.flow.lead >= 0 && this.G.net.flow.fresh) { this.trafficWant = 0; return; }   // with a friend at hand, the streets are the ones he has
     const want = Math.round(this.trafficTarget * this._density(c.x, c.z) * (this.G.q?.traffic ?? 1));
     this.trafficWant = want;
     for (let k = 0; k < 3 && n < want; k++) if (this._spawnTraffic(c, false)) n++;

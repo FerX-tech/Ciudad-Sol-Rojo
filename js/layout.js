@@ -92,7 +92,7 @@ export const AIRPORT = {
 
 // Hand-made interiors. world.js registers their doors with these ids (world.addDoor), interiors.js builds `kind`.
 export const SPECIAL_DOORS = [
-  { id: 'safehouse', kind: 'safehouse', name: 'Piso de Gael' },
+  { id: 'safehouse', kind: 'safehouse', name: 'Piso de Daniel' },
   { id: 'gunShop', kind: 'gunshop', name: 'Armería Tornillo' },
   { id: 'police', kind: 'police', name: 'Comisaría Central' },
   { id: 'hospital', kind: 'hospital', name: 'Hospital San Rafael' },

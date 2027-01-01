@@ -1,5 +1,5 @@
-// SOL ROJO: what the "Versión" page of the settings shows. Data only. Owner: package TABLERO.
-//   changes: [icon, title, text] · icon is a key of ICONS (24 x 24, one path) · figures: [number, what] · tech: [name, what for]
+// SOL ROJO: what the "Versión" page of the settings shows: the news and nothing else (the owner of the game wants it so).
+//   changes entries: icon (a key of ICONS, 24 x 24, one path), title, text
 export const ICONS = {
   motor: 'M4 10h2V8h3V6H7V4h8v2h-2v2h3l2 2h1V8.5h2.5V18H19v-1.5h-1L16 19H9l-2.5-2.5H4V19H1.5V9H4zM9 11v4h2v-4zm4 0v4h2v-4z',
   taller: 'M14.5 3a5.5 5.5 0 0 1 2.2.5l-2.9 2.9.4 2.9 2.9.4 2.9-2.9a5.5 5.5 0 0 1-7.3 6.5l-7 7a2.1 2.1 0 0 1-3-3l7-7A5.5 5.5 0 0 1 14.5 3',
@@ -12,32 +12,13 @@ export const ICONS = {
   luz: 'M11 1.5h2v4h-2zm0 17h2v4h-2zM1.5 11h4v2h-4zm17 0h4v2h-4zM12 7a5 5 0 1 1 0 10 5 5 0 0 1 0-10M4 5.4 5.4 4l2.8 2.8-1.4 1.4zM15.8 17.2l1.4-1.4L20 18.6 18.6 20z',
 };
 export const VERSION = {
-  num: '4.0', name: 'Línea Roja', date: '27 de diciembre de 2026',
-  about: 'Un mecánico vuelve a casa con un pistón que no debería existir. Esta versión va de motores: se oyen, se abren, se mejoran y se rompen.',
+  num: '5.0', name: 'La historia de Daniel',
   changes: [
-    ['gente', 'Multijugador', 'Salas privadas con código para seis amigos: os veis en la ciudad, subís al mismo coche, voláis juntos y os habláis con frases.'],
-    ['historia', 'Una historia nueva', 'Treinta y un encargos en tres actos y un epílogo, con reparto nuevo, un taller quemado y una culpa que cambia de dueño.'],
-    ['motor', 'Capós que se abren', 'Debajo hay un motor de verdad: bloque, correa, colectores, bujías. Gira, tiembla y humea cuando lo tratas mal.'],
-    ['taller', 'Talleres que mejoran', 'Admisión, escape, turbo, centralita, frenos o un motor entero con más cilindros. Los CV se miden en el banco.'],
-    ['marcha', 'Autovía del Sol y La Comarca', 'Más de tres kilómetros de autovía rodean la ciudad: túnel, viaducto sobre el embalse, peaje, área de servicio, una masía, molinos y una pista de pruebas con cronómetro.'],
-    ['marcha', 'Tres carriles y siete salidas', 'La Autovía del Sol, más ancha, con siete salidas numeradas y límites por tramos. En dos de ellos no hay límite: se aconsejan 130, y cada cual verá.'],
-    ['isla', 'Peñaluz y Trigalejo', 'Dos pueblos en las afueras: uno de cal y pizarra en la ladera, otro de teja entre viñas, con molino, mercado y horno. Se puede entrar en sus casas.'],
-    ['gente', 'Conductores con carné', 'Guardan la distancia, adelantan por la izquierda, vuelven a su carril y frenan con tiempo antes de una curva o de su salida.'],
-    ['motor', 'Física de carretera', 'Rebufo detrás de otro coche, viento lateral en el viaducto, cargas que se sueltan si conduces a tirones. El capó, desde dentro: primero se abre el coche.'],
-    ['motor', 'Derrapes, vuelcos y roces', 'Un coche que derrapa de lado y engancha un bordillo da vueltas de campana. Los altos levantan rueda en las curvas. En los choques la chapa roza y hace girar, y frenar con medio coche en la hierba tira hacia un lado.'],
-    ['luz', 'Montañas y prados', 'Bosques, laderas y roca en las montañas de la bahía, y hierba que se mueve con el viento por toda la comarca.'],
-    ['taller', 'Repaso general', 'Semáforos, vallas y postes fuera de los carriles de la autovía. Y los barcos ya pasan por debajo del Puente de las Sirenas, entre las dos torres.'],
-    ['motor', 'Balas y surtidores', 'Los motores se rompen a tiros y arden. En las gasolineras se reposta de verdad, con manguera, litros y factura.'],
-    ['isla', 'Señales en todo el mapa', 'Stop, límites, curvas, direcciones y nombres de calle, de la autopista al faro. Y un Puente de las Sirenas rehecho de punta a punta.'],
-    ['cuadro', 'Dos coches nuevos', 'Nómada Familiar, una ranchera con madera y baca, y Lince Rally, un cupé con tracción total y muchas ganas de barro.'],
-    ['marcha', 'Conducción más seria', 'Curvas de par, cambio manual, ABS, pesos, temperatura y consumo. Y un modo sencillo para quien solo quiere pasear.'],
-    ['isla', 'Isla Candela', 'La isla, rehecha entera: colinas, calas, un pueblo blanco, un camping y un faro con inquilino.'],
-    ['caravana', 'Casas con ruedas', 'Dos autocaravanas y una caravana que se engancha y culea si corres. Avisado quedas.'],
-    ['cuadro', 'Cuadro y menús nuevos', 'Banda de revoluciones con forma de casco, depósito de cristal con la gasolina en movimiento y teclas a tu gusto.'],
-    ['gente', 'Otra cara', 'Personajes, gestos y ropa rehechos, también los de quien solo pasa por la calle.'],
-    ['luz', 'Mejor vista', 'Materiales, agua, cielo y noche nuevos en los cuatro niveles de calidad. Sombras de contacto, niebla de la mañana y la carretera borrosa al correr. Los ordenadores viejos siguen invitados.'],
+    ['historia', 'La campaña de Daniel Vargas', 'Treinta misiones en cinco actos, con decisiones que se recuerdan y tres finales. Y una fotografía que solo aparece después.'],
+    ['gente', 'Daniel y su gente', 'Protagonista nuevo de pies a cabeza, y Elena, Álex, Lucía, Roberto, Marcos y Javier con cara, ropa y gestos propios.'],
+    ['luz', 'Otra luz', 'La vista se adapta al pasar de sol a sombra, las escenas enfocan como en el cine, y las fachadas y los muros tienen desgaste y textura.'],
+    ['marcha', 'Multijugador: el mismo tráfico', 'Si estáis cerca, los coches que ves son los que ven tus amigos. Podéis chocar con ellos, dañarlos y robarlos, y los semáforos van a la vez.'],
+    ['gente', 'Multijugador: una sala que aguanta', 'Si se va quien la creó, la sala sigue con el mismo código. Movimiento más suave, calidad de la conexión a la vista, aspecto a elegir, salud sobre el nombre y destino compartido en el mapa.'],
+    ['isla', 'Vida en la ciudad', 'Carrera por el Centro, regata en el muelle, fotografía en el Mirador del Zorro, tardes con la familia en Peñaluz, vecinos de Las Salinas y encuentros por la calle.'],
   ],
-  figures: [['50.000', 'líneas de código, como poco'], ['31', 'encargos de la historia'], ['0', 'imágenes, modelos y sonidos descargados'], ['1', 'piloto con un ojo bueno']],
-  tech: [['three.js 0.160', 'dibujo en 3D'], ['WebGL 2 y GLSL', 'luz, agua y materiales'], ['Web Audio', 'motores, radio y ciudad, en directo'], ['JavaScript, módulos ES', 'todo lo demás, sin motor de terceros'], ['Service Worker', 'se instala y funciona sin conexión']],
-  credits: [['Idea y dirección', 'Quien lo pidió, versión a versión'], ['Diseño, código, historia, música y dibujo', 'Hecho con Claude'], ['Ciudad, motores y personas', 'Inventados. Cualquier parecido es puntería']],
 };

@@ -14,7 +14,7 @@
 //   play(name, { position, volume, pitch, ... })      one shot. A position with y > 500 is inside the current room
 //   registerTrack(def) -> id                          own songs, same shape as STATION_DEFS (see TRACK_DEFS)
 //   playTrack(id, { level, restart, fade }) · stopTrack(fade)    score: over everything, car radio and club included
-//   setClubTrack(id) · clubMix = { level, lp }        what the DJ plays / how open it sounds where Gael stands in the club
+//   setClubTrack(id) · clubMix = { level, lp }        what the DJ plays / how open it sounds where Daniel stands in the club
 //   setVenue(id, { x, y, z, track, level, range, lp }) · clearVenue(id)   music that comes from a place (sound truck)
 //   musicClock() -> { id, bpm, beat, bar, section, energy } | null        what is sounding now; drives G.club.beat
 //   registerRoomTone(kind, def)                       see ROOM_TONES
@@ -156,7 +156,7 @@ const TRACK_DEFS = [
     pump: 0, delaySteps: 3, delayFb: 0.42, delayWet: 0.34, verb: 0.42, trim: 1.15, hook: 'puerto',
   },
   { // title screen: written note by note (ROJA)
-    id: 'linearoja', name: 'Línea Roja', genre: 'Tema', bpm: 96, swing: 0, seed: 9601, style: 'roja', scale: 'minor', keys: [50], progs: [[0]], chord: 4,
+    id: 'linearoja', name: 'Sol Rojo', genre: 'Tema', bpm: 96, swing: 0, seed: 9601, style: 'roja', scale: 'minor', keys: [50], progs: [[0]], chord: 4,
     form: ['entrada', 'tema', 'coro', 'tema2', 'silencio', 'final', 'fin'], pump: 0, delaySteps: 3, delayFb: 0.3, delayWet: 0.2, verb: 0.34, trim: 1.6,
   },
   { // on foot over Isla Candela (ISLA)
@@ -839,7 +839,7 @@ class Station {
 }
 
 // ---------------------------------------------------------------------------
-// Aircraft: one synthesis voice per audible aircraft (Gael's own one plus the two loudest around him)
+// Aircraft: one synthesis voice per audible aircraft (Daniel's own one plus the two loudest around him)
 // ---------------------------------------------------------------------------
 // ref: metres at full level · max: hearing range · level: output trim, own cabin / chase
 const AIR_PROFILES = {
@@ -949,7 +949,7 @@ class AirVoice {
     const e = this._noise('white'); this.eBP = A._filter('bandpass', 1500, 0.6); this.eG = A._gain(0); e.connect(this.eBP); this.eBP.connect(this.eG); this.eG.connect(this.sum);
   }
 
-  /** own: 1 = Gael flies it and the camera is with him .. 0 = heard from outside; cabin: camera in the cockpit */
+  /** own: 1 = Daniel flies it and the camera is with him .. 0 = heard from outside; cabin: camera in the cockpit */
   update(dt, t, own, cabin, S, dop) {
     const A = this.A, P = this.P, v = this.v, a = v.air || {}, set = (p, x, tc = 0.06) => A._setP(p, x, t, tc);
     const dead = v.wrecked || v.exploded || !!v.dry || (v.health !== undefined && v.health <= 0);
@@ -1027,7 +1027,7 @@ class AirVoice {
     this.A._later(() => { try { this.pan.disconnect(); this.send.disconnect(); this.wander.disconnect(); this.out.disconnect(); } catch (e) {} }, tc * 6 + 0.3);
   }
 }
-const AIR_LEVEL = { prop: 0.52, jet: 0.32, heli: 0.74 };   // Gael's own
+const AIR_LEVEL = { prop: 0.52, jet: 0.32, heli: 0.74 };   // Daniel's own
 const AIR_FAR = 1.7;                                    // others: a low pass must stand out over the traffic
 
 // ---------------------------------------------------------------------------
@@ -1071,7 +1071,6 @@ const ROOM_TONES = {
 };
 // v4: the motorhome (water pump, gas fridge, thin walls), the workshop before the fire, the bench under Aldana's floor
 ROOM_TONES.autocaravana = { wet: 0.22, live: 0.45, floor: 'wood', beds: [{ ...AC, f: 170, g: 0.035 }, FRIDGE(0.016), { n: 'pink', t: 'bandpass', f: 380, q: 0.7, g: 0.018, lfo: [0.13, 0.7] }], ev: [['creak', 9, 26, 0.35, 1.2], ['clink', 16, 45, 0.16], ['drip', 9, 26, 0.14]] };
-ROOM_TONES.taller_viejo = { ...ROOM_TONES.workshop, beds: [{ ...AC, g: 0.04 }, MAINS(0.01)], ev: [['creak', 9, 24, 0.35], ['clank', 14, 40, 0.25, 0.8]], music: null };
 ROOM_TONES.lobby = { ...ROOM_TONES.hotel, beds: [AC, VENT], ev: [['lift', 20, 50, 0.3], ['creak', 20, 50, 0.2]] };
 ROOM_TONES.shop = ROOM_TONES.shop_clothes;
 ROOM_TONES.piso = ROOM_TONES.flat;
@@ -1524,7 +1523,7 @@ export class Audio {
     this.limiter.attack.value = 0.002; this.limiter.release.value = 0.18;
     this.master.connect(this.muffle); this.muffle.connect(this.limiter); this.limiter.connect(c.destination);
 
-    // the street, as heard from where Gael is (see the header)
+    // the street, as heard from where Daniel is (see the header)
     this.outBus = c.createGain(); this.outBus.gain.value = 1;
     this.outLP = c.createBiquadFilter(); this.outLP.type = 'lowpass'; this.outLP.frequency.value = 20000; this.outLP.Q.value = 0.5;
     this.outGain = c.createGain(); this.outGain.gain.value = 1;
@@ -2600,7 +2599,7 @@ export class Audio {
       }
       V.update(dt, t, near, v === own && this.G.cameraRig?.airView === 2, S, dop);
     }
-    // stall horn, only in Gael's aircraft
+    // stall horn, only in Daniel's aircraft
     const st = !!own?.air?.stalled && !own.air.onGround && phase === 'playing';
     this._stallT = st ? 0.25 : (this._stallT || 0) - dt;
     this._setP(this.stall.gain, this._stallT > 0 ? 0.07 : 0, t, 0.015);

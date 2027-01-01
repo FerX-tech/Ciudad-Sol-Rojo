@@ -22,14 +22,14 @@ import { Shopfronts } from './shopfronts.js';
 import { Vida } from './vida.js';
 import { Gps } from './gps.js';
 import { Story4 } from './story4.js';
-import { Story5 } from './story5.js';
+import { Campaign } from './campaign.js';
+import { Vecinos } from './vecinos.js';
 import { Ruta } from './ruta.js';
 import { Tuning } from './tuning.js';
 import { Workshop } from './workshop.js';
 import { Averia } from './averia.js';
 import { Surtidor } from './surtidor.js';
 import { setup as setupQuality } from './quality.js';
-import { Story3 } from './story3.js';
 import { Story2 } from './story2.js';
 import { Intro } from './intro.js';
 import { Net } from './net.js';
@@ -153,7 +153,7 @@ async function boot(hotData) {
     ['world', World, 'Construyendo Puerto Palmera'],
     ['gfx', Gfx, 'Puliendo los reflejos'],
     ['cameraRig', CameraRig, 'Ajustando cámara'],
-    ['player', Player, 'Despertando a Gael'],
+    ['player', Player, 'Despertando a Daniel'],
     ['tuning', Tuning, 'Ajustando válvulas'],
     ['vehicles', Vehicles, 'Llenando las calles de coches'],
     ['aircraft', Aircraft, 'Revisando los motores'],
@@ -167,9 +167,9 @@ async function boot(hotData) {
     ['fronts', Shopfronts, 'Levantando las persianas'],
     ['missions', Missions, 'Escribiendo la historia'],
     ['story2', Story2, 'Atando cabos'],
-    ['story3', Story3, 'Deshaciendo la maleta'],
     ['story4', Story4, 'Subiendo al faro'],
-    ['story5', Story5, 'Abriendo la autovía'],
+    ['trama', Campaign, 'Abriendo la caja metálica'],
+    ['vecinos', Vecinos, 'Preguntando por el barrio'],
     ['ruta', Ruta, 'Cobrando el peaje'],
     ['workshop', Workshop, 'Subiendo el elevador'],
     ['averia', Averia, 'Llenando los extintores'],
@@ -182,7 +182,7 @@ async function boot(hotData) {
     ['vida', Vida, 'Poniendo el calendario'],
   ];
   // systems added in v2: absent from old saves, so loading or resetting always calls their deserialize({})
-  const V2 = ['tuning', 'workshop', 'averia', 'surtidor', 'gfx', 'aircraft', 'interiors', 'club', 'story2', 'vida', 'story3', 'story4', 'intro'];
+  const V2 = ['tuning', 'workshop', 'averia', 'surtidor', 'gfx', 'aircraft', 'interiors', 'club', 'story2', 'vida', 'story4', 'trama', 'vecinos', 'intro'];
   const systems = [];
   for (const [key, Cls] of order) {
     try { G[key] = new Cls(G); systems.push(key); }
@@ -455,13 +455,20 @@ async function boot(hotData) {
 
   // ---- loop ----
   const clock = new THREE.Clock();
-  const simOrder = ['world', 'player', 'vehicles', 'tuning', 'aircraft', 'boats', 'physics', 'npcs', 'police', 'combat', 'interiors', 'club', 'fronts', 'missions', 'story2', 'vida', 'story3', 'story4', 'surtidor', 'averia', 'ruta', 'workshop', 'intro'];
+  const simOrder = ['world', 'player', 'vehicles', 'tuning', 'aircraft', 'boats', 'physics', 'npcs', 'police', 'combat', 'interiors', 'club', 'fronts', 'missions', 'story2', 'vida', 'story4', 'vecinos', 'surtidor', 'averia', 'ruta', 'workshop', 'intro'];
   const alwaysOrder = ['net', 'cameraRig', 'gfx', 'hud', 'gps', 'audio'];
   let fpsAcc = 0, fpsN = 0;
   G.fps = 60;
   G.time.scale = 1;          // gameplay time scale (other modules may set it, e.g. the weapon wheel)
   G.time.realDt = 0;
   let lastFrame = 0;
+  // nobody is left in the dark: a fade whose scene was cut short opens by itself
+  let darkT = 0;
+  const openEyes = (dt) => {
+    const M = G.missions, ov = M?._ov, dark = fade.to > 0.02 || ov && +ov.style.opacity > 0.02;
+    if (!dark || G.state.phase !== 'playing' || M?._seq || M?.cut || G.deathFlow?.kind || G.interiors?.busy || G.intro?.active) { darkT = 0; return; }
+    if ((darkT += dt) > 2) { darkT = 0; G.fade(0, 0.6); M?._fade?.(0, 0.6); }
+  };
   const frame = (now) => {
     requestAnimationFrame(frame);
     if (G.q.fps && now) { if (now - lastFrame < 1000 / G.q.fps - 2) return; lastFrame = now; } // frame limiter: a steady 30 beats a shaky 40
@@ -472,6 +479,7 @@ async function boot(hotData) {
     dynStep(raw);
     G.time.realDt = dt;
     G.time.dt = dt;
+    openEyes(dt);
     try { G.input?.update(); } catch (e) { console.error('[update input]', e); }
     // global keys (an Esc that both released the pointer lock and reached the page must not un-pause again)
     const ph0 = G.state.phase;

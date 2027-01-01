@@ -3,7 +3,7 @@
 // - Archivos propios: primero red (para recibir actualizaciones), y caché si no hay conexión.
 // - three.js (URL con versión fija) y fuentes: primero caché.
 // Sube CACHE_VERSION cuando cambie la lista de archivos.
-const CACHE_VERSION = 'sol-rojo-v13';
+const CACHE_VERSION = 'sol-rojo-v14';
 const THREE_CDN = 'https://cdn.jsdelivr.net/npm/three@0.160.0/';
 
 const APP_SHELL = [
@@ -18,7 +18,7 @@ const APP_SHELL = [
   'js/vehicles.js', 'js/npcs.js', 'js/police.js', 'js/combat.js', 'js/missions.js',
   'js/hud.js', 'js/audio.js',
   // v2
-  'js/layout.js', 'js/carmodels.js', 'js/gfx.js', 'js/aircraft.js', 'js/boats.js', 'js/physics.js', 'js/interiors.js', 'js/club.js', 'js/shopfronts.js', 'js/story2.js', 'js/story3.js', 'js/vida.js', 'js/quality.js', 'js/gps.js', 'js/clubfx.js', 'js/story4.js', 'js/story5.js', 'js/ruta.js', 'js/isla.js', 'js/campo.js', 'js/engines.js', 'js/tuning.js', 'js/workshop.js', 'js/version.js', 'js/intro.js',
+  'js/layout.js', 'js/carmodels.js', 'js/gfx.js', 'js/aircraft.js', 'js/boats.js', 'js/physics.js', 'js/interiors.js', 'js/club.js', 'js/shopfronts.js', 'js/story2.js', 'js/trama.js', 'js/campaign.js', 'js/vecinos.js', 'js/vida.js', 'js/quality.js', 'js/gps.js', 'js/clubfx.js', 'js/story4.js', 'js/story5.js', 'js/ruta.js', 'js/isla.js', 'js/campo.js', 'js/engines.js', 'js/tuning.js', 'js/workshop.js', 'js/version.js', 'js/intro.js',
 ];
 const CDN_FILES = [
   'build/three.module.js',

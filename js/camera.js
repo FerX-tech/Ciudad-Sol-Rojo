@@ -1,5 +1,5 @@
 // SOL ROJO — Puerto Palmera. Third-person camera rig.
-// Modes: 'foot' (orbit behind Gael), 'aim' (over the shoulder, zoomed), 'car' (chase / far / bonnet / driver's seat),
+// Modes: 'foot' (orbit behind Daniel), 'aim' (over the shoulder, zoomed), 'car' (chase / far / bonnet / driver's seat),
 // over an open bonnet ('bay': close to his shoulder, framing the engine while he stands there), behind a caravan, along slopes,
 // plus a cinematic title flyover, a death/arrest orbit and an optional scripted override.
 // Collision: cone of rays (≈ sphere cast) against buildings, props and vehicles, a lateral shoulder
@@ -105,8 +105,8 @@ export class CameraRig {
     this._swingAccum = 0;       // total automatic swing since the user last looked around
     this._sideEval = 0;
     this._sideBoom = 0;         // 1 when the preferred shoulder's boom is blocked and the other is clear
-    this._aimExtra = 0;         // extra shoulder offset in aim mode so Gael stays off the crosshair
-    this._aimCover = 0;         // 1 while Gael would cover the crosshair (ghosted)
+    this._aimExtra = 0;         // extra shoulder offset in aim mode so Daniel stays off the crosshair
+    this._aimCover = 0;         // 1 while Daniel would cover the crosshair (ghosted)
     this._wallDist = 9;
     this._nearT = NEAR_DEF;
     this.debug = null;          // last tight-space solver decision (inspect in tests)
@@ -187,7 +187,7 @@ export class CameraRig {
     this._sideBoom = 0; this._aimExtra = 0; this._aimCover = 0;
   }
 
-  // On (re)spawn: turn Gael and the camera toward the most open direction (down the street rather
+  // On (re)spawn: turn Daniel and the camera toward the most open direction (down the street rather
   // than into a facade or a palm right behind/in front of the lens). Prefers small turns.
   pickOpenView() {
     const G = this.G, p = G.player;
@@ -206,7 +206,7 @@ export class CameraRig {
       const ahead = Math.min(90, this._cast(piv, _dir, 90, false).d);
       _dir.set(-fx, 0.2, -fz).normalize();
       const back = Math.min(5, this._cast(piv, _dir, 5, false).d);
-      // thin props (palms, poles) near the would-be camera spot or just past Gael, in the middle of the view
+      // thin props (palms, poles) near the would-be camera spot or just past Daniel, in the middle of the view
       _desired.set(piv.x - fx * 4.5, piv.y + 0.6, piv.z - fz * 4.5);
       let thinPen = 0;
       G.world._cellsAround?.(piv.x, piv.z, 6, (c) => {
@@ -408,7 +408,7 @@ export class CameraRig {
     const fv = FOOT_VIEWS[this.footView];
 
     // gentle auto-follow: only when running (mostly) straight away from the camera without
-    // touching the mouse — never for strafing / backing up (that made Gael run in circles)
+    // touching the mouse — never for strafing / backing up (that made Daniel run in circles)
     if (looking) this._idleLook = 0; else this._idleLook += dt;
     if (!aimK && hipK < 0.05 && player && this._idleLook > 3 && player.speed > 2.5 && player.state === 'foot') {
       const ax = G.input?.axis?.() || { x: 0, y: 0 };
@@ -434,7 +434,7 @@ export class CameraRig {
     this._pivotS.y = damp(this._pivotS.y, targetY, player?.grounded === false && !player?.swimming ? 6 : 14, dt);
 
     // tight spaces (exploring): swing the orbit toward open space when the boom stays blocked or a
-    // wall / palm hides Gael — before pulling in and fading him
+    // wall / palm hides Daniel — before pulling in and fading him
     if (!aimK && hipK < 0.05 && !room) this._swingSolve(dt, this._pivotS, player, looking, fv.dist, this._shoulder * this._sideS);
     else { this._swingTarget = null; this._blockT = 0; }
 
@@ -443,7 +443,7 @@ export class CameraRig {
     this._updateAutoSide(dt, this._pivotS, player, aimK ? AIM_DIST : room ? small : fv.dist, aimK ? AIM_SHOULDER : fv.shoulder, aimK ? 0 : 0.28);
     const effSide = this._autoSide || this.side;
     this._sideS = damp(this._sideS, effSide, 7, dt);
-    // aim: push the shoulder out further while Gael would sit on the crosshair (short boom near walls)
+    // aim: push the shoulder out further while Daniel would sit on the crosshair (short boom near walls)
     this._aimExtra = damp(this._aimExtra, aimK && this._aimCover ? 0.38 : 0, aimK && this._aimCover ? 6 : 3, dt);
 
     const fovT = aimK ? FOV_AIM : (room ? FOV_FOOT + 5 : FOV_FOOT) + (player?.isSprinting ? 6 : 0) - 3 * hipK;
@@ -454,7 +454,7 @@ export class CameraRig {
   }
 
   // Cheap what-if of the on-foot boom: for a yaw / signed shoulder offset, how long the boom can be and
-  // how much of Gael (head, chest, hips) is visible from the resulting lens spot (walls, palms, poles and
+  // how much of Daniel (head, chest, hips) is visible from the resulting lens spot (walls, palms, poles and
   // cars block). Leaves the rig's shared basis untouched. Returns the shared _probeRes.
   _probe(pivot, yaw, pitch, dist, shoulder, lift, player) {
     const cp = Math.cos(pitch), sp = Math.sin(pitch);
@@ -508,7 +508,7 @@ export class CameraRig {
     return R;
   }
 
-  // On foot, exploring: when the boom has been blocked (wall right behind Gael, narrow alley) or a
+  // On foot, exploring: when the boom has been blocked (wall right behind Daniel, narrow alley) or a
   // wall / palm has hidden him for a moment, orbit the camera toward the most open side (prefers
   // small swings). The user's own mouse/stick input always wins and cancels the swing.
   _swingSolve(dt, pivot, player, looking, dist, shoulder) {
@@ -707,12 +707,12 @@ export class CameraRig {
     let d = len * this._collK;
     const pos = this.position.set(sx + _dir.x * d, sy + _dir.y * d, sz + _dir.z * d);
 
-    // 2b) thin props between the lens and Gael (or filling the frame right in front of the lens):
+    // 2b) thin props between the lens and Daniel (or filling the frame right in front of the lens):
     // slide sideways around them, or pull in past them when there is no room to the side
     if (player && !car) {
       this._thinTargets(pos, sx, sy, sz, d, player);
       if (this.mode === 'aim') {
-        // aiming: keep the tight shoulder framing — only small sideways dodges, never pull into Gael
+        // aiming: keep the tight shoulder framing — only small sideways dodges, never pull into Daniel
         this._tLat = clamp(this._tLat, -0.35, 0.35); this._tPull = 0;
       }
       this._thinLat = damp(this._thinLat, this._tLat, 5, dt);
@@ -729,7 +729,7 @@ export class CameraRig {
     this._raise = damp(this._raise, close, 10, dt);
     if (this._raise > 0.001) pos.y += 0.7 * this._raise;
     this._eyes = damp(this._eyes || 0, inside && d < (this._eyes > 0.5 ? 1.25 : 0.95) ? 1 : 0, 9, dt);
-    if (this._eyes > 0.002) { const e = this._eyes; pos.set(lerp(pos.x, pivot.x + _fwd.x * 0.1, e), lerp(pos.y, player.position.y + 1.62, e), lerp(pos.z, pivot.z + _fwd.z * 0.1, e)); }
+    if (!player) this._eyes = 0; else if (this._eyes > 0.002) { const e = this._eyes; pos.set(lerp(pos.x, pivot.x + _fwd.x * 0.1, e), lerp(pos.y, player.position.y + 1.62, e), lerp(pos.z, pivot.z + _fwd.z * 0.1, e)); }
 
     // 3b) backed against a wall in a car: slide up over the roof instead of into the cabin
     if (car) {
@@ -779,7 +779,7 @@ export class CameraRig {
       } else this._aimCover = 0;
       this._setFade(f);
     }
-    // near plane: pull it in when the lens is squeezed against a wall or Gael (no see-through walls)
+    // near plane: pull it in when the lens is squeezed against a wall or Daniel (no see-through walls)
     this._nearT = (this._wallDist < 0.5 || dh < 0.7) ? NEAR_MIN : NEAR_DEF;
 
     // orientation straight from yaw/pitch so the screen centre matches the aim ray
@@ -852,7 +852,7 @@ export class CameraRig {
     return best;
   }
 
-  // Aim mode: free screen space between Gael's inner silhouette edge and the crosshair, as a fraction
+  // Aim mode: free screen space between Daniel's inner silhouette edge and the crosshair, as a fraction
   // of the half screen width (< ~0.12 = he sits on / right next to the crosshair). `less` = lateral
   // offset to discount (to judge the framing without an extra offset already applied).
   _crosshairMargin(pos, pp, less) {
@@ -1023,8 +1023,8 @@ export class CameraRig {
   }
 
   // Targets for the thin-prop dodge (sets this._tLat / this._tPull). pos = camera spot after the
-  // building cast, (sx,sy,sz) = shoulder pivot, d = boom length, player = Gael.
-  // Two cases: a prop on the line of sight lens -> Gael (it would hide him), and a prop so close to the
+  // building cast, (sx,sy,sz) = shoulder pivot, d = boom length, player = Daniel.
+  // Two cases: a prop on the line of sight lens -> Daniel (it would hide him), and a prop so close to the
   // lens that it fills the middle of the frame. Each can be solved by sliding the lens sideways
   // (lateral shift moves a prop at depth tN off the sight line by shift * (1 - tN / dist)) or by
   // pulling the lens in past it; the cheaper option wins.
@@ -1047,10 +1047,10 @@ export class CameraRig {
         const t = px * fx + pz * fz;            // depth in front of the lens
         const l = px * rx + pz * rz;            // offset from the view axis (+ = right)
         if (t < -r) return;                     // behind the lens
-        const tN = px * ux + pz * uz;           // depth along the sight line to Gael
+        const tN = px * ux + pz * uz;           // depth along the sight line to Daniel
         const lN = px * uz - pz * ux;           // offset from that line (sign irrelevant, see below)
         let need = 0, dirSign = 0;
-        // (a) hides Gael
+        // (a) hides Daniel
         if (tN > 0 && tN < nL - 0.3) {
           const clear = r + 0.38;
           if (Math.abs(lN) < clear) {
@@ -1136,7 +1136,7 @@ export class CameraRig {
           if (dd > 2.7) return;
           cap = Math.min(cap, lerp(2.15, 9, smoothstep(1.1, 2.7, dd)));
         } else if (isThin(c)) {
-          // tree crowns: keep the lens, and its line of sight down to Gael's head, under the leaves
+          // tree crowns: keep the lens, and its line of sight down to Daniel's head, under the leaves
           const cr = this._crown(c);
           if (!cr) return;
           const cx = (c.minX + c.maxX) / 2, cz = (c.minZ + c.maxZ) / 2;

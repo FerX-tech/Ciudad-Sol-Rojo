@@ -2,19 +2,22 @@
 //   The browsers talk to each other (WebRTC data channels). PeerJS and its public broker only introduce them by the room code.
 //   A star: the host relays between guests. Each game owns its player and his vehicle and says where they are; the others draw them.
 //   Shared: people, vehicles they drive, passengers, shots, blasts, phrases, hour and weather (the host's).
-//   Not shared: traffic, passers-by, police, missions, money and saves: each game has its own.
+//   Shared by those who are close: the traffic (class Flow).
+//   Not shared: passers-by, police, missions, money and saves: each game has its own.
 //   Nothing that arrives is trusted: see clean* below. No free text: names are filtered and phrases go by number.
 // Hooks elsewhere: v.net (vehicles.js), ped.net (npcs.js), keyTrap (input.js, hud.js), blips() (hud.js).
 import * as THREE from 'three';
 
-const VER = 1, MAX = 6, HZ = 15, DELAY = 0.13, PREFIX = 'solrojo-pp-';
+const VER = 2, MAX = 6, HZ = 20, PREFIX = 'solrojo-pp-';
 const ABC = 'ABCDEFGHJKMNPQRTUVWXYZ2346789', CODE = 6;
 const HOME = 'https://ferx-tech.github.io/Ciudad-Sol-Rojo/';
 const COLORS = ['#ffc857', '#4fd1c5', '#ff8fa3', '#9ad14b', '#b79bff', '#ff9f43'];
-const LOOKS = [
-  { shirt: '#d79a1f' }, { shirt: '#1f8f88', print: null, pants: '#2b2f3a', hair: '#0f0d0c' }, { shirt: '#c8475f', print: null, pants: '#d8cfbd', hair: '#8a5a2b', beard: false },
-  { shirt: '#6d9a2f', print: null, pants: '#3a3f2c', skin: '#8a5a3c', hair: '#14100e' }, { shirt: '#7a62c9', print: null, pants: '#1d1d24', skin: '#e0b08c', hair: '#c9a15a', beard: false }, { shirt: '#e07a22', print: null, pants: '#3b4a5e', skin: '#6f452d', hair: '#0c0a09' },
+const LOOKS = [ // how the others see him: chosen in the panel, by number
+  { n: 'Cuero', shirt: '#4a3326' }, { n: 'Turquesa', shirt: '#1f8f88', print: null, pants: '#2b2f3a', hair: '#0f0d0c' }, { n: 'Coral', shirt: '#c8475f', print: null, pants: '#d8cfbd', hair: '#8a5a2b', beard: false },
+  { n: 'Oliva', shirt: '#6d9a2f', print: null, pants: '#3a3f2c', skin: '#8a5a3c', hair: '#14100e' }, { n: 'Violeta', shirt: '#7a62c9', print: null, pants: '#1d1d24', skin: '#e0b08c', hair: '#c9a15a', beard: false }, { n: 'Naranja', shirt: '#e07a22', print: null, pants: '#3b4a5e', skin: '#6f452d', hair: '#0c0a09' },
+  { n: 'Marino', shirt: '#23406b', print: null, pants: '#c9bda6', skin: '#c98f68', hair: '#3a2417', beard: false }, { n: 'Blanco', shirt: '#e9e4d8', print: null, pants: '#2a2c30', skin: '#b87c55', hair: '#1a1512' },
 ];
+
 const PHRASES = [['¡Hola!', 'wave'], ['¡Sígueme!', 'wave'], ['¡Espérame!', 'wave'], ['¡Sube al coche!', 'wave'], ['¡Bien hecho!', 'applaud'], ['¡Cuidado!', 'handsUp'], ['¡A bailar!', 'dance'], ['¡Carrera!', 'cheer'], ['Perdón', 'stand']];
 
 const num = (v, lo, hi, d = 0) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
@@ -30,9 +33,9 @@ const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { ret
 //   mode 0 on foot · 1 at the wheel · 2 passenger · 3 down · 4 not in the city (menu, opening)
 //   car: [id, type, model, colour, x, y, z, heading, speed, steer, pitch, roll, bits, health, quat | null, rotor]
 function cleanState(a) {
-  if (!Array.isArray(a) || a.length !== 14) return null;
+  if (!Array.isArray(a) || a.length !== 16) return null;
   const s = { ts: num(a[0], 0, 1e12), m: num(a[1], 0, 4) | 0, x: num(a[2], -2e4, 2e4), y: num(a[3], -60, 4000), z: num(a[4], -2e4, 2e4), h: num(a[5], -7, 7), vx: num(a[6], -200, 200), vz: num(a[7], -200, 200),
-    room: typeof a[8] === 'string' ? a[8].slice(0, 60) : '', aim: !!a[9], gun: a[10] === 2 ? 'smg' : a[10] === 1 ? 'pistol' : null, fl: num(a[11], 0, 255) | 0, ride: null, car: null };
+    room: typeof a[8] === 'string' ? a[8].slice(0, 60) : '', aim: !!a[9], gun: a[10] === 2 ? 'smg' : a[10] === 1 ? 'pistol' : null, fl: num(a[11], 0, 255) | 0, ride: null, car: null, hp: num(a[14], 0, 100, 100), pose: num(a[15], 0, 2) | 0 };
   if (Array.isArray(a[12])) s.ride = { id: num(a[12][0], 0, 1e6) | 0, seat: num(a[12][1], 0, 1) | 0 };
   const c = a[13];
   if (Array.isArray(c) && c.length === 16 && /^[a-z0-9_]{1,24}$/i.test(c[1]) && typeof c[2] === 'string' && c[2].length < 40 && /^#[0-9a-f]{6}$/i.test(c[3])) {
@@ -64,7 +67,7 @@ class PeerLink {
     });
   }
   _wire(c, ready) {
-    const w = { send: (m) => { if (c.open) { if ((c.dataChannel?.bufferedAmount || 0) > 262144 && m.t === 's') return; try { c.send(m); } catch (e) { /* closing */ } } }, close: () => setTimeout(() => { try { c.close(); } catch (e) { /* gone */ } }, 120) };
+    const w = { send: (m) => { if (c.open) { if ((c.dataChannel?.bufferedAmount || 0) > 60000 && (m.t === 's' || m.t === 'c')) return; try { c.send(m); } catch (e) { /* closing */ } } }, close: () => setTimeout(() => { try { c.close(); } catch (e) { /* gone */ } }, 120) };
     c.on('open', () => { this.on.open(w); ready?.(); }); c.on('data', (m) => this.on.data(w, m)); c.on('close', () => this.on.close(w)); c.on('error', () => this.on.close(w));
   }
   close() { this.dead = true; const P = this.peer; setTimeout(() => { try { P?.destroy(); } catch (e) { /* gone */ } }, 250); }
@@ -89,28 +92,36 @@ class TabLink {
 
 // ------------------------------------------------------------------ another player, as this game draws him
 class Remote {
-  constructor(net, id, name) { this.net = net; this.id = id; this.name = name; this.buf = []; this.off = Infinity; this.ped = null; this.car = null; this.seen = performance.now(); this.cur = null; this.say = null; this.emoT = 0; this.pos = new THREE.Vector3(); this.tag = null; }
+  constructor(net, id, name, look = id) { this.look = look; this.jit = 0.05; this.mark = null; this.net = net; this.id = id; this.name = name; this.buf = []; this.off = Infinity; this.ped = null; this.car = null; this.seen = performance.now(); this.cur = null; this.say = null; this.emoT = 0; this.pos = new THREE.Vector3(); this.tag = null; }
   get color() { return COLORS[this.id % COLORS.length]; }
   push(s) {
     const now = performance.now() / 1000, d = now - s.ts; this.seen = performance.now();
-    if (d < this.off || d > this.off + 2) this.off = d; else this.off += (d - this.off) * 0.004;         // the fastest packets set the clock
+    if (d < this.off || d > this.off + 2) this.off = d; else this.off += (d - this.off) * 0.004; this.jit = Math.max(this.jit * 0.985, Math.min(0.2, d - this.off));         // the fastest packets set the clock
     const B = this.buf, L = B[B.length - 1]; if (L && s.ts <= L.ts) { if (L.ts - s.ts < 5) return; B.length = 0; }
     B.push(s); if (B.length > 40) B.shift();
   }
   // where he was DELAY seconds ago, between two packets; a little ahead of the last one if the next is late
   sample() {
-    const B = this.buf; if (!B.length) return null; const t = performance.now() / 1000 - this.off - DELAY;
+    const B = this.buf; if (!B.length) return null; const t = performance.now() / 1000 - this.off - Math.min(0.28, Math.max(0.085, 0.06 + this.jit * 1.15));
     while (B.length > 2 && B[1].ts <= t) B.shift();
     const a = B[0], b = B[1]; if (!b || t <= a.ts) return this._ahead(a, Math.min(0.25, Math.max(0, t - a.ts)));
     if (t >= b.ts) return this._ahead(b, Math.min(0.25, t - b.ts));
     const k = (t - a.ts) / (b.ts - a.ts), mix = (p, q) => p + (q - p) * k, ang = (p, q) => p + wrap(q - p) * k, far = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) > 40;
-    const s = far ? { ...b } : { ...b, x: mix(a.x, b.x), y: mix(a.y, b.y), z: mix(a.z, b.z), h: ang(a.h, b.h), vx: mix(a.vx, b.vx), vz: mix(a.vz, b.vz) };
-    const c = a.car, d = b.car; if (c && d && c.id === d.id && !far) s.car = { ...d, x: mix(c.x, d.x), y: mix(c.y, d.y), z: mix(c.z, d.z), h: ang(c.h, d.h), sp: mix(c.sp, d.sp), st: mix(c.st, d.st), p: ang(c.p, d.p), r: ang(c.r, d.r), rot: mix(c.rot, d.rot), q: c.q && d.q ? new THREE.Quaternion(...c.q).slerp(new THREE.Quaternion(...d.q), k).toArray() : d.q };
+    const T = b.ts - a.ts, k2 = k * k, k3 = k2 * k, her = (p, u, q, w) => (T > 0.3 ? mix(p, q) : (2 * k3 - 3 * k2 + 1) * p + (k3 - 2 * k2 + k) * T * u + (3 * k2 - 2 * k3) * q + (k3 - k2) * T * w);   // along the curve his speed draws
+    const s = far ? { ...b } : { ...b, x: her(a.x, a.vx, b.x, b.vx), y: mix(a.y, b.y), z: her(a.z, a.vz, b.z, b.vz), h: ang(a.h, b.h), vx: mix(a.vx, b.vx), vz: mix(a.vz, b.vz) };
+    const c = a.car, d = b.car; if (c && d && c.id === d.id && !far) s.car = { ...d, x: a.m === 1 && b.m === 1 ? her(c.x, a.vx, d.x, b.vx) : mix(c.x, d.x), y: mix(c.y, d.y), z: a.m === 1 && b.m === 1 ? her(c.z, a.vz, d.z, b.vz) : mix(c.z, d.z), h: ang(c.h, d.h), sp: mix(c.sp, d.sp), st: mix(c.st, d.st), p: ang(c.p, d.p), r: ang(c.r, d.r), rot: mix(c.rot, d.rot), q: c.q && d.q ? new THREE.Quaternion(...c.q).slerp(new THREE.Quaternion(...d.q), k).toArray() : d.q };
     return s;
+  }
+  // a late packet never makes him jump: the difference melts away in a moment
+  _ease(s, dt) {
+    if (!s) return s; const q = this.raw || (this.raw = { ex: 0, ez: 0 }), px = q.x + (q.vx || 0) * dt, pz = q.z + (q.vz || 0) * dt, dx = px - s.x, dz = pz - s.z, d = Math.hypot(dx, dz);
+    if (q.m === s.m && q.room === s.room && d < 7) { if (d > 0.12) { q.ex += dx; q.ez += dz; } } else q.ex = q.ez = 0; const k = Math.exp(-dt * 7); q.ex *= k; q.ez *= k; if (Math.hypot(q.ex, q.ez) > 9) q.ex = q.ez = 0;
+    q.x = s.x; q.z = s.z; q.vx = s.vx; q.vz = s.vz; q.m = s.m; q.room = s.room; if (Math.abs(q.ex) + Math.abs(q.ez) < 0.004) return s;
+    return { ...s, x: s.x + q.ex, z: s.z + q.ez, car: s.car && s.m === 1 ? { ...s.car, x: s.car.x + q.ex, z: s.car.z + q.ez } : s.car };
   }
   _ahead(a, t) { if (!t) return a; const s = { ...a, x: a.x + a.vx * t, z: a.z + a.vz * t }; if (a.car && a.m === 1) s.car = { ...a.car, x: a.car.x + a.vx * t, z: a.car.z + a.vz * t }; return s; }
   update(dt) {
-    const G = this.net.G, s = this.cur = this.sample(); if (!s) return;
+    const G = this.net.G, s = this.cur = this._ease(this.sample(), dt); if (!s) return;
     if (s.m === 4) { this.dropPed(); this.dropCar(); return; }
     this.pos.set(s.x, s.y, s.z); this._car(s, dt); this._ped(s, dt);
     if (this.emoT > 0) this.emoT -= dt;
@@ -142,7 +153,7 @@ class Remote {
     if (s.m === 1 || s.m === 2) { if (!seatV || seatV.removed || seatV.exploded || here) { this.dropPed(); return; } } else if (!sameRoom || !near) { this.dropPed(); return; }
     if (p && !seatV && (p._room || '') !== s.room) { this.dropPed(); p = null; }
     if (!p) {
-      p = N.spawnPed(s.x, s.z, { kind: 'ped', arch: 'cast', look: N.castLook('gael', { ...LOOKS[this.id % LOOKS.length] }), y: s.room ? s.y : 0, heading: s.h, persistent: true, health: 1e9, idle: 'stand', weapon: null }); if (!p) return;
+      p = N.spawnPed(s.x, s.z, { kind: 'ped', arch: 'cast', look: N.castLook('daniel', { ...LOOKS[this.look % LOOKS.length] }), y: s.room ? s.y : 0, heading: s.h, persistent: true, health: 1e9, idle: 'stand', weapon: null }); if (!p) return;
       p.net = this; p._room = s.room; p.keep = true; if (s.room) p.indoor = s.room; p.controller = (q, dt) => this._walk(q, dt); this.ped = p;
     }
     if (seatV) { if (p.seat?.v !== seatV || p.seat.id !== seat) { if (p.seat) N.unseatPed(p, s.x, s.y, s.z); if (!N.seatPed(p, seatV, seat)) this.dropPed(); } return; }
@@ -151,13 +162,14 @@ class Remote {
   }
   _walk(p, dt) {
     const s = this.cur, a = p.ai; if (!s) return; const N = this.net.G.npcs, down = s.m === 3, sp = Math.hypot(s.vx, s.vz);
-    const want = down ? 'sleep' : this.emoT > 0 && sp < 0.3 ? this.emo : 'stand';
-    if (p.state !== 'idle' || a.idle !== want) { N._setIdle(p, want, Infinity); a.seatH = down ? 0 : undefined; }
-    const vx = sp > 14 || down ? 0 : s.vx, vz = sp > 14 || down ? 0 : s.vz;
+    const swim = s.pose === 1, chute = s.pose === 2, want = down || swim ? 'sleep' : chute ? 'handsUp' : this.emoT > 0 && sp < 0.3 ? this.emo : 'stand';
+    if (p.state !== 'idle' || a.idle !== want) { N._setIdle(p, want, Infinity); a.seatH = down || swim ? 0 : undefined; }
+    this._chute(p, chute); const vx = sp > 14 || down ? 0 : s.vx, vz = sp > 14 || down ? 0 : s.vz;
     p.vx = vx; p.vz = vz; p.position.x = s.x - vx * dt; p.position.z = s.z - vz * dt; p.position.y = p.groundY = p.airY = s.y; a.drive = true;
     p.heading = a.wantH = s.h; p.weapon = s.gun; p.weaponOut = !!s.gun && s.aim; a.aim = p.weaponOut ? { x: s.x + Math.sin(s.h) * 20, z: s.z + Math.cos(s.h) * 20 } : null; a.react = null; p.health = 1e9;
   }
-  dropPed() { const p = this.ped; this.ped = null; if (p && !p.removed) this.net.G.npcs.remove(p); }
+  _chute(p, on) { let c = this.can; if (!on) { if (c) { c.removeFromParent(); c.geometry.dispose(); c.material.dispose(); this.can = null; } return; } if (!c) { const g = new THREE.SphereGeometry(2.6, 14, 6, 0, Math.PI * 2, 0, 1.15); g.scale(1.35, 0.62, 0.8); c = this.can = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: this.color, side: THREE.DoubleSide })); this.net.G.scene.add(c); } c.position.set(p.position.x, p.position.y + 4.6, p.position.z); c.rotation.y = p.heading; }
+  dropPed() { this._chute(null, false); const p = this.ped; this.ped = null; if (p && !p.removed) this.net.G.npcs.remove(p); }
   dropCar() {
     const v = this.car, G = this.net.G; this.car = null; if (!v || v.removed) return;
     for (const q of this.net.players.values()) if (q.ped?.seat?.v === v) q.dropPed();
@@ -168,11 +180,77 @@ class Remote {
   drop() { this.dropPed(); this.dropCar(); this.tag?.remove(); this.tag = null; }
 }
 
+// ------------------------------------------------------------------ one traffic for those who are close
+// Of the players in the same streets the one with the lowest number leads: his traffic is the one all of them see, drive among, shoot and steal.
+// The rest switch theirs off. When they part, each keeps the cars he has in front of him and his own game goes on driving them.
+const NEAR = 210, FAR = 290, CARS = 30;
+class Flow {
+  constructor(net) { this.net = net; this.lead = -1; this.snaps = []; this.cars = new Map(); this.gone = new Map(); this.acc = 0; this.need = false; }
+  get G() { return this.net.G; }
+  _able(c) { return !!c && c.m !== 4 && !c.room && !(c.fl & 3); }                       // in the street with his game running
+  update(dt) {
+    const N = this.net, G = this.G, P = G.player.position, inn = !!G.world.space || !N._live(); let lead = -1; this.need = false;
+    if (!inn) for (const p of N.players.values()) { const c = p.cur; if (!this._able(c)) continue; const d = Math.hypot(c.x - P.x, c.z - P.z); if (p.id < N.id && (c.fl & 4) && d < (this.lead === p.id ? FAR : NEAR) && (lead < 0 || p.id < lead)) lead = p.id; if (p.id > N.id && d < FAR) this.need = true; }
+    if (lead !== this.lead) { if (this.lead >= 0) this._release(); this.lead = lead; this.snaps.length = 0; this.fresh = false; }
+    if (this.lead >= 0) this._follow(); else if (this.need && !inn && (this.acc += dt) > 0.1) { this.acc = 0; this._tell(); }
+    for (const [k, t] of this.gone) if (performance.now() - t > 4000) this.gone.delete(k);
+  }
+  // what the leader says ten times a second
+  _tell() {
+    const N = this.net, L = [], near = [...N.players.values()].filter((p) => p.id > N.id && this._able(p.cur)).map((p) => p.cur);
+    for (const v of this.G.vehicles.list) {
+      if (v.net || v.ext || v.removed || v.playerUsed && !v.exploded || v.meta.hitch || v.towedBy || v.driver !== 'ai' && v.driver !== 'police' && !(v._shared && v.driver === null)) continue;
+      let d = Infinity; for (const c of near) d = Math.min(d, Math.hypot(c.x - v.position.x, c.z - v.position.z)); if (d < 190) L.push([d, v]);
+    }
+    L.sort((a, b) => a[0] - b[0]);
+    N.cast({ t: 'c', i: N.id, s: r3(performance.now() / 1000), a: L.slice(0, CARS).map(([, v]) => { v._shared = true; return [v.id, v.type, v.modelKey, '#' + v.color.getHexString(), r2(v.position.x), r2(v.y), r2(v.position.z), r3(wrap(v.heading)), r2(v.speed), r2(v.steer), (v.braking ? 1 : 0) | (v.sirenOn ? 2 : 0) | (v.exploded ? 4 : 0) | (v.driver === null ? 8 : 0), v.ai?.from ?? -1, v.ai?.to ?? -1, Math.round(v.health), r2(v.airPitch + v.tiltX), r2(v.tiltZ + v.airRoll)]; }) });
+  }
+  static clean(a) {
+    const o = []; if (Array.isArray(a)) for (const c of a.slice(0, CARS)) if (Array.isArray(c) && c.length === 16 && typeof c[1] === 'string' && /^[a-z0-9_]{1,24}$/i.test(c[1]) && typeof c[2] === 'string' && c[2].length < 40 && typeof c[3] === 'string' && /^#[0-9a-f]{6}$/i.test(c[3]))
+      o.push([num(c[0], 0, 1e9) | 0, c[1], c[2], c[3], num(c[4], -2e4, 2e4), num(c[5], -60, 400), num(c[6], -2e4, 2e4), num(c[7], -7, 7), num(c[8], -90, 90), num(c[9], -2, 2), num(c[10], 0, 15) | 0, num(c[11], -1, 1e5, -1) | 0, num(c[12], -1, 1e5, -1) | 0, num(c[13], 0, 1000), num(c[14], -7, 7), num(c[15], -7, 7)]);
+    return o;
+  }
+  heard(from, ts, a) { if (from !== this.lead) return; const S = this.snaps, L = S[S.length - 1]; if (L && ts <= L.ts) return; S.push({ ts, m: new Map(a.map((c) => [c[0], c])) }); if (S.length > 20) S.shift(); }
+  _follow() {
+    const p = this.net.players.get(this.lead), S = this.snaps; if (!p || !S.length) return; const t = performance.now() / 1000 - p.off - 0.16, V = this.G.vehicles;
+    if (!this.fresh) { this.fresh = true; for (const v of [...V.list]) if (v.driver === 'ai' && !v.net && !v.persistent && !v.isPolice && !v.playerUsed && !v.trailer) V.remove(v); }
+    while (S.length > 2 && S[1].ts <= t) S.shift(); const a = S[0], b = S[1] || a, T = b.ts - a.ts, k = T > 0 ? Math.min(1.6, Math.max(0, (t - a.ts) / T)) : 0;
+    for (const [id, c] of b.m) {
+      let v = this.cars.get(id); if (v?.removed) { this.cars.delete(id); v = null; } if (this.gone.has(id)) { const w = performance.now(); if (w - this.gone.get(id) > 800) { this.gone.set(id, w); this.net._tell([7, this.lead, id]); } continue; }   // he has not heard that it is mine now
+      if (!v) { if (c[10] & 4 || !own(V.models, c[2]) || own(V.ext, c[1]) || V._occupied(c[4], c[6], 2.2)) continue; v = V.spawn(c[1], c[4], c[6], c[7], { modelKey: c[2], color: c[3], persistent: true, driver: 'ai', y: c[5], locked: false }); if (!v) continue; v.net = new Shared(this, id); this.cars.set(id, v); }
+      const q = a.m.get(id) || c, far = Math.hypot(c[4] - q[4], c[6] - q[6]) > 15, m = (i) => (far ? c[i] : q[i] + (c[i] - q[i]) * k), n = (i) => (far ? c[i] : q[i] + wrap(c[i] - q[i]) * k);
+      v.position.set(m(4), m(5), m(6)); v.y = v.position.y; v.heading = n(7); v.speed = m(8); v.steer = m(9); v.velocity.set(Math.sin(v.heading) * v.speed, 0, Math.cos(v.heading) * v.speed);
+      v.braking = !!(c[10] & 1); v.sirenOn = !!(c[10] & 2); v.driver = c[10] & 8 ? null : 'ai'; v.health = Math.max(1, c[13]); v.fuse = -1; v.vy = 0; v.yawRate = 0; v.sleep = false; v.parked = false; v.airborne = false; v.sinking = false; v.airPitch = v.airRoll = 0; v.tiltX = n(14); v.tiltZ = n(15); v.ai.from = c[11]; v.ai.to = c[12];
+      if (c[10] & 4 && !v.exploded) { try { V.explode(v); } catch (e) { console.error('[net car]', e); } }
+    }
+    for (const [id, v] of this.cars) if (!b.m.has(id)) { this.cars.delete(id); this._drop(v); }
+  }
+  _drop(v) { if (v.removed) return; v.net = null; v.persistent = false; if (v.exploded) { v.driver = null; return; } this.G.vehicles.remove(v); }
+  // it becomes one of ours and goes on along its street
+  _adopt(v) {
+    const V = this.G.vehicles, ai = v.ai; v.net = null; v.persistent = false; if (v.removed) return; if (v.exploded || v.driver === null) { if (!v.exploded) v.parked = true; return; } v.driver = 'ai';
+    const nodes = this.G.world.nodes; if (v.isPolice || !nodes[ai.from] || !nodes[ai.to] || !V._edge(ai.from, ai.to)) { V.remove(v); return; } ai.next = null; ai.mode = 'traffic'; try { V._buildPath(v); } catch (e) { V.remove(v); }
+  }
+  _release() { for (const v of this.cars.values()) this._adopt(v); this.cars.clear(); this.snaps.length = 0; }
+  clear() { this._release(); this.lead = -1; this.need = false; this.gone.clear(); }
+  // he opens the door of a shared car: from here on it is his, and the leader takes it out of the traffic
+  take(v) { const id = v.net.cid; this.net._tell([7, this.lead, id]); this.gone.set(id, performance.now()); this.cars.delete(id); const d = v.driver; v.net = null; v.persistent = false; v.driver = d; v.ai.next = null; const nodes = this.G.world.nodes; if (d && nodes[v.ai.from] && nodes[v.ai.to] && this.G.vehicles._edge(v.ai.from, v.ai.to)) { try { this.G.vehicles._buildPath(v); } catch (e) { v.driver = null; } } else if (d) v.ai.mode = 'park'; }
+  // the leader hears about his cars
+  asked(k, id, a, p) {
+    const V = this.G.vehicles, v = V.list.find((q) => q.id === id); if (!v || !v._shared || v.net || v.driver === 'player' || v.driver === 'script' || Math.hypot(v.position.x - p.pos.x, v.position.z - p.pos.z) > (k === 7 ? 60 : 260)) return;
+    if (k === 7) { if (!v.exploded) V.remove(v); } else { const now = performance.now(); if (now - (p._dmgT || 0) > 1000) { p._dmgT = now; p._dmg = 0; } if ((p._dmg += a) > 1500) return; V.damage(v, a, { net: true }); if (v.ai && v.driver === 'ai') v.ai.panic = Math.max(v.ai.panic || 0, 10); }
+  }
+}
+class Shared { // v.net of a car in the shared traffic
+  constructor(flow, cid) { this.flow = flow; this.cid = cid; this.shared = true; this.name = ''; }
+  move(v, dt) { const w = v.meta?.wheels?.[0]; v.spin += v.speed * dt / (w?.r || w?.[3] || 0.34); }
+}
+
 // ------------------------------------------------------------------ the system
 export class Net {
   constructor(G) {
     this.G = G; this.players = new Map(); this.link = null; this.host = false; this.id = 0; this.code = ''; this.state = 'off'; // off | busy | on
-    this.name = cleanName(store.get('solrojo.nick') || ''); if (this.name === 'Jugador') this.name = ''; this.pvp = false; this.conns = new Map(); this.acc = 0; this.lastSent = 0; this.err = ''; this.panelOpen = false; this.wheel = false;
+    this.name = cleanName(store.get('solrojo.nick') || ''); if (this.name === 'Jugador') this.name = ''; this.pvp = false; this.look = num(+store.get('solrojo.aspecto'), 0, LOOKS.length - 1) | 0; this.flow = new Flow(this); this.ms = 0; this.conns = new Map(); this.acc = 0; this.lastSent = 0; this.err = ''; this.panelOpen = false; this.wheel = false;
     this._v = new THREE.Vector3(); this._d = new THREE.Vector3(); this._drive = null; this._hitBy = null; this.on = false;
   }
   get blocked() { return /(^|\.)(claude\.ai|claudeusercontent\.com|claude\.site)$/.test(location.hostname) || !window.RTCPeerConnection; }
@@ -188,7 +266,7 @@ export class Net {
 
   // ---- rooms
   async create() {
-    if (this.state !== 'off') return; this._begin(); this.host = true; this.id = 0; this.pvp = false;
+    if (this.state !== 'off') return; this.back = false; this._begin(); this.host = true; this.id = 0; this.pvp = false;
     for (let i = 0; i < 3; i++) { this.code = newCode(); try { await this._open(); this._up(); this.toast('Sala creada. Pasa el código a tus amigos'); return; } catch (e) { this.link?.close(); if (e?.type !== 'unavailable-id') { this._fail(e); return; } } }
     this._fail({ type: 'network' });
   }
@@ -198,34 +276,47 @@ export class Net {
     try {
       const hi = new Promise((ok, no) => { this._hi = { ok, no }; setTimeout(() => no({ type: 'time' }), 20000); }); hi.catch(() => {});
       await this._open(); await hi; if (K !== this.link_no) return false; this._up(); this.toast(again ? 'De vuelta en la sala' : 'Ya estás en la sala'); return true;
-    } catch (e) { if (K === this.link_no) this._fail(e); return false; }
+    } catch (e) { if (K === this.link_no) { if (again && !['full', 'version', 'kick'].includes(e?.type)) this._down(); else { this.back = false; this._fail(e); } } return false; }
   }
   _begin() { this.link_no = (this.link_no || 0) + 1; this.state = 'busy'; this.err = ''; if (!this.name) this.name = 'Jugador ' + (1 + Math.floor(Math.random() * 99)); this._draw(); }
   _open() {
-    const on = { open: (w) => { if (!this.host) { this.conns.set(w, { id: 0 }); w.send({ t: 'hi', v: VER, n: this.name }); } else this.conns.set(w, { id: -1, t0: performance.now(), n: 0, nt: 0 }); }, data: (w, m) => { try { this._data(w, m); } catch (e) { console.warn('[net data]', e); } }, close: (w) => this._closed(w) };
+    const on = { open: (w) => { if (!this.host) { this.conns.set(w, { id: 0 }); w.send({ t: 'hi', v: VER, n: this.name, k: this.look }); } else this.conns.set(w, { id: -1, t0: performance.now(), n: 0, nt: 0 }); }, data: (w, m) => { try { this._data(w, m); } catch (e) { console.warn('[net data]', e); } }, close: (w) => this._closed(w) };
     this.link = window.SR_NET_TABS ? new TabLink(on) : new PeerLink(on); return this.link.open(this.code, this.host);
   }
   _up() { this.state = 'on'; this.on = true; this.err = ''; this.retry = 0; document.body.classList.add('sr-net-on'); this._draw(); }
   _fail(e) {
-    const k = e?.type || e?.message || ''; this._down();
+    const k = e?.type || e?.message || ''; this._down(); this.host = false;
     this.err = k === 'peer-unavailable' ? 'No encuentro esa sala. Repasa el código, y que quien la creó tenga el juego abierto.' : k === 'full' ? 'La sala está llena: caben 6.' : k === 'version' ? 'Tenéis versiones distintas del juego. Cerradlo y abridlo los dos con internet.' : k === 'kick' ? 'Quien creó la sala te ha sacado.'
       : k === 'time' || k === 'webrtc' || k === 'negotiation-failed' ? 'Os encontráis, pero vuestras redes no dejan conectar. Probad con otra wifi o con los datos del móvil.' : 'No hay conexión con el servicio que os presenta. Mira tu internet y prueba otra vez.';
     this._draw();
   }
-  _down() { this.on = false; this.state = 'off'; for (const p of this.players.values()) p.drop(); this.players.clear(); this.conns.clear(); const L = this.link; this.link = null; L?.close(); this.wheel = false; this._wheelDraw(); document.body.classList.remove('sr-net-on'); this._draw(); }
-  leave(quick = false) { if (this.state === 'off') return; this.link_no++; for (const w of this.conns.keys()) w.send({ t: 'x' }); this._down(); if (!quick) this.toast('Has salido de la sala'); }
+  _down() { this.flow.clear(); this.on = false; this.state = 'off'; for (const p of this.players.values()) p.drop(); this.players.clear(); this.conns.clear(); const L = this.link; this.link = null; L?.close(); this.wheel = false; this._wheelDraw(); document.body.classList.remove('sr-net-on'); this._draw(); }
+  leave(quick = false) { this.back = false; if (this.state === 'off') return; this.link_no++; for (const w of this.conns.keys()) w.send({ t: 'x' }); this._down(); if (!quick) this.toast('Has salido de la sala'); }
   kick(id) { for (const [w, c] of this.conns) if (c.id === id) { w.send({ t: 'no', k: 'kick' }); w.close(); this._closed(w); } }
   _closed(w) {
     const c = this.conns.get(w); if (!c) return; this.conns.delete(w);
     if (this.host) { if (c.id > 0) { this._gone(c.id); this.cast({ t: 'l', id: c.id }); } return; }
     if (this.state === 'busy') { this._hi?.no({ type: 'time' }); return; } if (!this.on) return;
-    const code = this.code; this._down(); this.toast('Se ha cortado la conexión. Vuelvo a intentarlo'); this._again(code, 0);
+    this._carryOn(false);
   }
-  _again(code, n) { const K = this.link_no; setTimeout(async () => { if (this.state !== 'off' || K !== this.link_no) return; if (await this.join(code, true)) return; if (n < 3 && this.state === 'off') this._again(code, n + 1); else this.toast('La sala se ha cerrado. Sigues jugando solo'); }, 2500); }
+  // The host is gone: the one with the lowest number keeps the room, with the same code, and the others come back to him. If only our line fell, we come back.
+  _carryOn(left) {
+    const ids = [this.id, ...this.players.keys()].filter((i) => i > 0).sort((a, b) => a - b), turn = ids.indexOf(this.id), who = this.players.get(0)?.name || 'Quien llevaba la sala', code = this.code, pvp = this.pvp;
+    this.link_no++; this._down(); this.toast(left ? `${who} se ha ido. La sala sigue` : 'Se ha cortado la conexión. Vuelvo a entrar'); this.back = true; this._draw(); this._again(code, turn, left, pvp, 0);
+  }
+  _again(code, turn, left, pvp, n) {
+    const K = this.link_no; setTimeout(async () => {
+      if (this.state !== 'off' || K !== this.link_no || !this.back) return;
+      if (left || n >= 2 + turn * 2) if (turn === 0 || n >= 2 + turn * 2) { if (await this._keep(code, pvp)) { this.back = false; this.toast('Ahora llevas tú la sala. El código es el mismo'); return; } }
+      if (this.state !== 'off') return; if (await this.join(code, true)) { this.back = false; return; }
+      if (!this.back || this.state !== 'off') return; if (n < 14) this._again(code, turn, left, pvp, n + 1); else { this.back = false; this.toast('No he podido volver a la sala. Sigues jugando solo'); this._draw(); }
+    }, left && turn === 0 && !n ? 700 : 2200 + turn * 500);
+  }
+  async _keep(code, pvp) { this._begin(); this.host = true; this.id = 0; this.pvp = pvp; this.code = code; const K = this.link_no; try { await this._open(); if (K !== this.link_no) return false; this._up(); return true; } catch (e) { if (K === this.link_no) { this._down(); this.host = false; this.err = ''; } return false; } }
   _gone(id) { const p = this.players.get(id); if (!p) return; p.drop(); this.players.delete(id); this.toast(`${p.name} se ha ido`); this._draw(); }
-  _add(id, name, quiet) { const p = new Remote(this, id, cleanName(name)); this.players.get(id)?.drop(); this.players.set(id, p); if (!quiet) this.toast(`${p.name} ha entrado en la sala`); this._draw(); return p; }
+  _add(id, name, quiet, look = id) { const p = new Remote(this, id, cleanName(name), num(look, 0, LOOKS.length - 1) | 0); this.players.get(id)?.drop(); this.players.set(id, p); if (!quiet) this.toast(`${p.name} ha entrado en la sala`); this._draw(); return p; }
   _watch() {
-    if (!this.on) return; const now = performance.now();
+    if (!this.on) return; const now = performance.now(); if (!this.host && (this._pt = (this._pt || 0) + 1) % 3 === 0) this.cast({ t: 'p', n: now }); if (this.panelOpen && !this.elPanel.contains(document.activeElement?.tagName === 'INPUT' ? document.activeElement : null)) this._pings();
     if (this.host) { for (const [w, c] of this.conns) { const p = this.players.get(c.id); if (now - (p ? p.seen : c.t0) > (p ? 25000 : 10000)) { w.close(); this._closed(w); } } this._world(); }
     else { const h = this.players.get(0); if (h && now - h.seen > 25000) { const w = [...this.conns.keys()][0]; if (w) { w.close(); this._closed(w); } } }
   }
@@ -236,24 +327,27 @@ export class Net {
     const c = this.conns.get(w); if (!c || !m || typeof m !== 'object' || typeof m.t !== 'string') return;
     let from = 0;
     if (this.host) {
-      const now = performance.now(); if (now - c.nt > 1000) { c.nt = now; c.n = 0; } if (++c.n > 90) return;           // more than a game ever sends
+      const now = performance.now(); if (now - c.nt > 1000) { c.nt = now; c.n = 0; } if (++c.n > 110) return;           // more than a game ever sends
       if (c.id < 0) {
         if (m.t !== 'hi') return; if (m.v !== VER) { w.send({ t: 'no', k: 'version' }); w.close(); return; }
         let id = 1; while (this.players.has(id)) id++; if (id >= MAX) { w.send({ t: 'no', k: 'full' }); w.close(); return; }
-        w.send({ t: 'ok', id, pvp: this.pvp, l: [[0, this.name], ...[...this.players].map(([i, p]) => [i, p.name])] }); c.id = id; const p = this._add(id, m.n); this.cast({ t: 'j', id, n: p.name }, w); this._world(); return;
+        w.send({ t: 'ok', id, pvp: this.pvp, l: [[0, this.name, this.look], ...[...this.players].map(([i, p]) => [i, p.name, p.look])] }); c.id = id; const p = this._add(id, m.n, false, m.k); this.cast({ t: 'j', id, n: p.name, k: p.look }, w); this._world(); return;
       }
-      from = c.id;
-      if ('sfbkeh'.includes(m.t)) { if (m.t === 'h') { const to = num(m.to, 0, MAX, -1) | 0; if (to !== 0) { for (const [q, d] of this.conns) if (d.id === to) q.send({ t: 'h', to, a: num(m.a, 0, 60), i: from }); return; } } else this.cast({ ...this._slim(m), i: from }, w); }
+      from = c.id; if (m.t === 'p') { w.send({ t: 'p', n: num(m.n, 0, 1e12) }); return; }
+      if (m.t === 'c') { const o = { t: 'c', i: from, s: num(m.s, 0, 1e12), a: Flow.clean(m.a) }; for (const [q, d] of this.conns) if (q !== w && d.id > from) q.send(o); return; }
+      if ('sfbkehq'.includes(m.t)) { if (m.t === 'h') { const to = num(m.to, 0, MAX, -1) | 0; if (to !== 0) { for (const [q, d] of this.conns) if (d.id === to) q.send({ t: 'h', to, a: num(m.a, 0, 60), i: from }); return; } } else this.cast({ ...this._slim(m), i: from }, w); }
       else if (m.t === 'x') { w.close(); this._closed(w); return; } else return;
     } else {
-      if (m.t === 'ok') { if (this.state !== 'busy') return; this.id = num(m.id, 1, MAX - 1, 1) | 0; this.pvp = m.pvp === true; for (const q of Array.isArray(m.l) ? m.l.slice(0, MAX) : []) if (Array.isArray(q) && num(q[0], 0, MAX) !== this.id) this._add(num(q[0], 0, MAX - 1) | 0, q[1], true); this._hi?.ok(); return; }
+      if (m.t === 'ok') { if (this.state !== 'busy') return; this.id = num(m.id, 1, MAX - 1, 1) | 0; this.pvp = m.pvp === true; for (const q of Array.isArray(m.l) ? m.l.slice(0, MAX) : []) if (Array.isArray(q) && num(q[0], 0, MAX) !== this.id) this._add(num(q[0], 0, MAX - 1) | 0, q[1], true, q[2]); this._hi?.ok(); return; }
       if (m.t === 'no') { const k = ['full', 'version', 'kick'].includes(m.k) ? m.k : 'time'; if (this.state === 'busy') this._hi?.no({ type: k }); else { this.link_no++; this._fail({ type: k }); this.toast(this.err); } return; }
-      if (m.t === 'x') { this.link_no++; this._down(); this.toast('La sala se ha cerrado. Sigues jugando solo'); return; }
-      if (m.t === 'j') { this._add(num(m.id, 1, MAX - 1) | 0, m.n); return; } if (m.t === 'l') { this._gone(num(m.id, 1, MAX - 1) | 0); return; }
+      if (m.t === 'x') { this._carryOn(true); return; }
+      if (m.t === 'j') { this._add(num(m.id, 1, MAX - 1) | 0, m.n, false, m.k); return; } if (m.t === 'l') { this._gone(num(m.id, 1, MAX - 1) | 0); return; }
+      if (m.t === 'p') { const d = performance.now() - num(m.n, 0, 1e12); this.ms = Math.round(this.ms ? this.ms * 0.7 + d * 0.3 : d); this._tell([8, Math.min(9999, this.ms)]); return; }
+      if (m.t === 'c') { this.flow.heard(num(m.i, 0, MAX - 1) | 0, num(m.s, 0, 1e12), Flow.clean(m.a)); return; }
       if (m.t === 'w') { this._clock(m); return; }
       from = num(m.i, 0, MAX - 1, 0) | 0;
     }
-    const p = this.players.get(from); if (!p) return;
+    const p = this.players.get(from); if (!p) return; if (m.t === 'q') { this._extra(p, m.a); return; }
     if (m.t === 's') { const s = cleanState(m.a); if (s) p.push(s); }
     else if (m.t === 'f') this._shot(p, m); else if (m.t === 'b') this._boom(p, m); else if (m.t === 'h') this._hit(p, num(m.a, 0, 60));
     else if (m.t === 'k') this._koText(from, num(m.by, -1, MAX - 1, -1) | 0); else if (m.t === 'e') this._said(p, num(m.n, 0, PHRASES.length - 1) | 0);
@@ -278,16 +372,17 @@ export class Net {
   }
   _said(p, n) { p.say = { text: PHRASES[n][0], t: 4 }; p.emo = PHRASES[n][1]; p.emoT = 3.5; if (p.pos.distanceTo(this.G.player.position) > 60) this.toast(`${p.name}: ${PHRASES[n][0]}`); }
   say(n) { if (!this.on || !PHRASES[n]) return; const now = performance.now(); if (now - (this._sayT || 0) < 800) return; this._sayT = now; this.cast({ t: 'e', n }); this.toast(`Tú: ${PHRASES[n][0]}`); const P = this.G.player; if (P.state === 'foot' && P.speed < 0.3) { try { P.setPose(PHRASES[n][1]); clearTimeout(this._poseT); this._poseT = setTimeout(() => P.setPose(null), 2600); } catch (e) { /* no such gesture */ } } }
-  _world() { if (this.host && this.on && this._live()) this.cast({ t: 'w', h: r3(this.G.time.hour), k: this.G.gfx?.weather?.kind || 'clear', pvp: this.pvp }); }
+  _world() { if (this.host && this.on && this._live()) this.cast({ t: 'w', l: r3(this.G.time.t % 24), h: r3(this.G.time.hour), k: this.G.gfx?.weather?.kind || 'clear', pvp: this.pvp }); }
   _clock(m) {
     const G = this.G, M = G.missions; if (this.pvp !== (m.pvp === true)) { this.pvp = m.pvp === true; this.toast(this.pvp ? 'Ahora podéis haceros daño' : 'Ya no podéis haceros daño'); this._draw(); }
+    if (this._live()) G.lightOff = ((num(m.l, 0, 24) - G.time.t) % 24 + 24) % 24;
     if (!this._live() || M?.run || M?.cut || M?._seq || G.intro?.active) return; const h = num(m.h, 0, 24, G.time.hour), d = ((h - G.time.hour + 36) % 24) - 12; if (Math.abs(d) > 0.1) G.time.hour = h % 24;
     if (['clear', 'haze', 'shower'].includes(m.k) && G.gfx?.weather && G.gfx.weather.kind !== m.k && !G.gfx.weatherLock) G.gfx.setWeather(m.k, { seconds: 600 });
   }
 
   // ---- what this game says
   hitPed(ped, amount, source, dir) { if (this.on && this.pvp && source === 'player' && !(dir?.y > 0.45 && amount > 12)) this._sendHit(ped.net.id, amount); }
-  hitCar(v, amount, source) { if (this.on && this.pvp && source === 'player' && v.driver === 'net') this._sendHit(v.net.id, Math.min(8, amount * 0.25)); }
+  hitCar(v, amount, source) { if (v.net.shared) { if (this.on && amount > 0 && (source === 'player' || source?.byPlayerCar || source?.shooter === 'player')) this._tell([6, this.flow.lead, v.net.cid, r2(Math.min(400, amount))]); return; } if (this.on && this.pvp && source === 'player' && v.driver === 'net') this._sendHit(v.net.id, Math.min(8, amount * 0.25)); }
   _sendHit(id, a) { const m = { t: 'h', to: id, a: r2(Math.min(60, a)), i: this.id }; if (this.host) { for (const [w, c] of this.conns) if (c.id === id) w.send(m); } else this.cast(m); }
   _sendState() {
     const G = this.G, P = G.player, now = performance.now(); this.lastSent = now; if (!P?.position) return;
@@ -297,7 +392,7 @@ export class Net {
     const o = mode === 1 ? cur : P, vel = o.velocity || { x: 0, z: 0 }, gun = G.combat?.current, S = v?.fs; let car = null;
     if (v) { const e = v.object.rotation; car = [v.id, v.type, v.modelKey, '#' + v.color.getHexString(), r2(v.position.x - (S?.ox || 0)), r2(v.y), r2(v.position.z - (S?.oz || 0)), r3(wrap(v.heading)), r2(v.speed), r3(v.steer), r3(v.boat ? v.pitch : v.airPitch + v.tiltX), r3(v.boat ? v.roll : v.tiltZ + v.airRoll), (v.braking ? 1 : 0) | (v.sirenOn ? 2 : 0) | (v.exploded ? 4 : 0) | (v.airborne ? 8 : 0), Math.round(v.health), S ? S.q.toArray().map(r3) : null, r2(v.air ? v.air.rotor : Math.min(1, v.rpm || 0))]; void e; }
     const wp = !gun || gun === 'fist' || mode === 1 ? 0 : ['smg', 'rifle', 'shotgun', 'sniper'].includes(gun) ? 2 : 1, stop = !this._live();
-    this.cast({ t: 's', i: this.id, a: [r3(now / 1000), mode, r2(P.position.x), r2(P.position.y), r2(P.position.z), r3(wrap(P.heading || 0)), stop ? 0 : r2(vel.x), stop ? 0 : r2(vel.z), W?.id ? String(W.id) : '', P.isAiming ? 1 : 0, wp, (G.state.phase === 'paused' || G.state.phase === 'map' || document.hidden ? 1 : 0) | (G.state.phase === 'cutscene' ? 2 : 0), mode === 2 ? [D.v.net.id, D.seat || 0] : null, car] });
+    this.cast({ t: 's', i: this.id, a: [r3(now / 1000), mode, r2(P.position.x), r2(P.position.y), r2(P.position.z), r3(wrap(P.heading || 0)), stop ? 0 : r2(vel.x), stop ? 0 : r2(vel.z), W?.id ? String(W.id) : '', P.isAiming ? 1 : 0, wp, (G.state.phase === 'paused' || G.state.phase === 'map' || document.hidden ? 1 : 0) | (G.state.phase === 'cutscene' ? 2 : 0) | (this.flow.lead < 0 ? 4 : 0), mode === 2 ? [D.v.net.id, D.seat || 0] : null, car, Math.round(Math.max(0, Math.min(100, (P.health || 0) / (P.maxHealth || 100) * 100))), P.swimming ? 1 : P.airPose === 'chute' ? 2 : 0] });
   }
   // F next to a friend's car: he takes the free seat
   ride(v) {
@@ -314,11 +409,22 @@ export class Net {
   update(dt) {
     if (!this.on) return; const live = this._live(); this.acc += dt; if (this.acc >= 1 / HZ) { this.acc = Math.min(this.acc - 1 / HZ, 1 / HZ); this._sendState(); }
     if (live) for (const p of this.players.values()) { try { p.update(dt); } catch (e) { if (!p.bad) { p.bad = true; console.error('[net player]', e); } } }
-    this._tags(live);
+    if (live) this.flow.update(dt); this._tags(live);
   }
   reset() { this._drive = null; for (const p of this.players.values()) { p.dropPed(); p.dropCar(); } }
   // friends for the radar and the map: { x, z, h, color, name }
-  blips() { const L = []; if (this.on) for (const p of this.players.values()) if (p.cur && p.cur.m !== 4) L.push({ x: p.cur.x, z: p.cur.z, h: p.cur.h, color: p.color, name: p.name }); return L; }
+  blips() { const L = []; if (this.on) for (const p of this.players.values()) if (p.cur && p.cur.m !== 4) L.push({ x: p.cur.x, z: p.cur.z, h: p.cur.h, color: p.color, name: p.name }); if (this.on) for (const p of this.players.values()) if (p.mark) L.push({ x: p.mark.x, z: p.mark.z, h: 0, color: p.color, name: `Destino de ${p.name}` }); return L; }
+
+  // ---- small things everybody says for himself: [5, x, z] his mark on the map · [9, look] · [8, ms] · to the one whose car it is: [6, whose, car, damage] · [7, whose, car] takes it
+  _tell(a) { if (this.on) this.cast({ t: 'q', i: this.id, a }); }
+  mark(w) { const k = w ? `${Math.round(w.x)},${Math.round(w.z)}` : ''; if (!this.on || k === this._mk) return; this._mk = k; this._tell(w ? [5, Math.round(w.x), Math.round(w.z)] : [5]); }
+  setLook(i) { this.look = i; store.set('solrojo.aspecto', String(i)); this._tell([9, i]); this._draw(); }
+  _extra(p, a) {
+    if (!Array.isArray(a) || a.length > 4) return; const k = num(a[0], 0, 9) | 0;
+    if (k === 5) { const had = p.mark; p.mark = a.length === 3 ? { x: num(a[1], -3000, 3000), z: num(a[2], -3000, 3000) } : null; if (p.mark && !had) this.toast(`${p.name} ha marcado un destino en el mapa`); }
+    else if (k === 9) { p.look = num(a[1], 0, LOOKS.length - 1) | 0; p.dropPed(); this._draw(); }
+    else if (k === 8) p.ms = num(a[1], 0, 9999) | 0; else if ((k === 6 || k === 7) && num(a[1], 0, MAX) === this.id) this.flow.asked(k, num(a[2], 0, 1e9) | 0, num(a[3], 0, 400), p);
+  }
 
   // ---- page: name tags, messages, phrases, panel
   _dom() {
@@ -327,6 +433,9 @@ export class Net {
 #sr-net-tags>div{position:absolute;left:0;top:0;display:flex;flex-direction:column;align-items:center;gap:4px;font:700 16px/1.1 "Barlow Condensed","Arial Narrow",Arial,sans-serif;color:#fff;white-space:nowrap;will-change:transform}
 #sr-net-tags .n{padding:3px 8px 4px;background:rgba(14,27,32,.8);border-bottom:3px solid var(--c)}
 #sr-net-tags .b{padding:6px 11px 7px;background:#f6efe0;color:#0e1b20;font-size:19px;border-radius:3px}#sr-net-tags .b:empty{display:none}
+#sr-net-tags .v{width:56px;height:5px;background:#0e1b20cc}#sr-net-tags .v i{display:block;height:100%;background:#3ddc84}
+#sr-net li em{font-style:normal;font-size:16px;color:#a9bcbb}
+#sr-net .asp{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:8px}#sr-net .asp button{display:flex;align-items:center;gap:8px;min-height:44px;padding:6px 10px;background:#14262d;font-size:17px;text-align:left}#sr-net .asp button.on{outline:3px solid #e9b44c}#sr-net .asp i{width:20px;height:20px;border-radius:50%;flex:none}
 #sr-net-toast{position:fixed;left:50%;top:76px;transform:translateX(-50%);z-index:60;display:flex;flex-direction:column;gap:6px;align-items:center;pointer-events:none}
 #sr-net-toast div{padding:8px 14px 9px;background:rgba(14,27,32,.92);border-left:4px solid #e9b44c;color:#f6efe0;font:600 18px/1.2 "Barlow Condensed","Arial Narrow",Arial,sans-serif;max-width:min(520px,88vw)}
 #sr-net-chip{position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:5;display:none;min-height:36px;padding:6px 14px;border:0;background:rgba(14,27,32,.78);color:#f6efe0;font:700 16px/1 "Barlow Condensed","Arial Narrow",Arial,sans-serif;cursor:pointer}
@@ -346,6 +455,8 @@ body.sr-net-on[data-phase=playing] #sr-net-chip{display:block}#sr-net-chip b{col
     PHRASES.forEach(([t], i) => { const b = document.createElement('button'); b.type = 'button'; b.innerHTML = `<b>${i + 1}</b>${t}`; b.onclick = () => { this.say(i); this._setWheel(false); }; this.elWheel.append(b); });
     for (const e of [this.elPanel, this.elWheel, this.elChip]) for (const t of ['pointerdown', 'mousedown', 'touchstart', 'click', 'wheel']) e.addEventListener(t, (q) => { if (t === 'click' && q.target === this.elPanel) this.close(); q.stopPropagation(); }, { passive: true });
   }
+  _pingText(p) { const ms = p.id === 0 ? this.ms : p.ms || 0; return ms ? `${ms} ms, ${ms < 90 ? 'bien' : ms < 200 ? 'regular' : 'lenta'}` : ''; }
+  _pings() { const L = this.elPanel.querySelectorAll('li em'); [...this.players.values()].forEach((p, i) => { if (L[i]) L[i].textContent = this._pingText(p); }); }
   toast(text) { const d = document.createElement('div'); d.textContent = text; this.elToast.append(d); while (this.elToast.children.length > 4) this.elToast.firstChild.remove(); setTimeout(() => d.remove(), 4200); }
   _setWheel(on) { this.wheel = !!on && this.on; this._wheelDraw(); }
   _wheelDraw() { this.elWheel?.classList.toggle('on', this.wheel); }
@@ -363,10 +474,10 @@ body.sr-net-on[data-phase=playing] #sr-net-chip{display:block}#sr-net-chip b{col
   _tags(live) {
     const cam = this.G.camera, W = innerWidth, H = innerHeight, here = this.G.world?.space?.id || '';
     for (const p of this.players.values()) {
-      let e = p.tag; if (!e) { e = p.tag = document.createElement('div'); e.innerHTML = '<span class="b"></span><span class="n"></span>'; e.style.setProperty('--c', p.color); this.elTags.append(e); }
+      let e = p.tag; if (!e) { e = p.tag = document.createElement('div'); e.innerHTML = '<span class="b"></span><span class="n"></span><span class="v"><i></i></span>'; e.style.setProperty('--c', p.color); this.elTags.append(e); }
       const s = p.cur, v = this._v; let on = live && !!s && s.m !== 4 && s.room === here && this.G.state.phase === 'playing';
       if (on) { const q = p.ped; if (q?.seat) v.copy(q.position).setY(q.position.y + 1.2); else v.set(s.x, s.y + 2.12, s.z); const d = v.distanceTo(cam.position); v.project(cam); on = v.z < 1 && d < 180 && Math.abs(v.x) < 1.1 && Math.abs(v.y) < 1.1;
-        if (on) { const t = p.name + (s.fl & 1 ? ' · en pausa' : s.fl & 2 ? ' · en una escena' : d > 25 ? ` · ${Math.round(d)} m` : ''); if (e._t !== t) e.lastChild.textContent = e._t = t; const b = p.say?.text || ''; if (e._b !== b) e.firstChild.textContent = e._b = b; e.style.transform = `translate(${((v.x + 1) / 2 * W).toFixed(1)}px,${((1 - v.y) / 2 * H).toFixed(1)}px) translate(-50%,-100%)`; } }
+        if (on) { const t = p.name + (s.fl & 1 ? ' · en pausa' : s.fl & 2 ? ' · en una escena' : d > 25 ? ` · ${Math.round(d)} m` : ''); if (e._t !== t) e.children[1].textContent = e._t = t; if (e._hp !== s.hp) { e._hp = s.hp; e.children[2].style.display = s.hp > 99 ? 'none' : ''; e.children[2].firstChild.style.width = s.hp + '%'; } const b = p.say?.text || ''; if (e._b !== b) e.firstChild.textContent = e._b = b; e.style.transform = `translate(${((v.x + 1) / 2 * W).toFixed(1)}px,${((1 - v.y) / 2 * H).toFixed(1)}px) translate(-50%,-100%)`; } }
       const dsp = on ? '' : 'none'; if (e.style.display !== dsp) e.style.display = dsp;
     }
   }
@@ -374,22 +485,24 @@ body.sr-net-on[data-phase=playing] #sr-net-chip{display:block}#sr-net-chip b{col
     if (!this.elChip) return; const n = this.players.size + 1; this.elChip.innerHTML = `<b>${n}</b> en la sala · Frases${matchMedia('(pointer:coarse)').matches ? '' : ' (B)'}`;
     if (!this.panelOpen) return; const E = this.elPanel, el = (t, o = {}, ...k) => { const e = Object.assign(document.createElement(t), o); e.append(...k); return e; }, btn = (text, fn, cls = '') => el('button', { type: 'button', textContent: text, className: cls, onclick: fn });
     const box = el('div', { className: 'caja' }); box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', 'Multijugador'); box.append(el('div', { className: 'cab' }, el('h2', { textContent: 'Multijugador' }), btn('Cerrar', () => this.close(), 'g p')));
+    const asp = () => { const d = el('div', { className: 'asp' }); LOOKS.forEach((L, i) => { const k = el('i'); k.style.background = L.shirt; const b = btn('', () => this.setLook(i), i === this.look ? 'on' : ''); b.setAttribute('aria-pressed', String(i === this.look)); b.append(k, L.n); d.append(b); }); return d; };
     if (this.err) box.append(el('p', { className: 'err', textContent: this.err }));
     if (this.blocked) { const a = el('a', { href: HOME, target: '_blank', rel: 'noopener', textContent: HOME }); a.style.color = '#e9b44c'; box.append(el('p', { textContent: 'Aquí dentro el juego no puede conectarse con otros jugadores. Para jugar con amigos, abridlo todos en su página:' }), el('p', {}, a)); }
     else if (this.state === 'busy') box.append(el('p', { textContent: this.host ? 'Creando la sala…' : 'Entrando en la sala…' }), btn('Cancelar', () => { this.link_no++; this._down(); }, 'g'));
+    else if (this.back) box.append(el('p', { textContent: 'Volviendo a la sala ' + this.code + '…' }), btn('Dejarlo', () => { this.back = false; this.link_no++; this._down(); }, 'g'));
     else if (this.state === 'off') {
       const nick = el('input', { type: 'text', maxLength: 14, value: this.name, placeholder: 'Un apodo, no tu nombre real', autocomplete: 'off', spellcheck: false }); nick.setAttribute('aria-label', 'Apodo'); const keep = () => { this.name = nick.value.trim() ? cleanName(nick.value) : ''; store.set('solrojo.nick', this.name); };
       const code = el('input', { type: 'text', maxLength: 8, value: this._code || this.invite || '', placeholder: 'Código de 6', autocomplete: 'off', spellcheck: false }); code.setAttribute('aria-label', 'Código de la sala'); code.style.textTransform = 'uppercase'; const go = () => { keep(); this._code = code.value; this.join(code.value); };
       nick.onchange = keep; code.onkeydown = (e) => { if (e.key === 'Enter') go(); };
-      box.append(el('p', { textContent: 'Una sala privada para ti y hasta cinco amigos. Solo entra quien tenga el código.' }), el('h3', { textContent: 'Tu apodo' }), el('div', { className: 'fila' }, nick), el('h3', { textContent: 'Entrar en la sala de un amigo' }), el('div', { className: 'fila' }, code, btn('Entrar', go, 'pri')), el('h3', { textContent: 'O crea la tuya' }), btn('Crear sala', () => { keep(); this.create(); }),
-        el('small', { textContent: 'Compartís la ciudad: os veis andar, conducir, volar y disparar, y podéis ir en el mismo coche. El tráfico, la policía, las misiones y el dinero son de cada uno. Para encontraros se usa un servicio gratuito, PeerJS. Después los ordenadores se conectan entre sí y pueden ver la dirección de internet del otro: juega solo con gente que conozcas.' }));
+      box.append(el('p', { textContent: 'Una sala privada para ti y hasta cinco amigos. Solo entra quien tenga el código.' }), el('h3', { textContent: 'Tu apodo' }), el('div', { className: 'fila' }, nick), el('h3', { textContent: 'Cómo te ven los demás' }), asp(), el('h3', { textContent: 'Entrar en la sala de un amigo' }), el('div', { className: 'fila' }, code, btn('Entrar', go, 'pri')), el('h3', { textContent: 'O crea la tuya' }), btn('Crear sala', () => { keep(); this.create(); }),
+        el('small', { textContent: 'Compartís la ciudad: os veis andar, conducir, volar y disparar, y podéis ir en el mismo coche. Si estáis cerca, también el tráfico es el mismo. La policía, las misiones y el dinero son de cada uno. Para encontraros se usa un servicio gratuito, PeerJS. Después los ordenadores se conectan entre sí y pueden ver la dirección de internet del otro: juega solo con gente que conozcas.' }));
     } else {
       const link = location.origin + location.pathname + '?sala=' + this.code;
       box.append(el('h3', { textContent: 'Código de la sala' }), el('div', { className: 'cod', textContent: this.code }), el('div', { className: 'fila' }, btn('Copiar enlace', async (e) => { const b = e.currentTarget; try { await navigator.clipboard.writeText(link); b.textContent = 'Copiado'; } catch (q) { b.textContent = 'Copia el código a mano'; } }, 'g')), el('h3', { textContent: `Jugadores, ${n} de ${MAX}` }));
       const ul = el('ul'); const row = (id, name, c, ...k) => { const i = el('i'); i.style.background = c; ul.append(el('li', {}, i, el('span', { textContent: name }), ...k)); }; row(this.id, this.name + ' (tú)' + (this.host ? ', anfitrión' : ''), COLORS[this.id]);
-      for (const p of this.players.values()) row(p.id, p.name + (p.id === 0 ? ', anfitrión' : ''), p.color, btn('Ir a su lado', () => this.goTo(p.id), 'g p'), ...(this.host ? [btn('Sacar', () => this.kick(p.id), 'g p')] : []));
+      for (const p of this.players.values()) row(p.id, p.name + (p.id === 0 ? ', anfitrión' : ''), p.color, Object.assign(el('em'), { textContent: this._pingText(p) }), btn('Ir a su lado', () => this.goTo(p.id), 'g p'), ...(this.host ? [btn('Sacar', () => this.kick(p.id), 'g p')] : []));
       const ck = el('input', { type: 'checkbox', checked: this.pvp, disabled: !this.host, onchange: () => { this.pvp = ck.checked; this._world(); if (!this._live()) this.cast({ t: 'w', h: this.G.time.hour, k: this.G.gfx?.weather?.kind || 'clear', pvp: this.pvp }); } });
-      box.append(ul, el('label', {}, ck, el('span', { textContent: this.host ? 'Podemos hacernos daño' : 'Podéis haceros daño (lo decide el anfitrión)' })), el('p', { textContent: this.G.state.phase === 'title' ? 'Cierra esto y empieza a jugar. En la ciudad, pulsa B para las frases y F junto al coche de un amigo para subir.' : 'Pulsa B para las frases y F junto al coche de un amigo para subir con él.' }), btn('Salir de la sala', () => this.leave(), 'g'));
+      box.append(ul, el('h3', { textContent: 'Cómo te ven los demás' }), asp(), el('label', {}, ck, el('span', { textContent: this.host ? 'Podemos hacernos daño' : 'Podéis haceros daño (lo decide el anfitrión)' })), el('p', { textContent: this.G.state.phase === 'title' ? 'Cierra esto y empieza a jugar. En la ciudad, pulsa B para las frases y F junto al coche de un amigo para subir.' : 'Pulsa B para las frases y F junto al coche de un amigo para subir con él.' }), btn('Salir de la sala', () => this.leave(), 'g'));
     }
     const f = E.contains(document.activeElement); E.replaceChildren(box); if (f) box.querySelector('input,button')?.focus();
   }

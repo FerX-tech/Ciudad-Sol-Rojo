@@ -41,7 +41,7 @@ const TXT = {
   mine: ['Lentejas de ayer. Siguen siendo mejores que mucha gente.', 'Medio limón y esperanza. Me quedo la tortilla.', 'Un táper sin nombre. En mi propia nevera. Me lo como.'], theirs: ['Un yogur que pone "NO TOCAR". Tocado.', 'Tortilla de patatas. Con cebolla: gente de bien.', 'Un táper de albóndigas. Me llevo dos. Vale, cuatro.', 'Gelatina de color inexplicable. Pasa sola.'], fridgeNo: ['Ya no queda nada. Ni la luz tiene ganas.', 'Hielo y remordimientos. Suficiente por hoy.'],
   nothing: ['Calcetines desparejados. Una vida entera de calcetines.', 'Un cajón lleno de otros cajones más pequeños.', 'Pilas gastadas, un mechero y un menú de 1998.', 'Cables. Nadie sabe de qué. Nadie los tira.', 'Nada. Bueno, polvo con antigüedad.'], done: ['Aquí ya he mirado. Dos veces sería feo.', 'Vacío. Y sé de quién es la culpa.'], intruder: ['¿Y usted quién es? Bueno, límpiese los pies.', 'Si es por la gotera, llega dos inviernos tarde.', '¡Anda! Un señor en mi salón. Con grasa en las manos.', 'La puerta estaba abierta. Eso no es una invitación, ¿eh?', 'Si viene a vender algo, ya no compramos nada desde el piano.'], owned: ['¡Oiga! ¡Que eso es mío!', '¡Eh! ¿Le ayudo a llevarse también el sofá?', '¡Suelte eso o llamo a mi hermana, que es peor que la policía!'], callCops: '¡Policía! ¡Un señor con chaqueta de taller, en mi casa!',
   arcade: ['Fin de la partida. Récord: "BERTA". Cómo no.', '¡Récord! Pongo mis iniciales: NV. Nadie vino.', 'Me ha ganado una gamba. Con un solo botón.'], claw: ['La pinza tiene miedo al compromiso.', 'Casi. Lo ha rozado con cariño y se ha ido.'], clawWin: '¡Un peluche! Se llama Expediente.', juke: ['Suena algo de Los Farolillos. O una avería. Bonito igual.', 'Un bolero. Los de la barra lloran con disimulo.'],
-  rich: ['¿Es usted el de la piscina o el de los cuadros?', 'No pise la alfombra. Tiene más años que su familia.', 'Mi abogado vive arriba. Bueno, en el armario.'], portera: ['Al del cuarto le llegan paquetes a las tres. DE LA MAÑANA.', 'Yo no soy cotilla. Me lo cuentan todo porque pregunto.', 'Usted es el hijo de Montero. Qué chaqueta. Qué barbaridad.', 'Límpiese los pies, que acabo de fregar en 1997.'],
+  rich: ['¿Es usted el de la piscina o el de los cuadros?', 'No pise la alfombra. Tiene más años que su familia.', 'Mi abogado vive arriba. Bueno, en el armario.'], portera: ['Al del cuarto le llegan paquetes a las tres. DE LA MAÑANA.', 'Yo no soy cotilla. Me lo cuentan todo porque pregunto.', 'Usted es el hijo de Javier Vargas. Tiene su misma cara.', 'Límpiese los pies, que acabo de fregar en 1997.'],
   hotel: ['Bienvenido. El desayuno es hasta las diez y la discusión, hasta las once.', 'Tenemos vistas al mar. Desde el tejado, de puntillas.'], motel: ['La siete está libre. Siempre está libre. No pregunte.', 'Aquí nadie se llama como dice. Ni el flamenco.', 'Toallas, dos dólares. Silencio, cinco.'], guest: ['He pedido vistas al mar y me han dado un cuadro.', '¿Usted también oye el flamenco por las noches?', 'Venía dos días. En abril.'],
   officeRec: ['¿Tiene cita? No la tiene nadie. Es un concepto.', 'Séptima planta, tercera puerta, segunda oportunidad.'], valcRec: ['El señor Aldana no recibe. Ni devuelve.', 'La playa abre en 2031. Bueno, lo que era la playa.', 'Le tomo nota y la pierdo. Es el procedimiento.'], valcSec: ['El señor Aldana está volando. Literalmente.', 'Esos planos no los ha visto usted. Yo tampoco.'], exec: ['Comprar. Vender. Comer. En ese orden, si da tiempo.', 'Mi asesor me ha recomendado otro asesor.'], guard: ['Circule. Con elegancia, que esto es mármol.', 'Llevo doce años de pie. Mis zapatos piden la jubilación.'], worker: ['Estoy en una reunión. Con el café.', 'Si pasa el jefe, usted es de Informática.', 'El informe está casi. Casi empezado.', 'Tenemos una sinergia en la impresora.'], ware: ['¿Dónde quieres esto? ¿Y esto otro? ¿Y a mí?', 'Lo frágil va abajo. Así ya no es frágil.', 'Si se cae una caja, no la hemos visto caer.'], janitor: ['Aquí guardo lo que nadie quiere. Tengo de todo.', 'No toque la bici. Es de mi otro yo, el deportista.'],
   client: ['Solo estoy mirando. Desde las diez.', '¿Trabaja usted aquí? Tiene cara de saber precios.', 'Lo quería en azul. No sé el qué.', 'Mi mujer me ha dicho "ahora salgo". Era martes.'], diner: ['El menú, bien. La vida, regular.', 'No me mire el plato, que se enfría de vergüenza.', 'Aquí se come de miedo. El miedo es la cuenta.'], barfly: ['Yo antes tenía un barco. Antes de tener un bar.', 'La próxima la paga usted. Es tradición desde hoy.', 'Mi psicólogo se llama Paco y tira cañas.', 'Tres hielos. Cuatro es un iglú.'], laundry: ['Entran doce calcetines y salen once. Aquí hay mafia.', 'Vengo por el ruido. En casa hay demasiado silencio.'], salon: ['Rosi me peina desde que el muelle era de madera.', 'Dicen que Aldana lleva peluquín. Lo dice Rosi. Lo sabe todo el mundo.'],
@@ -1220,12 +1220,12 @@ function flatLobby(K, ctx) {
   P.wall('R', 0.75, () => F.sign(K, 's_neonsol', 2.45, 0.6, 1.5)); return K.finish({ light: { sky: '#fff0dc', ground: '#7a6654', intensity: 0.95 }, day: 0.3 });
 }
 
-// ---- Gael's own place
+// ---- Daniel's own place
 const RECETAS = [ // dishes for one, for the kitchen of the flat and those of the motorhomes: r rations, t hours, f food, h health, v speed of the needle
   { id: 'tostada', n: 'Tostada con tomate', r: 1, t: 0.15, f: 18, h: 8, v: 1.0, d: 'Pan, tomate rallado, aceite y sal. Cuatro cosas y ninguna sobra.', bien: 'Crujiente por fuera. Hay días que empiezan bien.', mal: 'Negra por un lado y fría por el otro. Un clásico mío.' },
   { id: 'gazpacho', n: 'Gazpacho', r: 1, t: 0.3, f: 22, h: 14, v: 0.9, d: 'No se cuece: se bate y se espera. Lo segundo cuesta más.', bien: 'Frío y con su punto de vinagre. El verano, en vaso.', mal: 'Le sobra ajo. Mañana no me besa ni la brisa.' },
   { id: 'tortilla', n: 'Tortilla de patatas', r: 2, t: 0.7, f: 42, h: 20, v: 1.25, d: 'Con cebolla. El secreto es la vuelta: ni un segundo antes.', bien: 'Dorada, jugosa y de una pieza. A mi padre se le caía siempre.', mal: 'Se ha roto al darle la vuelta. Lo llamaré revuelto.' },
-  { id: 'pasta', n: 'Pasta con sardinas', r: 2, t: 0.5, f: 40, h: 18, v: 1.15, d: 'Receta de cocina de barco: lo que haya, y sardinas.', bien: 'Al dente. Seis años en un barco enseñan algo.', mal: 'Un engrudo con espinas. En el barco me habrían tirado al agua.' },
+  { id: 'pasta', n: 'Pasta con sardinas', r: 2, t: 0.5, f: 40, h: 18, v: 1.15, d: 'Lo que haya en casa, y sardinas.', bien: 'Al dente. Siete años cocinando para uno enseñan algo.', mal: 'Un engrudo con espinas. Menos mal que como solo.' },
   { id: 'lentejas', n: 'Lentejas de Paquita', r: 3, t: 1.5, f: 62, h: 30, v: 0.85, d: 'Fuego lento. Me dio la receta por debajo de la puerta.', bien: 'Saben a domingo y a radio encendida.', mal: 'Se han agarrado al fondo. Como yo a este sitio.' },
   { id: 'arroz', n: 'Arroz a banda', r: 3, t: 1.0, f: 60, h: 32, v: 1.4, d: 'No se remueve. No se habla. No se abre la tapa.', bien: 'Socarrat en el borde. Que venga alguien a verlo.', mal: 'Arroz caldoso, digamos. Lo digo yo antes de que lo diga nadie.' },
 ];
@@ -1452,7 +1452,7 @@ function warehouse(K, ctx) {
 }
 
 // ================================================================================================ shops
-// theme: found by the shop's name first, then by its kind. deco = something for Gael's flat.
+// theme: found by the shop's name first, then by its kind. deco = something for Daniel's flat.
 const THEMES = {
   fruteria: { re: /fruter|huerta|flor(?!is).*mercad/i, c: '#2e8b57', w: '#f3ead2', f: 'terra', menu: 'fruit' }, panaderia: { re: /panader|trigal|pan\b/i, c: '#8a5a2b', w: '#f6dfb8', f: 'terra' }, cafe: { re: /caf[eé]/i, c: '#1f6f78', w: '#e9d6bc', f: 'parquet' },
   helados: { re: /helad/i, c: '#ff9ec4', w: '#fff0f4', f: 'check' }, pizza: { re: /pizz/i, c: '#b8321f', w: '#f1d6b0', f: 'terra' }, pollo: { re: /pollo/i, c: '#e0a010', w: '#fff1cc', f: 'check' }, tacos: { re: /taco|taquer/i, c: '#1f8a70', w: '#ffe2c2', f: 'terra' },
@@ -1847,7 +1847,7 @@ export class Interiors {
     }
     U.uArr.value = makeArrayTexture(); U.uView.value = makeViews(); U.uPic.value = makePics(PIC_DEFS); this.telly = new Telly(); U.uScr.value = this.telly.tex;
     U.uView.value.wrapS = THREE.RepeatWrapping; makeMaterials(low);
-    // soft contact shadows under Gael and the people of the room (one draw call)
+    // soft contact shadows under Daniel and the people of the room (one draw call)
     const bg = new THREE.PlaneGeometry(1, 1); bg.rotateX(-Math.PI / 2);
     const bm = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, color: '#000000', opacity: 0.55, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -3, alphaMap: canvasTexture(64, 64, (x) => { const g = x.createRadialGradient(32, 32, 2, 32, 32, 32); g.addColorStop(0, '#fff'); g.addColorStop(0.45, '#999'); g.addColorStop(1, '#000'); x.fillStyle = g; x.fillRect(0, 0, 64, 64); }, { srgb: false }) });
     this.blobs = new THREE.InstancedMesh(bg, bm, 16); this.blobs.count = 0; this.blobs.frustumCulled = false; this.blobs.renderOrder = 1; this.root.add(this.blobs);
@@ -1883,7 +1883,7 @@ export class Interiors {
    *   exits?: [{ id, x, z, label, to: 'door' | doorId | 'roof' }] (the door at the origin is implicit),
    *   arrive?: [lx, lz, localHeading] where people coming by lift or from a roof hut appear (rooms with floor need it),
    *   uses?: [{ x, z, r, label, fn(I, use), pri? }] things to use with G ("Pulsa [G] para <label>"),
-   *   people?: [{ x, y?, z, h, arch, look?, idle, seat?, name, lines, role?, controller?, route?: [[x, z, h, idle, seconds]] }] spawned while Gael is inside,
+   *   people?: [{ x, y?, z, h, arch, look?, idle, seat?, name, lines, role?, controller?, route?: [[x, z, h, idle, seconds]] }] spawned while Daniel is inside,
    *   spots?: { name: [lx, lz, h] } free places for missions, day?: 0..1 how much daylight comes in,
    *   update?(dt), onEnter?(), onExit?(), dispose?() }
    * ctx = { G, THREE, I (this), door, floor (lift stop id or null), rng, toWorld(lx, ly, lz) -> Vector3, heading(localHeading) -> world heading, y: SPACE_Y }
@@ -1913,7 +1913,7 @@ export class Interiors {
     return out.set(f.x + lx * f.c + lz * f.s, SPACE_Y + ly, f.z - lx * f.s + lz * f.c);
   }
   /** Mission marker / contact position inside a building: { x, y, z, heading, space, door }. heading is local (0 = inwards). */
-  // opts: { floor: lift stop, via: door id that shows the marker while Gael is outside (default: the street door) }
+  // opts: { floor: lift stop, via: door id that shows the marker while Daniel is outside (default: the street door) }
   spot(doorId, lx, lz, heading = 0, ly = 0, opts = {}) {
     const d0 = typeof doorId === 'string' ? this.G.world.doorById(doorId) : doorId;
     if (!d0) return null;
@@ -1977,7 +1977,7 @@ export class Interiors {
     const tb = performance.now();
     try { r = build(ctx); } catch (e) { console.error('[interiors build]', kind, e); }
     if (!r) r = this.kinds.default(ctx);
-    this.buildMs = performance.now() - tb;            // geometry only; openMs = everything up to Gael standing inside
+    this.buildMs = performance.now() - tb;            // geometry only; openMs = everything up to Daniel standing inside
     const [w, d, h] = r.size, x0 = r.x0 ?? -w / 2, x1 = x0 + w;
     r.group.position.set(f.x, SPACE_Y, f.z); r.group.rotation.y = f.a;
     this.root.add(r.group); this.root.visible = true;
@@ -2127,7 +2127,7 @@ export class Interiors {
     this._lampK = LAMP_K * (1 - 0.35 * k);
   }
 
-  // the pool serves the lamps nearest to Gael; a light that changes lamp fades out and in again
+  // the pool serves the lamps nearest to Daniel; a light that changes lamp fades out and in again
   _lamps(dt, now = false) {
     const r = this.room, L = this.lights, P = this.G.player.position, n = L.length; if (!r.lamps.length) return;
     for (const s of r.lamps) { if (!s.w) s.w = this.toWorld(r.door, s.x, s.y, s.z); s.d = Math.hypot(s.w.x - P.x, s.w.z - P.z) - (s.intensity || 12) * 0.06 - (L.some((l) => l.userData.lamp === s) ? 1.2 : 0); }
@@ -2169,7 +2169,6 @@ export class Interiors {
       : G.world.nearestDoor(px, pz, 1.6, P.position.y) || (P._enter || P.state !== 'foot' ? null : this._vanDoor(px, pz, P.position.y));
     this.near = near;
     if (near && this._walkThrough(near, r, dt)) return;
-    if (near && !r && G.story3?.morning?.asks?.()) { this._hint = null; return; } // the caretaker is beside the door: this G is hers
     // things to use: nearest wins, what he looks at wins over what is behind him
     let use = null, bs = 1e9;
     if (r) {
@@ -2180,6 +2179,7 @@ export class Interiors {
       if (near) { const q = this._insidePos(near), s = Math.hypot(px - q.x, pz - q.z) - 0.2; if (s < bs) use = null; else near = null; }
     }
     this.nearUse = use;
+    if (G.time.t - (G.missions?.wantsG ?? -9) < 0.2) { this._hint = null; return; } // the story has something for the same key right here
     if (!near && !use) { this._hint = null; return; }
     const open = !!r || this.isOpen(near), key = use ? use.label + (use.ped ? use.ped.id ?? '' : use.x + ',' + use.z) : near.id + !!r;
     if (this._hint !== key) { this._hint = key; G.hud?.help?.(use ? `Pulsa [G] para {${use.label}}` : r ? 'Pulsa [G] para salir' : near.kind === 'azotea' ? `Pulsa [G] para bajar a {${this.anchor(near).name || 'el edificio'}}` : open ? `Pulsa [G] para entrar en {${near.name || 'el edificio'}}` : this._unbuilt(near) ? `{${near.name}}: cerrado por ensayo general` : `{${near.name}}: cerrado. Abre de ${clockText(near.hours[0])} a ${clockText(near.hours[1])}`, 2600); }
@@ -2230,14 +2230,14 @@ export class Interiors {
       const w = r.peds.find((p) => p.alive && !p.removed && p.room.lines && ['clerk', 'resident'].includes(p.room.role));
       if (w) this.G.hud?.subtitle?.(w.room.name, this.pick(w.room.role === 'resident' ? TXT.intruder : w.room.lines), 3200, { priority: -1 });
     }
-    // people greet Gael with a look
+    // people greet Daniel with a look
     const P = this.G.player; for (const p of r.peds) { if (!p.alive || p.controller || p.state !== 'idle' || p.room.idle === 'sit' || p.room.fixed || p.route) continue; const dx = P.position.x - p.position.x, dz = P.position.z - p.position.z, near = dx * dx + dz * dz < 7; const want = near && this.G.state.phase === 'playing' ? Math.atan2(dx, dz) : p.homeH; if (p.room.role === 'clerk' && Math.abs(wrapAngle(want - p.homeH)) > 1.2) continue; p.heading += wrapAngle(want - p.heading) * Math.min(1, dt * 4); }
   }
   _face(u) { const P = this.G.player; if (!u.ped) return; P.heading = Math.atan2(u.ped.position.x - P.position.x, u.ped.position.z - P.position.z); }
 
-  // ================================================================ what Gael can do inside. Uses call these: fn(I, use)
+  // ================================================================ what Daniel can do inside. Uses call these: fn(I, use)
   pick(a) { let q = a[(Math.random() * a.length) | 0]; if (a.length > 1 && q === this._lastPick) q = a[(a.indexOf(q) + 1) % a.length]; return (this._lastPick = q); }
-  say(who, text, ms) { this.G.hud?.subtitle?.(who || 'Gael', text, ms || clamp(1500 + text.length * 52, 2200, 6500)); }
+  say(who, text, ms) { this.G.hud?.subtitle?.(who || 'Daniel', text, ms || clamp(1500 + text.length * 52, 2200, 6500)); }
   sfx(name, o) { this.G.audio?.play?.(name, o); }
   note(t) { this.G.hud?.notify?.(t, 2200); }
   heal(n) { const P = this.G.player; if (P.heal) P.heal(n); else P.health = Math.min(100, P.health + n); }
@@ -2368,6 +2368,7 @@ export class Interiors {
     const K0 = this._skin0 || (this._skin0 = { shirt: m.shirt.map, sleeve: m.sleeve?.map, jeans: m.jeans?.color?.getHex(), shoe: m.shoe?.color?.getHex() });
     for (const t of this._skinTex || []) t.dispose(); this._skinTex = [];
     if (!o.shirt) { m.shirt.map = K0.shirt; if (m.sleeve) m.sleeve.map = K0.sleeve; } else { const a = shirtTexture(o.shirt, true), b = shirtTexture(o.shirt, false); this._skinTex = [a, b]; m.shirt.map = a; if (m.sleeve) m.sleeve.map = b; }
+    for (const k of ['shirt', 'sleeve']) if (m[k]?.bumpMap) { m[k].bumpMap = m[k].map; m[k].roughness = o.shirt ? 0.86 : 0.48; } // the relief goes with the cloth
     m.jeans?.color?.set(o.jeans ?? K0.jeans ?? '#ffffff'); m.shoe?.color?.set(o.shoe ?? K0.shoe ?? '#ffffff');
   }
 

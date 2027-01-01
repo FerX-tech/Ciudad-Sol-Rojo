@@ -1,10 +1,9 @@
 // SOL ROJO — Puerto Palmera · missions.js
-// The machinery of the story ("Línea Roja", 28 jobs in the order of CAMPAIGN), Act I and "El prototipo", side activities (Conchas
+// The machinery of the story (30 jobs in the order of CAMPAIGN, written in campaign.js), side activities (Conchas
 // Doradas, saltos, carrera, repartos), shops (Armería Tornillo, La Espuma), safehouse save, money & progress data.
 // Talks to other modules only through G / G.events (every call guarded).
 import * as THREE from 'three';
-import * as ENGINES from './engines.js';
-import { clamp, lerp, damp, TAU, canvasTexture, formatMoney } from './util.js';
+import { clamp, lerp, TAU, canvasTexture, formatMoney } from './util.js';
 
 // ----------------------------------------------------------------------------- constants
 export const COL = {
@@ -19,7 +18,7 @@ const BEAM_OPACITY = 0.62;
 const smooth01 = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
 // The cast by internal key: the name that speaks in the subtitles. The camera of a scene looks for HERO when he talks.
-const HERO = 'Gael';
+const HERO = 'Daniel';
 const CAST = {
   marisol: 'Nadia', tito: 'Berta', ramos: 'Cobos', plomo: 'Tornillo', chispa: 'Sami', perla: 'Olvido', baldo: 'Prat', ruiz: 'Pons', norma: 'Irene',
   remedios: 'Paquita', quiroga: 'Arce', valcarcel: 'Víctor', dalia: 'Cromo', celso: 'Julián', cromado: 'Cromado',
@@ -65,50 +64,13 @@ const CAST_LOOKS = {
 const CONTACT_LOOKS = { marisol: CAST_LOOKS.marisol, tito: CAST_LOOKS.tito, ramos: CAST_LOOKS.ramos, plomo: CAST_LOOKS.plomo };
 
 // ----------------------------------------------------------------------------- the campaign
-// "Línea Roja". The order is a save format: a save holds an index into this list (serialize().campaign says which list). Jobs of
-// story2/3/4.js fill their place by id with addStory(); a place that nobody fills is stepped over.
-const CAMPAIGN = ['vuelta', 'frio', 'entrega', 'cobros', 'colas', 'calor', 'altavoz', 'puerto', 'medusa', 'masia', 'puerta', 'ruedas', 'alas', 'sobrevuelo', 'ensayo', 'tejados',
-  'curva', 'banco', 'golpe', 'apagado', 'padre', 'lonja', 'temporal', 'quiroga', 'convoy', 'pista', 'puente', 'sol', 'traspaso', 'inventario', 'solrojo'];
-const CAMPAIGN_V = 5;
-/** Place in this list of job i of list 4 (the betas), which had no masia, ensayo or convoy. */
-export const storyFrom4 = (i) => i + (i > 9 ? 1 : 0) + (i > 13 ? 1 : 0) + (i > 22 ? 1 : 0);
-const ACTS = [[0, 'Acto I · Ralentí'], [8, 'Acto II · Par máximo'], [20, 'Acto III · Línea roja'], [28, 'Epílogo · Punto muerto']];
-// id: [title, giver, reward, page of the diary (text, or a function of G.vida.flags)]
-const SLATE = {
-  vuelta: ['La pieza', 'marisol_safe', 1000, 'Le he enseñado el pistón a Berta. Lo ha mirado medio segundo y me ha dicho que estoy flaco. Berta mira las cosas medio segundo cuando ya las ha visto antes.'],
-  frio: ['Arranque en frío', 'tito', 1200, (F) => 'El Tronador de mi padre ha arrancado. Era la quinta bujía. ' + (F.frio === 'verdad' ? 'A Berta le he dicho lo del soplete. Ha abierto la boca, la ha cerrado y me ha mandado cerrar el capó.' : 'Berta me ha preguntado por qué no escribía. Le he hablado de turnos de noche. Los dos hemos mirado al motor.')],
-  entrega: ['Recuperación', 'marisol', 2000, 'He recuperado un coche para Nadia. Ciento cuarenta por hora y se oía el reloj del salpicadero. Alguien ha rellenado el motor de resina para que nadie mire. Nadie sella un motor del que está orgulloso.'],
-  cobros: ['Tres facturas', 'tito', 1800, (F) => 'Tres personas con el mismo motor fantasma y tres mentiras a medida. ' + (F.cobros === 'cuenta' ? 'A Puri le he dicho la verdad y se le ha derretido una cubeta de pistacho escuchándome.' : 'A Puri no le he dicho lo que lleva debajo. Me ha regalado un polo de limón. No me lo he podido acabar.')],
-  colas: ['Cromados', 'tito', 2500, 'Las piezas viajan en furgonetas plateadas, con etiqueta y todo: N9. Por la radio, una mujer me ha dado recuerdos para mi padre y luego se ha acordado.'],
-  calor: ['Café con Cobos', 'ramos', 3000, 'Cobos me debía un café y me ha pagado con tres patrullas. El parte del incendio tiene cuatro páginas y me ha dado tres. El dos y el cuatro no se dan la mano.'],
-  altavoz: ['De oído', 'tito', 4500, 'He seguido un camión por el ruido, con la ventanilla bajada, como cuando mi padre me tapaba los ojos y me hacía adivinar coches. Terminaba siempre en el puerto.'],
-  puerto: ['Nave 9', 'marisol', 4000, (F) => 'El banco de mi padre estaba en la Nave 9, con las rayas de mi estatura en la pata. ' + (F.nave === 'chico' ? 'He sacado de allí a un chaval y un solo papel. ' : 'He salido con los brazos llenos de papeles. Un chaval ha salido solo, con las manos quemadas. ') + 'El plano es de marzo del año pasado. En el ataúd había un cigüeñal.'],
-  medusa: ['La luz del fondo', 'perla', 3500, 'Doña Olvido lleva las cuentas a mano y la memoria en la cara. La Nave 9 la paga Aldana. Ella ya lo sabía. Quería ver cuánto tardaba yo.'],
-  masia: ['Ochenta kilos', 'tito', 4000, (F) => 'Berta tenía otro juego de cigüeñal en el pajar de sus padres. Ochenta kilos, pesados dos veces. ' + (F.masia === 'casa' ? 'Le he preguntado quién cerró la caja. Me lo ha dicho sin quitarse las gafas.' : 'Las hemos bajado entre los dos, sin hablar. Pesaban menos que lo que no decíamos.')],
-  puerta: ['Noche en la puerta', 'perla', 4000, 'Ocho horas decidiendo quién entra. Los invitados de Víctor Aldana entran todos. Ahora sé cómo se llaman y qué beben.'],
-  ruedas: ['Casa con ruedas', 'marisol', 4000, 'He llevado una casa entera a la isla sin romper un plato. Lo difícil ha venido después, sentados, sin nada que conducir.'],
-  alas: ['Alas prestadas', 'baldo', 4500, 'El comandante Prat enseña a volar con el ojo que le queda y el humor que le sobra. Desde arriba no se oye nada. Me ha gustado y me ha dado miedo que me gustara.'],
-  sobrevuelo: ['Fotos desde arriba', 'marisol', 6000, 'Aldana tiene una pista que no sale en ningún mapa. En las fotos se ven las frenadas. En la última curva no hay ninguna.'],
-  ensayo: ['La pista que no sale', 'marisol', 6500, (F) => `He dado dos vueltas a la pista que no existe${F.ensayo ? `, la mejor en ${F.ensayo} segundos` : ''}. Todas las marcas acaban en el mismo metro. Ahí no frena nadie. Ahí algo se calla.`],
-  tejados: ['Azotea con vistas', 'chispa', 5500, 'Sami dice que no tiene miedo, que tiene datos. Llevaba un día entero en una azotea con los datos en una mochila y las piernas temblando.'],
-  curva: ['La prueba', 'norma', 9000, (F) => (F.norma === 'pierde' ? 'Irene Vidal me ha ganado por poco y me ha dicho cuánto en metros. ' : 'He ganado a Irene Vidal. Me ha pedido que se lo repita despacio. ') + 'En la meta estaba Víctor. Se acordaba de mi bicicleta mejor que yo.'],
-  banco: ['Banco de potencia', 'valcarcel', 7000, 'He tenido el Candela entre las manos y al dueño detrás. No suena. Al llegar arriba del todo, el tercer pistón contiene la respiración. Las máquinas no lo oyen.'],
-  golpe: ['El prototipo', 'marisol', 12000, 'Nos hemos llevado el coche más silencioso del mundo haciendo un ruido tremendo. Pons lo ha cruzado a la isla debajo de una lona y tres cajas de sardinas.'],
-  apagado: ['El faro apagado', 'celso', 9000, 'El farero oye los motores antes de verlos. Conozco a un solo hombre que ladee así la cabeza. Le enterré hace seis años.'],
-  padre: ['Lo que arde', 'celso', 0, 'Me ha contado la noche entera, sin saltarse la parte en la que queda mal. El soplete estaba cerrado. Seis años cerrándolo cada noche en sueños, y estaba cerrado.'],
-  lonja: ['Libretas mojadas', 'ruiz', 9000, (F) => 'He pescado las cuentas de medio puerto en tres nasas. ' + (F.lonja === 'quiroga' ? 'Se las he dado a la comisaria. Ha pedido una bandeja y papel secante.' : 'Se las he devuelto a Pons. Me ha dado las gracias y una lubina que pesaba lo mismo.')],
-  temporal: ['Temporal', 'quiroga', 8000, 'Ha llovido como si alguien quisiera empezar de cero. Cuatro personas fuera del agua. Ninguna me ha preguntado el apellido.'],
-  quiroga: ['La silla de Cobos', 'quiroga', 6500, 'La página tres estaba donde se guardan las cosas que uno no se atreve a tirar. Una foto de un soplete. Cerrado.'],
-  convoy: ['Kilómetro ochenta', 'tito', 9000, 'Once motores sin nombre, debajo de una lona, y Onofre al volante convencido de que eran lavadoras. Ha parado por educación. Es más de lo que ha hecho nadie en este asunto.'],
-  pista: ['Salida internacional', 'marisol', 9000, 'Víctor tenía un avión en marcha y toda la prisa del mundo. Me preguntó si había comido.'],
-  puente: ['El último puente', 'tito', 14000, 'He cruzado el puente con el coche que no hace ruido y toda la policía haciéndolo por él.'],
-  sol: ['Línea roja', 'perla', 40000, (F) => (F.victor === 'saca' ? 'A 8.200 vueltas se calló. Le saqué por la ventanilla. Pesaba menos de lo que yo recordaba.' : F.victor === 'motor' ? 'A 8.200 vueltas se calló. Le había avisado. Era lo único que nadie había hecho nunca con ese motor.' : 'A 8.200 vueltas se calló. Después sólo quedaban el mar y nosotros.')],
-  traspaso: ['Se abre', 'marisol', 3000, 'Tengo un local, cuatro cajas y ninguna idea de contabilidad. Nadia ha pagado la señal a mi nombre. Dice que a nombre del que se va no alquila nadie.'],
-  inventario: ['Inventario', 'marisol', 10000, 'He pasado lista a lo que debo y a lo que me deben. Las dos columnas tienen los mismos nombres.'],
-  solrojo: ['Al otro lado', 'marisol', 20000, 'Hemos visto salir el sol desde el lado de donde sale. Mi padre me explicó por qué no quería que nadie pasara de ocho mil. Tardó un café entero.'],
-};
-const STORY = CAMPAIGN.map((id) => ({ id, title: SLATE[id][0], giver: SLATE[id][1], reward: SLATE[id][2], diary: SLATE[id][3], impl: null }));
-for (const [id, o] of [['entrega', { needCar: true }], ['colas', { needCar: true }], ['altavoz', { needCar: true }], ['golpe', { places: true }]]) Object.assign(STORY[CAMPAIGN.indexOf(id)], o);
+// The thirty jobs of Daniel Vargas (campaign.js). The order is a save format: a save holds an index into this list
+// (serialize().campaign says which list). campaign.js fills each place by id with addStory().
+const CAMPAIGN = ['volver', 'siete', 'foto', 'conocidos', 'documento', 'pasado', 'periodista', 'cargas', 'secretos', 'amistad', 'vuelo', 'grabacion', 'embalse', 'queda', 'socio', 'caras', 'quiebre', 'desaparecida',
+  'lucia', 'origen', 'cinco', 'testigo', 'noche', 'hombre', 'madre', 'archivo', 'empezar', 'viaje', 'roberto', 'solrojo'];
+export const CAMPAIGN_V = 6;
+const ACTS = [[0, 'Acto I · El regreso'], [6, 'Acto II · Una ciudad de mentiras'], [12, 'Acto III · La traición'], [18, 'Acto IV · El verdadero SOL ROJO'], [24, 'Acto V · El último amanecer']];
+const STORY = CAMPAIGN.map((id) => ({ id, title: id, giver: 'g_' + id, reward: 0, diary: '', impl: null }));
 // stunt jumps are saved as 'j' + index in world.ramps: this list is frozen, new ramps opt in with their own jumpId string
 const JUMP_RAMPS = [4, 6, 0, 2, 5];
 
@@ -135,9 +97,8 @@ const _q = new THREE.Quaternion();
 const _e = new THREE.Euler();
 const _s = new THREE.Vector3();
 const _c = new THREE.Color();
-const UP = new THREE.Vector3(0, 1, 0);
 
-const HP = Math.PI / 2, hyp = Math.hypot;
+const hyp = Math.hypot;
 const money = (n) => formatMoney(n);
 
 // ============================================================================= visuals
@@ -572,7 +533,6 @@ export class Missions {
     ev?.on?.('npc:killed', (e) => { if (e?.fromPlayer) this.data.kills++; });
     ev?.on?.('phase', (e) => { const C = this.choice, off = e?.phase !== 'playing'; if (C) { C.el.classList.toggle('hid', off); C.note?.classList.toggle('hid', off); } this.bench?.el.classList.toggle('hid', off); if (e?.phase === 'title') { this._abortAll(true); this._removeContacts(); } });
     ev?.on?.('game:load', () => this._migrated());
-    this.impls.golpe = (M, run) => M._m_golpe(run);
     this._buildOverlay();
     this._ready = true;
     this._refreshMarkers();
@@ -694,7 +654,7 @@ export class Missions {
     const P = this.places, mk = (...a) => this._mkTrigger(...a);
     this.tGun = mk('gun', 'shop', P.gunMarker, { label: 'Armería Tornillo', foot: true, r: P.gunMarker.space ? 1.0 : 2.0, radius: P.gunMarker.space ? 0.7 : 1.4, height: P.gunMarker.space ? 1.6 : 5.5, sign: ['ARMERÍA TORNILLO', 'Armas · Munición · Chalecos'], onEnter: () => this._openGunShop() });
     this.tSpray = mk('spray', 'spray', P.sprayMarker, { label: 'La Espuma', needCar: true, r: 5.5, radius: 3.6, height: 4, beamOpacity: 0.4, sign: ['TÚNEL LA ESPUMA', 'Lavado · Cera de color · Discreción'], signY: 10.8, onInside: (tr) => this._sprayInside(tr) });
-    this.tSafe = mk('safe', 'safe', P.safeMarker, { label: 'Tu piso', foot: true, r: P.safeMarker.space ? 1.0 : 1.7, radius: P.safeMarker.space ? 0.7 : 1.4, beamOpacity: 0.35, height: P.safeMarker.space ? 1.5 : 4.2, sign: ['PISO DE GAEL', 'Dormir · Guardar'], signW: 3.4, signY: 4.3, onEnter: () => this._saveAtSafehouse(), onInside: () => this._safehouseInside() });
+    this.tSafe = mk('safe', 'safe', P.safeMarker, { label: 'Tu piso', foot: true, r: P.safeMarker.space ? 1.0 : 1.7, radius: P.safeMarker.space ? 0.7 : 1.4, beamOpacity: 0.35, height: P.safeMarker.space ? 1.5 : 4.2, sign: ['PISO DE DANIEL', 'Dormir · Guardar'], signW: 3.4, signY: 4.3, onEnter: () => this._saveAtSafehouse(), onInside: () => this._safehouseInside() });
     if (P.safeMarker.door) { const d = P.safeMarker.door; this.tSafe.sign.position.set(d.ox + Math.sin(d.heading) * 0.3, 4.3, d.oz + Math.cos(d.heading) * 0.3); }
     this.tRace = mk('race', 'race', this.raceStart || P.beach, { label: 'Carrera del Malecón', needCar: true, r: 6, radius: 3.8, height: 5, sign: ['CARRERA DEL MALECÓN', 'Entra con un coche'], signY: 7.5, onEnter: () => this._startRace() });
     this.tPollo = mk('pollo', 'delivery', P.pollo, { label: 'Repartos Pollo Sin Frenos', r: 2.2, sign: ['POLLO SIN FRENOS', 'Se buscan repartidores'], signY: 6.5, onEnter: () => this._startDelivery() });
@@ -710,7 +670,7 @@ export class Missions {
     const spot = this.places['m_' + m.giver] || this.places.m_marisol;
     t.x = spot.x; t.z = spot.z; t.y = spot.y || 0; t.space = spot.space || null; t.spot = spot; t.r = spot.space ? 1.15 : 2.2;
     t.obj.position.set(t.x, t.y + 0.06, t.z);
-    t.label = (CONTACT_NAMES[m.giver] || 'Misión') + ': ' + m.title;
+    t.label = 'Misión: ' + m.title;
     t.hidden = false;
     t.armed = false;
   }
@@ -1127,12 +1087,11 @@ export class Missions {
     const m = STORY[this._next()];
     let txt;
     if (m) {
-      const who = CONTACT_NAMES[m.giver] || 'tu contacto';
-      txt = `Ve a ver a {${who}}: la M del radar`;
+      txt = `{${m.title}}: ve a {${m.where || 'la M del radar'}}`;
       this.target = { x: this.tStory.mx ?? this.tStory.x, z: this.tStory.mz ?? this.tStory.z };
     } else {
       const n = this.extras.filter((d) => this.extraDone.has(d.id)).length; // the story is told: what is left to enjoy
-      txt = `Punto muerto: {ve adonde quieras} · Encargos ${n}/${this.extras.length} · Conchas ${this.shellsFound.size}/${SHELL_COUNT}`;
+      txt = `Historia completa: {ve adonde quieras} · Encargos ${n}/${this.extras.length} · Conchas ${this.shellsFound.size}/${SHELL_COUNT}`;
       this.target = null;
     }
     if (this.G.police?.wanted > 0) {
@@ -1177,7 +1136,7 @@ export class Missions {
     // a skip key pressed just before the scene started (buffered by input) must not skip it straight away
     G.input?.consume?.('mission');
     G.hud?.help?.('Pulsa Intro para saltar la escena', 3000);
-    // face Gael toward the contact for the conversation
+    // face Daniel toward the contact for the conversation
     const c = this._contactPed(opts.contact) || (opts.cast && Object.values(opts.cast).find((p) => p && !p.removed && p.alive));
     const P = G.player;
     if (c && P && !P.vehicle) {
@@ -1229,7 +1188,7 @@ export class Missions {
       }
     }
     let ped = this._contactPed(c.contact), speaker = c.contact && CONTACT_SPEAKER[c.contact];
-    if (c.cast) { // scene with several people: the shot follows whoever speaks, Gael answers the last one
+    if (c.cast) { // scene with several people: the shot follows whoever speaks, Daniel answers the last one
       const p = c.cast[who];
       if (on(p)) { ped = p; speaker = who; } else if (on(c.last)) ped = c.last; else ped = Object.values(c.cast).find(on) || ped;
       c.last = ped;
@@ -1237,7 +1196,7 @@ export class Missions {
     let b;
     if (ped) b = _v2.set(ped.position.x, (ped.position.y || 0) + ((ped.ai?.seatH ? 1.15 : 1.5) * (ped.scale || 1)), ped.position.z);
     else {
-      // nobody to talk to: Gael on his phone, frame him from the front
+      // nobody to talk to: Daniel on his phone, frame him from the front
       const h = pv ? pv.heading : (P.heading || 0);
       b = _v2.set(a.x + Math.sin(h) * 3, a.y, a.z + Math.cos(h) * 3);
     }
@@ -1286,7 +1245,7 @@ export class Missions {
   _missionPressed() {
     const I = this.G.input;
     const hit = !!(I?.action?.('mission') || I?.padPressed?.has?.(14));
-    // during a cutscene A (= jump) also counts as the skip key: the press is used up here, so it cannot make Gael
+    // during a cutscene A (= jump) also counts as the skip key: the press is used up here, so it cannot make Daniel
     // jump the moment the scene hands control back
     if (hit && this.G.state.phase === 'cutscene') I?.consume?.('jump');
     return hit;
@@ -1484,7 +1443,7 @@ export class Missions {
     if (!def) return;
     G.interiors?.forceExit?.();
     G.police?.clear?.(true);
-    if (cp || def.places) { // the mission puts Gael in his place itself (run.from = the checkpoint)
+    if (cp || def.places) { // the mission puts Daniel in his place itself (run.from = the checkpoint)
       this._fade(1, 0.01);
       this._later2(0.15, () => { if (!this._seq) this._fade(0, 0.8); });
       if (P && P.health < 60) P.heal?.(60 - P.health);
@@ -1493,7 +1452,7 @@ export class Missions {
     }
     const at = def.spot || this.places['m_' + def.giver] || this.places.m_marisol;
     const spot = at.space && at.door ? { x: at.door.ox, z: at.door.oz } : at; // indoor givers: back at the door
-    // drop Gael back at the contact (with a car for the missions that start with a drive)
+    // drop Daniel back at the contact (with a car for the missions that start with a drive)
     const needCar = def.needCar;
     const v = P?.vehicle;
     if (v && this._vehOk(v) && !v.air) {
@@ -1656,13 +1615,13 @@ export class Missions {
   // Everything here is undone by _cleanupRun, whatever way the mission ends.
   //
   // CHECKPOINTS. this._checkpoint('La caza', data): from now on a failure offers to go on from there. The retry launches the
-  // mission again with run.from = { name, data }; its start() must look at run.from and place Gael itself (_goto).
+  // mission again with run.from = { name, data }; its start() must look at run.from and place Daniel itself (_goto).
   _checkpoint(name, data = {}) {
     if (!this.run || this.run.cp?.name === name) return;
     this.run.cp = { name, data };
     this.G.hud?.notify?.(`Punto de control: {${name}}`, 2200);
   }
-  /** Puts Gael at a place at once: { x, z, y?, heading? } outdoors or an interiors.spot() / club.spot(). Use it under a fade. */
+  /** Puts Daniel at a place at once: { x, z, y?, heading? } outdoors or an interiors.spot() / club.spot(). Use it under a fade. */
   _goto(s) {
     const G = this.G, P = G.player, I = G.interiors, W = this._W();
     if (!P || !s) return;
@@ -1696,14 +1655,14 @@ export class Missions {
     this._startSeq(seq);
   }
   /** Conversation in the middle of a mission. cast: { Olvido: ped, Pons: ped2 }: the camera follows who speaks. Without
-   *  cast Gael is on the phone. then() runs when it ends or is skipped. o.pair: the cast talks among itself, Gael only watches. */
+   *  cast Daniel is on the phone. then() runs when it ends or is skipped. o.pair: the cast talks among itself, Daniel only watches. */
   _scene(lines, then, cast = null, o = {}) {
     const run = this.run;
     this.G.hud?.clearSubtitles?.();
     this._cutscene(lines, () => { if (this.run === run) then?.(); }, { cast, pair: o.pair });
   }
   /** Objective place: draws disc i, sets the radar target (the door while the place is inside another building, the lift while it
-   *  is on another floor or, with spot.lift, on the roof) and says whether Gael is there. spot = { x, z, y?, space?, door?, lift? }. o: { r, color, i, foot, disc } */
+   *  is on another floor or, with spot.lift, on the roof) and says whether Daniel is there. spot = { x, z, y?, space?, door?, lift? }. o: { r, color, i, foot, disc } */
   _goal(s, o = {}) {
     const W = this._W(), sp = W?.space?.id || null, want = s.space || null, pp = this._ppos(), r = o.r ?? (want ? 1.0 : 2.2), i = o.i || 0;
     let q = s;
@@ -1719,7 +1678,7 @@ export class Missions {
     }
     return sp === want && this._dist(pp, s) < r + 0.3 && Math.abs((pp.y || 0) - (s.y || 0)) < 2.2 && !(o.foot && this.G.player?.vehicle);
   }
-  /** Seats Gael at the controls of v at once (car or aircraft). Use it under a fade. */
+  /** Seats Daniel at the controls of v at once (car or aircraft). Use it under a fade. */
   _board(v) {
     const P = this.G.player; if (!P || !v) return false;
     if (P.vehicle) P.exitVehicle?.(true);
@@ -1749,7 +1708,7 @@ export class Missions {
   _k(name) { const d = this.G.input?.device, K = KEYNAMES[name]; return K ? K[d === 'pad' ? 1 : d === 'touch' ? 2 : 0] : name; }
   /** Look of somebody of the cast, for scenes away from his marker (same as contactLook). */
   _looks(id) { return this.contactLook(id); }
-  /** Bare hands: Gael puts his guns away. */
+  /** Bare hands: Daniel puts his guns away. */
   _fists() { this.G.combat?.select?.('fist', true); }
 
   // PEOPLE. All of these go through ped.controller (cleared by the cleanup).
@@ -1772,7 +1731,7 @@ export class Missions {
     ped.controller = fn;
     return R;
   }
-  /** Walks next to Gael. o: { near = 1.8, speed = 7 } */
+  /** Walks next to Daniel. o: { near = 1.8, speed = 7 } */
   _follow(ped, o = {}) {
     const near = o.near || 1.8;
     ped.controller = (p) => {
@@ -1780,7 +1739,7 @@ export class Missions {
       if (Math.abs(q.y - p.position.y) < 3 && d > near) { const m = p.ai.move || (p.ai.move = {}); m.x = q.x; m.z = q.z; m.speed = clamp(d * 1.5, 1.4, o.speed || 7); p.ai.aim = null; } else { p.ai.move = null; p.ai.aim = q; }
     };
   }
-  /** Stays where he is, looking at Gael (or at a point), with a pose of npcs.js ('chat', 'handsUp', 'argue'...). */
+  /** Stays where he is, looking at Daniel (or at a point), with a pose of npcs.js ('chat', 'handsUp', 'argue'...). */
   _pose(ped, idle, look = null) {
     if (!ped || ped.removed) return;
     this.G.npcs?.setIdle?.(ped, idle);
@@ -1790,7 +1749,7 @@ export class Missions {
   _drop(ped) { if (ped && !ped.removed) { ped.controller = null; if (ped.seat) this.G.npcs?.unseatPed?.(ped); this.G.npcs?.remove?.(ped); } }
 
   // AIR RINGS. _ring(i, { x, y, z, h }, { r, color }) shows gate i facing heading h; _through(p, r, near) says whether the aircraft of
-  // Gael has just passed it (also at high speed: it tests the path since the last call): 1 = through, 2 = missed it by less than
+  // Daniel has just passed it (also at high speed: it tests the path since the last call): 1 = through, 2 = missed it by less than
   // `near` metres (only if near is given), 0 = no.
   _ring(i, p, o = {}) {
     const g = this.airRings[i]; if (!g) return;
@@ -1813,7 +1772,7 @@ export class Missions {
     const d = hyp(x - p.x, y - p.y, z - p.z); return d < r ? 1 : d < near ? 2 : 0;
   }
 
-  // QUESTIONS. A panel with 2 to 4 answers; Gael stands still, the world goes on.
+  // QUESTIONS. A panel with 2 to 4 answers; Daniel stands still, the world goes on.
   // _ask({ who, text, options: [{ id, label, sub? }], time?, note?: html, onPick(id) }): id is null when the time runs out.
   // Two answers: left / right (A D, arrows, d-pad, tap). Three or four: up / down + Enter, or 1-4, or tap.
   _ask(o) {
@@ -1897,7 +1856,7 @@ body.sr-asking #sr-obj,body.sr-asking #sr-fly,body.sr-asking #sr-timer,body.sr-a
   }
 
   /** Credits over live pictures. cards: [{ title, sub, dur?, enter(), shot(t, dt) }]: enter() builds the scene while the screen is
-   *  black (move Gael there too: the world streams around him), shot() moves the camera every frame. then() when they end or are
+   *  black (move Daniel there too: the world streams around him), shot() moves the camera every frame. then() when they end or are
    *  skipped. A card without enter() goes on with the picture of the one before. */
   _credits(cards, then = null) {
     const G = this.G, el = this._ov; let n = -1, t = 0, black = 0.5;
@@ -1935,7 +1894,7 @@ body.sr-asking #sr-obj,body.sr-asking #sr-fly,body.sr-asking #sr-timer,body.sr-a
     if (!v || !s) return; const h = s.heading || 0; if (this._playerIn(v)) this.G.player.exitVehicle?.(true);
     v.position.x = s.x; v.position.z = s.z; v.heading = h; if (v.object) v.object.rotation.y = h; v.velocity?.set?.(0, 0, 0); v.speed = 0; v.y = 0; v.airborne = v.flipped = v.sleep = false; v.tiltX = v.tiltZ = 0; v.parked = true; v.locked = false;
   }
-  /** The old Tronador of Gael's father: the home car, or another like it if that one is scrap. It is not cleared away while the job lasts. */
+  /** The old Tronador of Daniel's father: the home car, or another like it if that one is scrap. It is not cleared away while the job lasts. */
   _tronador() {
     const V = this.G.vehicles; let v = V?.homeCar; if (!this._vehOk(v)) { V?._spawnHomeCar?.(); v = V?.homeCar; }
     if (this._vehOk(v)) { v.persistent = true; this.run?.vehicles.push(v); return v; }
@@ -1956,13 +1915,13 @@ body.sr-asking #sr-obj,body.sr-asking #sr-fly,body.sr-asking #sr-timer,body.sr-a
     if (D.heat > 0.6 && (D.knock = (D.knock || 0) - dt) <= 0) { D.knock = 1.05 - D.heat * 0.7; this.G.audio?.play?.('tick', { volume: 0.35 + D.heat * 0.4, pitch: 0.4 }); }
     return D.heat;
   }
-  /** Somebody of the cast appears at a spot and talks to Gael; he is gone when the mission ends. o: { who: more people { name: ped }, idle }. */
+  /** Somebody of the cast appears at a spot and talks to Daniel; he is gone when the mission ends. o: { who: more people { name: ped }, idle }. */
   _meet(key, at, lines, then, o = {}) {
     const name = this.castName(key), pp = this._ppos(), p = this._spawnPed(at.x, at.z, { kind: 'ped', look: this.contactLook(key), idle: o.idle || 'stand', y: at.y, heading: Math.atan2(pp.x - at.x, pp.z - at.z) });
     if (p) { p.controller = () => {}; this.run.data.met = (this.run.data.met || []).concat(p); }
     this._scene(lines, then, p ? { [name]: p, ...o.who } : o.who || null); return p;
   }
-  /** Sets a car with a driver of its own after Gael (on), or lets it go with the traffic again. */
+  /** Sets a car with a driver of its own after Daniel (on), or lets it go with the traffic again. */
   _tail(v, on = true) {
     if (!this._vehOk(v) || v.driver !== 'ai') return; const A = v.ai;
     if (on) { A.mode = 'chase'; A.target = this.G.player?.vehicle || this.G.player; } else if (A.mode !== 'traffic') { A.mode = 'traffic'; A.target = null; A.path = null; A.from = undefined; }
@@ -2010,7 +1969,7 @@ body.sr-asking #sr-obj,body.sr-asking #sr-fly,body.sr-asking #sr-timer,body.sr-a
   // The place in the story comes from CAMPAIGN; an id that is not there becomes an optional job. def.diary: its page of the diary.
   addStory(def, impl) {
     const i = CAMPAIGN.indexOf(def.id); def.impl = impl;
-    if (i < 0) { this.addExtra(def, impl); return; }
+    if (i < 0) { console.warn('[missions] unknown job', def.id); return; }
     if (STORY[i].impl) return;
     Object.assign(STORY[i], def);
     if (this._ready) this._placeStoryMarker();
@@ -2019,9 +1978,9 @@ body.sr-asking #sr-obj,body.sr-asking #sr-fly,body.sr-asking #sr-timer,body.sr-a
   /** Index of the next job that exists, from i on (default: where the story is). */
   _next(i = this.storyIndex) { while (i < STORY.length && !this._impl(STORY[i])) i++; return i; }
   _act(i) { let t = ''; for (const [a, n] of ACTS) if (i >= a) t = n; return t; }
-  /** Titles of the 28 jobs by save index, for the title screen. */
+  /** Titles of the jobs by save index, for the title screen. */
   titles() { return STORY.map((m) => m.title); }
-  /** Gael's diary: [title, text] for each job, by save index. Show the first `storyIndex`. */
+  /** Daniel's diary: [title, text] for each job, by save index. Show the first `storyIndex`. */
   diary() { const F = this.G.vida?.flags || {}; return STORY.map((m) => [m.title, typeof m.diary === 'function' ? m.diary(F) : m.diary || '']); }
   // Optional jobs, playable in any order: own marker, saved by id in `extra`. Extra def fields: spot (interiors.spot() or
   // { x, z }), label, when?() -> bool (unlock condition), foot?, needCar?, repeat? (stays after being completed).
@@ -2071,7 +2030,7 @@ body.sr-asking #sr-obj,body.sr-asking #sr-fly,body.sr-asking #sr-timer,body.sr-a
     this.objective = '';
     this.target = null;
     G.hud?.clearSubtitles?.();
-    G.hud?.bigMessage?.(def.title.toUpperCase(), index < 0 ? 'Encargo especial' : `${this._act(index)} · Trabajo ${index + 1} de ${STORY.length}`, 2600, { noDesat: true, noBars: true, color: COL.mission });
+    G.hud?.bigMessage?.(def.title.toUpperCase(), index < 0 ? 'Encargo especial' : `${this._act(index)} · Misión ${index + 1} de ${STORY.length}`, 2600, { noDesat: true, noBars: true, color: COL.mission });
     G.audio?.play?.('ui', { volume: 0.6 });
     G.events?.emit?.('mission:start', { index, id: def.id, title: def.title });
     const go = () => { if (this.run === run) { const g = run.data.guests; if (g) this._later2(0.55, () => { for (const p of g) this._drop(p); }); try { spec.start(); } catch (e) { console.error('[missions start]', e); } } };
@@ -2133,7 +2092,7 @@ body.sr-asking #sr-obj,body.sr-asking #sr-fly,body.sr-asking #sr-timer,body.sr-a
     this._earn(reward, false);
     this._retry = null;
     G.hud?.clearSubtitles?.();
-    G.hud?.bigMessage?.(opts.title || 'TRABAJO HECHO', (sub || def.title) + (reward > 0 && !/\+\$/.test(sub || '') ? ` · +${money(reward)}` : ''), 4200, { noDesat: true });
+    G.hud?.bigMessage?.(opts.title || (r.extra ? 'ENCARGO CUMPLIDO' : 'MISIÓN CUMPLIDA'), (sub || def.title) + (reward > 0 && !/\+\$/.test(sub || '') ? ` · +${money(reward)}` : ''), 4200, { noDesat: true });
     G.audio?.play?.('mission');
     if (lines.length) this._later2(1.2, () => this._say(lines));
     this._placeStoryMarker();
@@ -2148,7 +2107,7 @@ body.sr-asking #sr-obj,body.sr-asking #sr-fly,body.sr-asking #sr-timer,body.sr-a
       // stale if the player already started the next job
       if (r.extra || this.run || this.cut || this._seq || this.storyIndex !== expect) return;
       const nxt = STORY[this._next()];
-      if (nxt) G.hud?.notify?.(`Te espera {${CONTACT_NAMES[nxt.giver] || 'alguien'}}: ${nxt.title}`, 4200);
+      if (nxt) G.hud?.notify?.(`Siguiente misión: {${nxt.title}} · ${nxt.where || ''}`, 4800);
     });
   }
   _failStory(reason, deferred = false) {
@@ -2162,7 +2121,7 @@ body.sr-asking #sr-obj,body.sr-asking #sr-fly,body.sr-asking #sr-timer,body.sr-a
     this._placeStoryMarker();
     G.events?.emit?.('mission:failed', { index: r.index, id: r.def.id, reason });
     if (deferred) { this._pendingFail = reason; this._pendingRetry = r; return; }
-    G.hud?.bigMessage?.('ENCARGO FALLIDO', reason, 4000);
+    G.hud?.bigMessage?.('MISIÓN FALLIDA', reason, 4000);
     G.audio?.play?.('fail');
     this._offerRetry(r.index, def0, r.cp);
   }
@@ -2185,7 +2144,7 @@ body.sr-asking #sr-obj,body.sr-asking #sr-fly,body.sr-asking #sr-timer,body.sr-a
       const r = this._pendingFail, idx = this._pendingRetry;
       this._pendingFail = null; this._pendingRetry = undefined;
       this._later2(0.6, () => {
-        G.hud?.bigMessage?.('ENCARGO FALLIDO', r, 3800); G.audio?.play?.('fail', { volume: 0.6 });
+        G.hud?.bigMessage?.('MISIÓN FALLIDA', r, 3800); G.audio?.play?.('fail', { volume: 0.6 });
         if (idx !== undefined) this._offerRetry(idx.index, idx.def, idx.cp);
       });
     }
@@ -2197,552 +2156,6 @@ body.sr-asking #sr-obj,body.sr-asking #sr-fly,body.sr-asking #sr-timer,body.sr-a
     this._retry = null;
     if (this.cut) { this.cut = null; this.G.hud?.clearSubtitles?.(); this.G.cameraRig?.clearCinematic?.(); }
     if (!silent) this.G.hud?.notify?.('Actividad cancelada', 2000);
-  }
-
-  // =========================================================================== THE STORY · Act I, "Ralentí"
-  // 0 · La pieza: the Tronador of Gael's father, sick, to Berta's before she closes. Pressed hard it chokes
-  _m_vuelta(run) {
-    const G = this.G, P = this.places, dest = this._along(P.garage, 0, 4); let car = null, heat = 0.15, choke = 0, cough = 4, stage = '', gone = 0;
-    return {
-      intro: [
-        ['Nadia', 'Seis años. Tres postales. Las tres de barcos.'],
-        ['Gael', 'Era lo que había en el quiosco.'],
-        ['Nadia', 'Enséñamela, anda. Lo que llevas en el bolsillo desde que has llegado.'],
-        ['Nadia', 'Esa eme la hacía tu padre.'],
-        ['Gael', 'Mira el otro lado. Efe, cero seis. Fundida en junio. De este año.'],
-        ['Nadia', 'Eso no lo tiene que mirar una con tres grúas. Lo tiene que mirar Berta.'],
-        ['Gael', '¿Sigue cerrando cuando le da la gana?'],
-        ['Nadia', 'Y hoy le va a dar pronto. Llévale el coche de tu padre. Con él delante no te puede cerrar la puerta.'],
-      ],
-      start: () => {
-        car = this._tronador(); if (!car) { this._failStory('El Tronador no está donde estaba'); return; }
-        if (!this._playerIn(car) && this._dist(car.position, P.m_marisol_safe) > 45) this._park(car, this._curbSpot(P.m_marisol_safe.x, P.m_marisol_safe.z, 50));
-        car.arrowY = 2.6; car.locked = false; if (car.health < 700) car.health = 700; if (car.fuel !== undefined && car.fuel < 20) car.fuel = 20;
-        const w = G.tuning?.build?.(car)?.wear; if (w) { w.plugs = 0.95; w.filter = Math.max(w.filter || 0, 0.7); }
-        this._timerStart(170, 'BERTA CIERRA', () => this._failStory('Berta ha bajado la persiana. Ni siquiera ha mirado a los lados')); stage = 'va';
-      },
-      update: (dt) => {
-        if (stage !== 'va') return;
-        if (!this._vehOk(car)) { this._failStory('Seis años parado y lo has roto en una mañana'); return; }
-        if (!this._playerIn(car)) { this._hideCps(); this.objective = 'Sube al {Tronador} de tu padre'; this.target = car.position; this._goldTarget = car; return; }
-        this._goldTarget = null; const sp = Math.abs(car.speed || 0), f = { x: car.position.x + Math.sin(car.heading) * car.length * 0.42, z: car.position.z + Math.cos(car.heading) * car.length * 0.42 };
-        heat = clamp(heat + (sp > 21 ? (0.35 + (sp - 21) / 12) * dt * 0.16 : -dt * 0.075), 0, 1);
-        if ((cough -= dt) <= 0) { cough = 2.2 + Math.random() * 4 * (1.2 - heat); car.velocity.multiplyScalar(0.94 - heat * 0.08); G.audio?.play?.('clunk', { position: car.position, volume: 0.4 + heat * 0.4, pitch: 0.7 }); G.vehicles.smoke?.spawn?.(car.position.x * 2 - f.x, 0.5, car.position.z * 2 - f.z, 0, 0.8, 0, 1.6, 0.5, 1.8, 0.1, 0.1, 0.11, 0.6, 0.3, 0.3, 0.32, -0.4, 0.6); }
-        if (choke <= 0 && heat >= 1) { choke = 2.6; heat = 0.5; G.audio?.play?.('fail', { volume: 0.3 }); this._sayOnce('cala', [['Gael', 'Vale. A tu ritmo, viejo.']]); }
-        if (choke > 0) { choke -= dt; car.velocity.multiplyScalar(Math.max(0, 1 - dt * 1.7)); if (Math.random() < dt * 14) G.vehicles.smoke?.spawn?.(f.x, car.y + 0.95, f.z, 0, 1.6, 0, 1.7, 0.4, 2.2, 0.8, 0.82, 0.84, 0.5, 0.8, 0.82, 0.84, -0.6, 0.6); }
-        gone += sp * dt; if (run.t > 9 && gone > 90 && sp > 6) this._sayOnce('tose', [['Gael', 'Tose en segunda. Y en tercera. En cuarta reza.']]);
-        this._cp(0, dest.x, dest.z, COL.check, 3.2); this.target = dest; this.objective = `${choke > 0 ? 'Se ahoga: {dale aire}' : 'Llega al {Taller Quintana} sin forzar el motor'} · Agobio ${this._bar(heat, 6)}`;
-        if (this._dist(car.position, dest) < 6 && sp < 4) {
-          stage = 'fin'; this._timerStop(); this._hideCps(); car.velocity.set(0, 0, 0);
-          this._meet('tito', this._byWing(car), [
-            ['Berta', 'Estás flaco.'],
-            ['Gael', 'Te he traído una cosa.'],
-            ['Berta', 'Ya la he oído. Dos calles antes de que llegaras.'],
-            ['Gael', 'El coche no, Berta. Esto.'],
-            ['Berta', 'Medio segundo. No tengo las gafas.'],
-            ['Gael', 'Las llevas colgando.'],
-            ['Berta', 'Entonces empezamos por el coche. Déjalo ahí. Y lo otro guárdatelo, que se oxida.'],
-          ], () => this._fadeTo(() => this._park(car, this._garageBay()), { then: () => this._passStory(run.def.reward, [
-            ['Nadia', '¿Qué te ha dicho?'], ['Gael', 'Que estoy flaco.'], ['Nadia', 'Uy. Entonces es grave.'],
-          ]) }));
-        }
-      },
-      cleanup: () => { this._goldTarget = null; },
-    };
-  }
-  /** Beside the front wing of a car, on the side that is free: where somebody talks to whoever is at the wheel. */
-  _byWing(v, f = 0.9) { const s = Math.sin(v.heading), c = Math.cos(v.heading), r = v.width / 2 + 0.75; for (const k of [r, -r]) { const x = v.position.x + s * f + c * k, z = v.position.z + c * f - s * k; if (this._free(x, z, 0.35)) return { x, z }; } return this._findSpot(v.position.x + s * (v.length / 2 + 1.2), v.position.z + c * (v.length / 2 + 1.2), (x, z) => this._free(x, z, 0.5), 8, 1); }
-  /** Where a car is worked on in front of Taller Quintana. */
-  _garageBay() { const g = this.places.garage, s = this._along(g, -5.5, -5.6); return { x: s.x, z: s.z, heading: g.heading || 0 }; }
-
-  // 1 · Arranque en frío: the bonnet of the Tronador. Find the cylinder that misses by ear, close the gap of its plug by eye, wake it up
-  _m_frio(run) {
-    const G = this.G, V = G.vehicles, bay = this._garageBay(), s = Math.sin(bay.heading), c = Math.cos(bay.heading); let car = null, stage = '', t = 0;
-    const at = (f, r, y = 0) => ({ x: bay.x + s * f + c * r, y, z: bay.z + c * f - s * r }), key = this._k('capo');
-    const go = (q) => { stage = run.stage = q; t = 0; };
-    // vehicles.js answers to the same key at any bonnet: whichever sees it first moves the lid
-    const lid = (open) => {
-      const p = at(car.length / 2 + 0.75, 0), near = this._goal(p, { r: 1.5, foot: true }); this.target = p; this._goldTarget = null;
-      this.objective = `Ponte delante del {Tronador} y ${open ? 'abre' : 'cierra'} el capó con ${key}`;
-      if (near && !!car.hoodUp !== open && G.input?.action?.('interact')) { G.input.consume?.('interact'); V.toggleHood(car, open); }
-      return !!car.hoodUp === open && (open ? car.hood > 0.7 : !(car.hood > 0.05));
-    };
-    // the picture behind the panel: over the wing, into the bay. The engine there turns at the pace of the panel
-    const view = (dt, B) => {
-      const k = B.s.kind, on = k === 'oir' || k === 'arranque' && B.crank <= 0, h = V.hoodCam(car); if (on !== !!car.engineOn) V.startEngine(car, on);
-      if (on) { car.rpm = k === 'oir' ? 760 + Math.sin(B.t * 9) * 90 : B.rpm; car.revIn = clamp((car.rpm - 700) / 4600, 0, 1); }
-      if (h) { const sh = on ? Math.sin(B.t * 31) * 0.0025 : 0; run.cam = 1; h.position.y += sh - 0.12; h.look.y -= 0.74; G.cameraRig?.setCinematic?.(h.position, h.look, 40); }
-    };
-    return {
-      intro: [
-        ['Berta', '¿Has comido?'],
-        ['Gael', 'Berta. La pieza.'],
-        ['Berta', 'La pieza no va a ir a ningún sitio. Y ese coche, tampoco.'],
-        ['Gael', '¿Desde cuándo falla?'],
-        ['Berta', 'Desde que nadie le habla. Lo arranco los domingos. A veces quiere.'],
-        ['Berta', 'Venga, ábrelo y dime qué oyes. Yo hoy tengo los oídos ocupados.'],
-      ],
-      start: () => {
-        car = this._tronador(); if (!car) { this._failStory('El Tronador no está en el taller'); return; }
-        this._park(car, bay); car.arrowY = 2.4; car.playerUsed = car.missionLock = true; if (car.health < 1000) car.health = 1000; const w = G.tuning?.build?.(car)?.wear; if (w) w.plugs = 0.95; go('abre');
-      },
-      update: (dt) => {
-        t += dt; if (!stage || stage === 'fin') return; if (!this._vehOk(car)) { this._failStory('El coche de tu padre se merecía otra cosa'); return; }
-        if (stage === 'abre') { if (t > 0.6 && lid(true)) { go('mano'); this._hideCps(); this.target = null; this.objective = ''; this._work(run, car, at, view, () => { run.cam = 0; G.cameraRig?.clearCinematic?.(); go('pregunta'); }); } }
-        else if (stage === 'pregunta') {
-          go('habla'); const b = this._contactPed('tito'), cast = b ? { Berta: b } : null;
-          this._scene([
-            ['Berta', 'Sigues torciendo la cabeza para escuchar.'],
-            ['Gael', 'Se oye mejor.'],
-            ['Berta', 'Ya. Eso decía él.'],
-            ['Berta', 'Seis años, niño. ¿Tan caro está el sello?'],
-          ], () => this._ask({ who: 'Berta', text: 'Berta se limpia las manos con un trapo limpio. ¿Qué le dices?', options: [
-            { id: 'calla', label: 'Turnos de noche.', sub: 'Y mirar al motor' }, { id: 'verdad', label: 'Me dejé el soplete encendido.', sub: 'Decirlo de una vez' },
-          ], onPick: (id) => {
-            const F = G.vida?.flags, R = G.vida?.rel, yes = id === 'verdad'; if (F) F.frio = yes ? 'verdad' : 'calla'; if (R) R.tito = (R.tito || 0) + (yes ? 2 : 1);
-            this._scene(yes ? [
-              ['Gael', 'Me dejé el soplete encendido, Berta. No te escribía porque no sabía cómo se pone eso en una postal.'],
-              ['Berta', 'Gael…'],
-              ['Gael', '¿Qué?'],
-              ['Berta', 'Que cierres el capó. Que entra polvo.'],
-            ] : [
-              ['Gael', 'Turnos de noche.'],
-              ['Berta', 'Seis años de turnos de noche.'],
-              ['Gael', 'Los barcos no duermen.'],
-              ['Berta', 'Ni tú, por la cara. Cierra el capó, anda.'],
-            ], () => go('cierra'), cast);
-          } }), cast);
-        } else if (stage === 'cierra') {
-          if (t > 0.6 && lid(false)) {
-            go('fin'); this._hideCps(); this.target = null; this.objective = ''; const b = this._contactPed('tito');
-            this._scene([
-              ['Berta', 'Trae eso.'],
-              ['Berta', 'La eme la dibuja cualquiera. Esa mella no se copia. El punzón se le cayó a tu padre al suelo en el noventa y ocho.'],
-              ['Gael', 'El punzón se quemó con todo lo demás.'],
-              ['Berta', 'Eso puse yo en la lista del seguro.'],
-              ['Gael', '¿Y quién lo tiene, entonces?'],
-              ['Berta', 'Nadia te busca. Tiene un coche que recoger. Toma, la carraca del diez.'],
-              ['Gael', 'La del diez no se presta.'],
-              ['Berta', 'Pues no me la devuelvas.'],
-            ], () => this._passStory(run.def.reward, [['Gael', 'Arranca a la primera. No me acordaba de que sabía hacer esto.']], 'El Tronador vuelve a andar'), b ? { Berta: b } : null);
-          }
-        }
-      },
-      cleanup: () => { if (car) { car.missionLock = false; car.parked = false; car.revIn = 0; if (car.engineOn) V.startEngine(car, true, 6); } },
-    };
-  }
-  // the three jobs under the bonnet; at(forward, right, y) = points around the car
-  _work(run, car, at, view, done) {
-    const G = this.G, P = G.player, light = (n) => { const e = G.vehicles.engineOf(car); if (e) ENGINES.highlightPart(e, n, '#ffc83a', 0.8); }, say = (L) => this._sayNow(L), L = car.length / 2, q = at(L + 0.95, -0.85), b = this._contactPed('tito');
-    P.teleport(q.x, 0, q.z, Math.atan2(car.position.x - q.x, car.position.z - q.z)); if (b) { const w = at(L - 1.6, car.width / 2 + 0.7); b.controller = () => {}; b.position.x = w.x; b.position.z = w.z; this._pose(b, 'armsCrossed', car.position); } let miss = 0;
-    this._bench({ view, done, closed: () => light(null), onStep: (i) => light(i < 2 ? 'plugs' : 'block'), steps: [
-      { kind: 'oir', title: 'ESCUCHAR', text: 'Son ocho y trabajan siete y medio. Acerca el destornillador a cada cilindro y busca el que falla.', ok: 'Es éste', bad: 4, lazy: 1,
-        good: () => say([['Gael', 'El cinco. Se salta la mitad de los turnos.'], ['Berta', 'Hay sindicatos más formales.']]),
-        wrong: (k) => say([k === 1 ? ['Berta', 'Ése es vago, pero viene todos los días. Escucha otra vez.'] : [['Berta', 'Ése está más sano que tú.'], ['Berta', 'No lo busques con los ojos.'], ['Berta', 'Frío. Y no lo digo por el motor.']][miss++ % 3]]) },
-      { kind: 'ver', title: 'MIRAR', text: 'La bujía del cinco tiene los electrodos abiertos. Ciérralos hasta que la galga entre justa.', ok: 'Pasar la galga',
-        good: () => { say([['Gael', 'Justa. Ni baila ni aprieta.']]); G.tuning.service(car, 'plugs'); },
-        wrong: (k) => say([k < 0 ? ['Berta', 'Ahí no entra ni un suspiro. Ábrela un pelo.'] : ['Berta', 'Baila. Ciérrala más. Nueve décimas, no «a ojo».']]) },
-      { kind: 'arranque', title: 'ARRANCAR', text: 'Está frío. Mantenlo vivo con toques cortos de gas, en la zona verde, hasta que coja temperatura.',
-        good: () => say([['Berta', 'Mira. Todavía sabe.']]), wrong: (k) => say([k > 0 ? ['Berta', 'Lo has ahogado. Es un motor, no una discusión.'] : ['Berta', 'Se te ha dormido. Un poco de cariño con ese pie.']]) },
-    ] });
-  }
-
-  // 2 · Recuperación: a car nobody has paid, on the beach. It makes no sound, and somebody else wants it back
-  _m_entrega(run) {
-    const G = this.G, P = this.places, spot = this._curbSpot(392, 96, 70, 30), drop = this._along(P.port, 6, -3.8); let car = null, stage = '', t = 0, tail = null, clear = 0, lost = false;
-    const go = (s) => { stage = run.stage = s; t = 0; };
-    return {
-      intro: [
-        ['Nadia', 'Un coche. Cuatro letras sin pagar. La financiera lo quiere en mi depósito antes de cenar.'],
-        ['Gael', '¿Y tus grúas?'],
-        ['Nadia', 'Una está en la cuneta. La otra ha ido a buscarla.'],
-        ['Nadia', 'Esto es la orden y esto es la copia de la llave. Es todo legal, así que no pongas esa cara, que lo estropeas.'],
-        ['Gael', '¿Qué dice el dueño?'],
-        ['Nadia', 'Que su coche es especial. Lo dicen todos. Éste, además, se puso a llorar.'],
-      ],
-      start: () => {
-        car = this._spawnVeh('centella', spot.x, spot.z, spot.heading || 0, { parked: true, locked: false, color: '#7a2f1d' }); if (!car) { this._failStory('Alguien ha pagado las letras'); return; }
-        car.arrowY = 2.4; car.name = car.model = 'Aldana Alba'; car.fuel = 90; this._silent(car); const slot = (G.vehicles?.spots || []).find((q) => hyp(q.x - spot.x, q.z - spot.z) < 0.6); if (slot && !slot.v) slot.v = car; go('coge'); // its kerb slot is taken
-      },
-      update: (dt) => {
-        t += dt; if (!stage || stage === 'fin') return; if (!this._vehOk(car)) { this._failStory('Ahora debe cuatro letras y un coche'); return; }
-        const inCar = this._playerIn(car), pp = this._ppos(), W = G.police?.wanted || 0;
-        if (stage === 'coge') {
-          this.objective = 'Recoge el {Aldana Alba} aparcado junto a la playa'; this.target = car.position; this._goldTarget = car;
-          if (inCar) { go('anda'); this._goldTarget = null; this._say([['Gael', 'No arranca.'], ['Nadia', '¿Cómo que no arranca?'], ['Gael', 'Espera. Sí. Lleva un rato arrancado.']]); }
-          return;
-        }
-        if (!inCar) { this.objective = 'Vuelve al {Aldana Alba}'; this.target = car.position; this._goldTarget = car; this._hideCps(); if (this._dist(pp, car.position) > 160) this._failStory('El coche ha aparecido en la puerta de su dueño. Lavado'); return; }
-        this._goldTarget = null; this._cp(0, drop.x, drop.z, COL.check, 3.4); this.target = drop;
-        if (stage === 'anda' && t > 9 && Math.abs(car.speed) > 6) { go('aviso'); G.police?.setWanted?.(1); this._say([['Central', 'Aviso de robo en el paseo de la playa. El propietario está muy afectado.'], ['Nadia', 'La orden la tengo yo aquí, en la mano. Qué tonta. No dejes que te paren, que tardan horas en leerla.']]); }
-        else if (stage === 'aviso' && W === 0 && t > 4) { go('plata'); tail = this._chrome('sports', this._laneSpot(pp, 60, 130)); if (tail) { tail.ai.cruise = 16; this._tail(tail); } this._say([['Gael', 'Nadia. ¿Tu financiera tiene coches plateados?'], ['Nadia', 'Mi financiera tiene un señor con bigote.'], ['Gael', 'Pues me siguen dos en uno. Y no llevan bigote.']]); }
-        else if (stage === 'plata') {
-          const d = this._vehOk(tail) ? this._dist(tail.position, car.position) : 999; if (tail && !lost) { this._arrowTargets = [tail]; clear = d > 105 ? clear + dt : 0; if (d < 999 && t < 46) this._tail(tail); if (clear > 3 || t > 60 || d === 999) { lost = true; this._arrowTargets = null; this._tail(tail, false); this._say([['Gael', 'Se han quedado atrás. No querían chocar. Querían ver quién conducía.']]); } } else lost = true;
-        }
-        const dmg = Math.round((car.health ?? 1000) / 10), chased = stage === 'plata' && !lost;
-        this.objective = W > 0 ? `Pierde a la {patrulla} antes de entregarlo · Estado ${dmg}%` : chased ? `Que no te sigan al depósito: {deja atrás el coche plateado} · Estado ${dmg}%` : `Lleva el coche al depósito de {Grúas Ferrer}, en el puerto · Estado ${dmg}%`;
-        if (this._dist(car.position, drop) < 6.5) {
-          if (W > 0 || chased) { this._sayOnce('nopuedes', [['Nadia', 'Aquí no me traigas público. Da otra vuelta.']]); return; }
-          if (Math.abs(car.speed || 0) < 4) {
-            const k = clamp((car.health ?? 1000) / 1000, 0.5, 1), pay = Math.round(run.def.reward * k / 10) * 10; go('fin'); this._hideCps(); car.velocity.set(0, 0, 0);
-            this._meet('marisol', this._findSpot(drop.x + 2.6, drop.z + 2.4, (x, z) => this._free(x, z, 0.5), 8, 1), [
-              ['Nadia', k > 0.93 ? 'Entero. Qué raro es verte trabajar bien, ya no me acordaba.' : 'Las abolladuras las pongo en «estado de origen».'],
-              ['Nadia', 'Apágalo, que gasta.'],
-              ['Gael', 'Está encendido. Pon la mano.'],
-              ['Nadia', '…¿Qué has oído ahí dentro?'],
-              ['Gael', 'El reloj del salpicadero.'],
-              ['Gael', 'Y el motor va relleno de resina. No se puede abrir sin partirlo. Alguien no quiere que lo miren.'],
-              ['Nadia', 'En los papeles pone Aldana Motor. Ésos no esconden nada. Ésos ponen vallas de seis metros.'],
-            ], () => this._fadeTo(() => { G.player?.exitVehicle?.(true); G.vehicles.remove(car); }, { then: () => this._passStory(pay, [['Nadia', 'Berta pregunta por ti. Bueno, pregunta por la carraca.']], `Coche recuperado al ${Math.round(k * 100)}% · +${money(pay)}`) }));
-          }
-        }
-      },
-      cleanup: () => { this._goldTarget = null; this._arrowTargets = null; },
-    };
-  }
-
-  // 3 · Tres facturas: three clients with the same impossible engine. Each one lies; the lie can be seen. The third one runs
-  _m_cobros(run) {
-    const G = this.G, P = this.places, walk = (x, z) => this._walkable(x, z);
-    const C = [
-      { name: 'Onofre', car: 'taxi', arch: 'worker', pay: 400, at: this._findSpot(P.hospital.x + 16, P.hospital.z, walk, 40), hello: [['Onofre', '¿La factura del taller? Claro. Si es que el coche es una maravilla. Nuevo, de marzo.']], ask: '«Lo estrené yo, se lo juro por el taxímetro». ¿Qué no encaja?',
-        opts: [['a', 'El cuentakilómetros: 212.000'], ['b', 'El ambientador, sin abrir'], ['c', 'Las ruedas, recién puestas']], ok: 'a', yes: [['Onofre', 'Vale. Usado. Y me dijeron: «el motor va de regalo, no lo abra».'], ['Gael', '¿Y no preguntó?'], ['Onofre', 'Gasto cuatro euros a la semana, hombre. Como para preguntar.']], no: [['Onofre', 'Si no se fía, le pago la mitad y tan amigos.']] },
-      { name: 'Puri', car: 'van', color: '#ffb6c9', arch: 'elder', female: true, pay: 300, at: this._findSpot(398, 200, walk, 50), hello: [['Puri', '¿Del taller de Berta? Ay, hijo. Yo a la furgoneta le echo gasolina y le hablo bien. Nada más.']], ask: '«Al motor no me he acercado en la vida». ¿Qué no encaja?',
-        opts: [['a', 'La música de los helados, a medio volumen'], ['b', 'La grasa que tiene debajo de las uñas'], ['c', 'El cartel de «Hoy no hay turrón»']], ok: 'b', yes: [['Puri', 'Una noche lo abrí. Como no lo oía, pensé que se me había caído por el camino.'], ['Gael', '¿Y qué vio?'], ['Puri', 'Una eme. En cada tornillo. Y volví a cerrar, que me pareció una casa ajena.']], no: [['Puri', 'Toma, la mitad, que la otra mitad es de vainilla y todavía no la he vendido.']] },
-      { name: 'Quique', car: 'compact', arch: 'casual', pay: 500, run: true, at: this._findSpot(P.park.x + 10, P.park.z + 12, walk, 40), hello: [['Gael', '¿Quique Bermejo?'], ['Quique', 'Quique es mi hermano. Se ha ido. Hace nada. Corriendo. Así, mira.']] },
-    ];
-    let left = [0, 1, 2], got = 0, chase = null, ct = 0, busy = false, stage = '', paid = 0;
-    const settle = (q, k) => { left = left.filter((n) => C[n] !== q); got++; paid += k; this._earn(k); };
-    // he turns to a side when a wall is near, zigzags and tires
-    const flee = (ped) => {
-      const p = G.player?.position || ped.position; let dx = ped.position.x - p.x, dz = ped.position.z - p.z; const l = hyp(dx, dz) || 1, w = Math.sin(this._t * 0.9 + ped.id) * 0.6; dx /= l; dz /= l;
-      let ax = dx * Math.cos(w) - dz * Math.sin(w), az = dx * Math.sin(w) + dz * Math.cos(w); if (G.world?.collideCircle?.(ped.position.x + ax * 3, ped.position.z + az * 3, 0.6)?.hit) [ax, az] = [-az, ax];
-      const m = ped.ai.move || (ped.ai.move = {}); m.x = ped.position.x + ax * 6; m.z = ped.position.z + az * 6; m.speed = 5.4 * clamp(1 - ct / 60, 0.7, 1); ped.ai.aim = null;
-    };
-    return {
-      intro: [
-        ['Berta', 'Tres facturas. Los tres vinieron por lo mismo: que el coche no suena.'],
-        ['Gael', '¿Y qué les arreglaste?'],
-        ['Berta', 'Nada. Les cobré el rato. Todavía me duele el rato.'],
-        ['Gael', 'Es el mismo motor que el de ayer.'],
-        ['Berta', 'Yo no he dicho eso.'],
-        ['Berta', 'Cada uno me contó cómo lo había conseguido, y los tres me mintieron. Cóbrales. Y fíjate en las manos, no en la boca.'],
-      ],
-      start: () => {
-        for (const q of C) {
-          q.ped = this._spawnPed(q.at.x, q.at.z, { kind: 'ped', arch: q.arch, idle: 'stand', look: G.npcs?.makeLook?.(q.arch, q.female ? { female: true, shirt: '#f7d9e3' } : { female: false }) }); if (q.ped) q.ped.controller = (p) => { p.ai.move = null; p.ai.aim = this._dist(this._ppos(), p.position) < 12 ? G.player?.position : null; };
-          const k = this._curbSpot(q.at.x, q.at.z, 45); q.v = this._spawnVeh(q.car, k.x, k.z, k.heading || 0, { parked: true, locked: true, color: q.color }); this._silent(q.v);
-        }
-        stage = 'ronda';
-      },
-      update: (dt) => {
-        const pp = this._ppos(); if (busy || stage === 'fin' || !stage) return;
-        if (chase) {
-          const p = chase.ped; ct += dt; if (p.removed) { this._failStory('Quique ha doblado la esquina y la siguiente también'); return; } this._arrowTargets = [p]; this.target = p.position; this.objective = 'Alcanza a {Quique} o córtale el paso';
-          const d = this._dist(pp, p.position), down = !p.alive || p.bodyOn || p.state === 'knocked' || p.state === 'dying' || p.health < (p.maxHealth || 70) * 0.75, tired = ct > 5 && d < 1.7 && !G.player.vehicle;
-          if (down || tired) {
-            const q = chase; chase = null; this._arrowTargets = null; if (!p.alive) { this._failStory('Era una factura de quinientos euros, Gael'); return; } p.controller = () => {}; settle(q, q.pay); this._pose(p, down ? 'stand' : 'handsUp', pp);
-            this._say([['Quique', '¡Que lo devuelvo! ¡Pero la gasolina que no he gastado no me la pueden cobrar!'], ['Gael', '¿Quién te lo vendió?'], ['Quique', 'Un sitio con moqueta. Aldana Ocasión. Me dieron café.']]);
-          } else if (d > 140 && ct > 4) this._failStory('Quique corre mejor de lo que miente');
-          return;
-        }
-        if (stage === 'vuelta') {
-          const q = C[1]; if (!q.ped?.alive) { this._failStory('Puri ya no puede contártelo'); return; } this.objective = 'Vuelve un momento con {Puri}'; if (!this._goal({ x: q.at.x, z: q.at.z }, { r: 2.6, foot: true })) return;
-          stage = 'fin'; this._hideCps(); const cast = { Puri: q.ped };
-          this._scene([['Puri', '¿Se te ha olvidado algo?'], ['Gael', '¿Le corre mucho, la furgoneta?'], ['Puri', 'En la cuesta la pongo a tope. Tú no sabes lo que es eso, sin ruido. Es como caerse, pero hacia delante.']], () => this._ask({ who: 'Puri', text: 'Todos los motores chillan antes de romperse. El de Puri, no.', options: [
-            { id: 'calla', label: 'Nada. Que venda mucho.', sub: 'No tienes pruebas de nada' }, { id: 'cuenta', label: 'No la ponga a tope nunca más.', sub: 'Y explicarle por qué' }], onPick: (id) => {
-            const F = G.vida?.flags, yes = id === 'cuenta'; if (F) F.cobros = yes ? 'cuenta' : 'calla'; if (yes && G.vida?.rel) G.vida.rel.tito = (G.vida.rel.tito || 0) + 1;
-            this._scene(yes ? [['Gael', 'Ese motor no avisa. Un día va a parar, y usted va a estar en la cuesta.'], ['Puri', '¿Y a quién se lo digo yo?'], ['Gael', 'A Berta. Dígale que va de mi parte. Que no le cobre el rato.'], ['Puri', 'Se me ha derretido el pistacho entero, escuchándote.']]
-              : [['Gael', 'Nada. Que venda mucho.'], ['Puri', 'Toma, un polo de limón. Que tienes tú más cara de avería que la furgoneta.']], () => this._passStory(run.def.reward, [
-              ['Gael', 'Los tres del mismo sitio, Berta. Aldana Ocasión.'], ['Berta', 'Te dejo, que tengo las manos llenas de aceite.'], ['Gael', 'Te he oído lavártelas.'],
-            ], `Tres facturas · +${money(run.def.reward + paid)}`), cast);
-          } }), cast);
-          return;
-        }
-        if (!left.length) { stage = 'vuelta'; this._later2(3.5, () => { if (this.run === run) this._sayOnce('duda', [['Gael', 'Lo de la cuesta. A ver si Puri…']]); }); return; }
-        let q = null, nd = Infinity, ci = 0; for (const n of left) { const d = this._dist(pp, C[n].at); this._cp(ci++, C[n].at.x, C[n].at.z, COL.check, 1.6); if (d < nd) { nd = d; q = C[n]; } } for (; ci < this.cpPool.length; ci++) this.cpPool[ci].visible = false;
-        this.target = q.at; this.objective = `Cobra a {${q.name}} · ${got}/3`; if (!q.ped?.alive || q.ped.removed) { this._failStory(`${q.name} no va a pagar ya nada a nadie`); return; }
-        if (nd > 2.8 || G.player?.vehicle) return;
-        busy = true; this._hideCps(); this._scene(q.hello, () => {
-          busy = false; if (q.run) { chase = q; ct = 0; q.ped.controller = flee; return; }
-          busy = true; this._ask({ who: q.name, text: q.ask, options: q.opts.map(([id, label]) => ({ id, label })), onPick: (id) => { const ok = id === q.ok; this._scene(ok ? q.yes : q.no, () => { busy = false; settle(q, ok ? q.pay : q.pay / 2); }, { [q.name]: q.ped }); } });
-        }, { [q.name]: q.ped });
-      },
-      cleanup: () => { this._arrowTargets = null; for (const q of C) if (q.ped) q.ped.controller = null; },
-    };
-  }
-
-  // 4 · Cromados: a silver van full of castings, and the car that looks after it. Stop it and look inside
-  _m_colas(run) {
-    const G = this.G; let van = null, guard = null, stage = '', t = 0, flee = false, wait = 0; const go = (s) => { stage = run.stage = s; t = 0; }, OUT = 250; // health at which it gives up
-    return {
-      intro: [
-        ['Berta', 'De la fundición sale una furgoneta plateada tres veces por semana. Hoy sale la tercera.'],
-        ['Gael', '¿La has estado siguiendo?'],
-        ['Berta', 'Voy a por el pan a esa hora.'],
-        ['Gael', 'La panadería está al otro lado.'],
-        ['Berta', 'Es muy buen pan.'],
-        ['Berta', 'Son Los Cromados. Párala y mira qué lleva. Tornillo te manda esto, y una bufanda. Póntela.'],
-      ],
-      start: () => {
-        G.combat?.give?.('pistol', G.combat?.has?.('pistol') ? 36 : 72); G.combat?.select?.('pistol');
-        G.hud?.notify?.('Tornillo te presta una {pistola}. Desde el coche se dispara con clic izquierdo; embestir también vale', 4600); this._weaponTip();
-        van = this._chrome('van', this._laneSpot(this._ppos(), 110, 210)); if (van) { van.health = 700; van.arrowY = 3.6; van.ai.cruise = 15; }
-        go('caza'); this._timerStart(180, 'DESCARGA', () => this._failStory('La furgoneta ha descargado. El pan, en cambio, está recién hecho'));
-      },
-      update: (dt) => {
-        t += dt; if (!stage || stage === 'fin') return; if (!van || van.removed) { this._failStory('Has perdido la furgoneta de vista'); return; } const pp = this._ppos(), d = this._dist(pp, van.position);
-        if (stage === 'caza') {
-          this._arrowTargets = [van]; this.target = van.position;
-          if (van.driver === 'ai') { if (d < 60 && !flee) { flee = true; this._say([['Cromado', 'Cromo, llevamos a uno pegado. Con bufanda.'], ['Cromo', 'Aquí no se corre. Aquí se llega. Llega.']]); guard = this._chrome('sports', this._laneSpot(van.position, 40, 110)); } else if (d > 115 && flee) flee = false; van.ai.mode = flee ? 'flee' : 'traffic'; van.ai.target = flee ? G.player?.vehicle || G.player : null; if (!flee && !van.ai.path) van.ai.from = undefined; }
-          if (guard && flee) this._tail(guard);
-          if (van.health <= OUT || van.bailed || van.driver === null || van.sinking) {
-            if (van.exploded || van.sinking) { this._failStory('Lo que hubiera dentro ya no se puede leer'); return; }
-            if (van.driver !== null) { const w = G.vehicles._doorWorld?.(van) || van.position; van.driver = null; van.bailed = true; try { G.npcs?.eject?.(w.x, w.z, van, 'ai'); } catch (e) { /* he stays inside */ } }
-            van.fuse = -1; van.health = 420; van.missionLock = true; this._timerStop(); this._arrowTargets = null; go('mira'); this._say([['Gael', 'Ya está. A ver qué tiene tanta prisa.']]); return;
-          }
-          if (d > 450) { this._failStory('La furgoneta se ha escapado'); return; }
-          this.objective = `Para la {furgoneta plateada} sin quemarla · Aguanta ${Math.max(0, Math.round((van.health - OUT) / 4.5))}%`; return;
-        }
-        // the back doors
-        van.velocity.multiplyScalar(Math.max(0, 1 - dt * 3)); if (guard && t < 25) this._tail(guard); else if (guard) this._tail(guard, false); if (van.exploded) { this._failStory('Lo que hubiera dentro ya no se puede leer'); return; }
-        const b = { x: van.position.x - Math.sin(van.heading) * (van.length / 2 + 1.1), z: van.position.z - Math.cos(van.heading) * (van.length / 2 + 1.1) }, on = this._goal(b, { r: 1.7, foot: true }) && Math.abs(van.speed) < 1; wait = on ? wait + dt : 0; this.objective = 'Mira en la {trasera} de la furgoneta';
-        if (on && wait > 0.7) {
-          go('fin'); this._hideCps(); this._goldTarget = null; G.audio?.play?.('trolley', { position: van.position }); this._tail(guard, false); G.police?.clear?.(true);
-          this._scene([
-            ['Gael', 'Pistones. Doce por caja. Todos con la eme.'],
-            ['Gael', 'Sin mella. Éstos sí que están copiados.'],
-            ['Cromo', 'Furgoneta dos, llevas cuarenta segundos parada.'],
-            ['Gael', 'La furgoneta dos está tomando el aire.'],
-            ['Cromo', 'Esa voz. Eres el niño de Montero.'],
-            ['Gael', 'Tengo treinta y un años.'],
-            ['Cromo', 'Dale recuerdos a tu padre. Ah, no.'],
-          ], () => this._passStory(run.def.reward, [
-            ['Berta', '¿Qué ponía en las cajas?'], ['Gael', 'Ene, nueve.'], ['Berta', '¿Y la bufanda? ¿Te la has puesto?'], ['Gael', 'Berta.'], ['Berta', 'Hay un policía que toma café en el parque. Firmó un papel, hace seis años. Pregúntale a él, que cobra por hablar.'],
-          ]));
-        }
-      },
-      cleanup: () => { this._arrowTargets = null; if (van) van.missionLock = false; },
-    };
-  }
-
-  // 5 · Café con Cobos: the report of the fire is waiting in an envelope. So is half the police
-  _m_calor(run) {
-    const G = this.G, P = this.places, env = this._findSpot(P.hospital.x - 26, P.hospital.z - 4, (x, z) => this._walkable(x, z), 50), home = this._along(P.safehouse, 3.5, 4); let stage = '';
-    return {
-      intro: [
-        ['Cobos', 'Siéntate, que de pie pareces sospechoso.'],
-        ['Gael', 'Tú firmaste el parte del incendio.'],
-        ['Cobos', 'Yo firmo mucho. Tengo la muñeca fatal.'],
-        ['Gael', 'Quiero leerlo.'],
-        ['Cobos', 'Y yo quiero que lo leas, hombre. Seis años con eso dentro. Te he dejado una copia en un sobre, en el jardín del hospital.'],
-        ['Gael', '¿Por qué no me lo das aquí?'],
-        ['Cobos', 'Porque aquí me conocen. El café lo pagas tú, ¿no?'],
-      ],
-      start: () => { stage = 'sobre'; },
-      update: () => {
-        const pp = this._ppos(), W = G.police?.wanted ?? 0;
-        if (stage === 'sobre') {
-          this.objective = 'Recoge el {sobre} en el jardín del Hospital San Rafael'; this.target = env; this._showPackage(env.x, env.z, true, true); if (this._dist(pp, env) > 2.4 || G.player?.vehicle) return;
-          this._showPackage(0, 0, false); G.audio?.play?.('page'); stage = 'lee';
-          this._scene([['Gael', 'Uno. «Soplete encendido, causa accidental». Dos. Cuatro.'], ['Gael', 'Uno, dos y cuatro.'], ['Central', 'A todas las unidades: varón con chaqueta mostaza, jardín del San Rafael. Va armado.'], ['Gael', 'Voy con un sobre.'], ['Cobos', 'Yo no miento, Gael. Yo resumo. Corre, anda.']], () => { stage = 'calor'; G.police?.setWanted?.(3); });
-        } else if (stage === 'calor') {
-          this.objective = 'Era una trampa: {pierde a la policía}'; this.target = null; if (W === 0) { stage = 'casa'; this._say([['Gael', 'Ya. A casa. A contar hasta cuatro otra vez.']]); }
-        } else if (stage === 'casa') {
-          this.objective = W > 0 ? 'Te han vuelto a ver: {pierde a la policía}' : 'Vuelve al {piso} con el parte'; this.target = W > 0 ? null : home; if (W > 0) { this._hideCps(); return; }
-          this._cp(0, home.x, home.z, COL.check, 2.2); if (this._dist(pp, home) > 3.4 || Math.abs(G.player?.vehicle?.speed || 0) > 4) return;
-          stage = 'fin'; this._hideCps();
-          this._scene([
-            ['Cobos', '¿Lo has leído ya?'],
-            ['Gael', 'Falta la página tres.'],
-            ['Cobos', '¿Falta? Se habrá traspapelado. En seis años se traspapela hasta la gente.'],
-            ['Gael', 'La dos acaba en el soplete. La cuatro empieza en tu firma.'],
-            ['Cobos', 'Ahí lo tienes. Muy bien redactado.'],
-            ['Gael', 'En el sobre había tres mil euros.'],
-            ['Cobos', 'Para que no lo leas dos veces. No es cosa mía, ¿eh? Yo sólo pongo el sobre.'],
-          ], () => this._passStory(run.def.reward, [['Nadia', '¿De quién es el dinero?'], ['Gael', 'De alguien a quien le sobra y no le sobra la página tres.'], ['Nadia', 'Díselo a Berta. Pero come antes, que oye las malas noticias por el estómago.']]));
-        }
-      },
-      cleanup: () => { this._showPackage(0, 0, false); },
-    };
-  }
-
-  // 7 · Nave 9: they are emptying the warehouse, and what they cannot carry they burn. Inside, his father's bench and one trip to make
-  _m_puerto(run) {
-    const G = this.G, W = this._W(), I = G.interiors, D = W?.doorById?.('warehouse_-66_-440') || W?.doors?.find((d) => d.kind === 'warehouse'), hx = Math.sin(D?.heading || 0), hz = Math.cos(D?.heading || 0), front = this._findSpot(D.ox + hx * 13, D.oz + hz * 13, (x, z) => this._free(x, z, 2), 24, 2);
-    let gang = [], stage = '', t = 0, shouted = false, fires = [], bench = null, nico = null, pick = '', hold = 0, name0 = null; const go = (s) => { stage = run.stage = s; t = 0; }, inside = () => W.space?.id === D.id, at = (x, z, h = 0) => I.spot(D.id, x, z, h), out = { x: D.ox, z: D.oz }, BOY = [-1.15, 14.3], DESK = [0.9, 3.4];
-    const smoke = (dt) => { if (Math.random() < dt * 9) { const x = D.ox - hx * 0.4 + (Math.random() - 0.5) * 2, z = D.oz - hz * 0.4 + (Math.random() - 0.5) * 2; G.vehicles.smoke?.spawn?.(x, 2.4, z, hx * 1.2, 1.8 + Math.random(), hz * 1.2, 2.6, 1.1, 4.6, 0.09, 0.08, 0.08, 0.75, 0.25, 0.24, 0.24, -0.7, 0.5); } };
-    // the bench of the old workshop: a scarred top, a vice, and a leg with the heights of a child scratched on it
-    const mkBench = () => {
-      const g = new THREE.Group(), wood = new THREE.MeshStandardMaterial({ map: canvasTexture(256, 256, (c) => { c.fillStyle = '#6b4427'; c.fillRect(0, 0, 256, 256); for (let k = 0; k < 90; k++) { c.fillStyle = `rgba(${k % 3 ? '30,16,8' : '150,104,62'},${0.05 + (k % 7) * 0.03})`; c.fillRect(0, (k * 37) % 256, 256, 1 + k % 4); } c.fillStyle = 'rgba(12,8,6,.55)'; for (const [x, y, r] of [[60, 70, 26], [190, 150, 34], [120, 220, 18]]) { c.beginPath(); c.ellipse(x, y, r, r * 0.6, 0.4, 0, TAU); c.fill(); } }), roughness: 0.85 });
-      const leg = new THREE.MeshStandardMaterial({ map: canvasTexture(64, 256, (c) => { c.fillStyle = '#7a5231'; c.fillRect(0, 0, 64, 256); c.fillStyle = '#efe2c4'; c.font = '700 17px Arial'; [[226, '5'], [186, '6'], [150, '7'], [112, '8'], [70, '9'], [24, '11½']].forEach(([y, n]) => { c.fillRect(4, y, 30, 3); c.fillText(n, 38, y + 7); }); }), roughness: 0.9 }), iron = new THREE.MeshStandardMaterial({ color: '#3f4a52', roughness: 0.5, metalness: 0.6 });
-      const B = (w, h, d, m, x, y, z) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y, z); o.castShadow = o.receiveShadow = true; g.add(o); }; B(2.3, 0.1, 0.8, wood, 0, 0.92, 0); B(2.1, 0.06, 0.66, wood, 0, 0.28, 0); for (const x of [-1.02, 1.02]) for (const z of [-0.3, 0.3]) B(0.14, 0.88, 0.14, leg, x, 0.44, z); B(0.2, 0.16, 0.34, iron, 0.75, 1.05, -0.24); B(0.26, 0.1, 0.1, iron, 0.75, 1.17, -0.42); B(0.5, 0.05, 0.36, new THREE.MeshStandardMaterial({ color: '#d9d2bf', roughness: 0.9 }), -0.4, 0.995, 0);
-      const p = at(0, 11.4); g.position.set(p.x, p.y, p.z); g.rotation.y = (D.heading || 0); G.scene.add(g); bench = g;
-    };
-    const enter = () => {
-      mkBench(); for (const p of [...(I.room?.peds || [])]) G.npcs.remove(p); I.room.greet = 0; const h = D.heading || 0;
-      fires = [[-2.7, 6.2, 1.1], [2.9, 9.0, 1.3], [-2.9, 11.9, 1], [2.4, 13.6, 1.2], [-3.4, 15.4, 1.2], [3.1, 5.0, 0.8]].map(([x, z, k]) => ({ ...at(x, z), k })); const s = at(...BOY);
-      nico = this._spawnPed(s.x, s.z, { y: s.y, kind: 'ped', look: this.contactLook('cromado'), idle: 'crouch', keep: true, heading: h }); if (nico) { nico.controller = () => {}; nico.arrowY = 2; }
-      this._timerStart(85, 'HUMO', () => this._failStory('El humo ha llegado antes que tú')); go('banco'); this._say([['Gael', 'Diez pasos. Agáchate y diez pasos.']]);
-    };
-    const taller = () => this._fadeTo(() => {
-      this._timerStop(); I.forceExit(); const g = this.places.garage, s = this._along(g, 1.5, -3.4); G.time.hour = 22.4; G.player.teleport(s.x, 0, s.z, Math.PI + (g.heading || 0)); G.police?.clear?.(true); run.data.b = this._along(g, 1.2, -5.5);
-    }, { title: 'TALLER QUINTANA', sub: 'Esa misma noche', then: () => this._meet('tito', run.data.b, [
-      ['Berta', 'Hueles a quemado.'],
-      ['Gael', 'Estaba su banco, Berta. Con mis rayas en la pata.'],
-      ['Gael', 'Y esto.'],
-      ['Berta', 'Es su letra.'],
-      ['Gael', 'Mira la fecha.'],
-      ['Berta', 'Marzo.'],
-      ['Gael', 'Del año pasado.'],
-      ['Gael', '¿Cuánto pesaba el ataúd?'],
-      ['Berta', 'Ochenta kilos.'],
-      ['Gael', 'Mi padre pesaba setenta.'],
-      ['Berta', 'Era un cigüeñal de camión. No había otra cosa a mano.'],
-      ['Gael', '¿Dónde está?'],
-      ['Berta', 'No lo sé. Me hizo jurar que no preguntaría. Por San Juan llega una postal en blanco, cada año de un sitio.'],
-      ['Gael', 'Fui a ese entierro. Llevé la caja al hombro.'],
-      ['Berta', 'Ya lo sé, niño. Iba yo al otro lado.'],
-    ], () => { go('fin'); if (G.vida?.rel) G.vida.rel.tito = (G.vida.rel.tito || 0) - 1; this._fadeTo(null, { title: 'RALENTÍ', sub: 'Fin del primer acto', hold: 2.8, then: () => this._passStory(run.def.reward, [
-      ['Nadia', 'El plano venía grapado a un recibo. El alquiler de la nave. Tiene un sello: una medusa.'], ['Gael', 'El local de doña Olvido.'], ['Nadia', 'Ponte una camisa limpia. Y no le debas nada, que lo apunta.'],
-    ], 'Nave 9 · Fin del primer acto') }); }) });
-    return {
-      intro: [
-        ['Nadia', 'Almacén dos del puerto. En la puerta pone «Nave 9». No hay ni ocho ni diez.'],
-        ['Gael', 'Ahí es donde descargó el camión.'],
-        ['Nadia', 'Pues hoy cargan. Se lo llevan todo, y con prisa.'],
-        ['Gael', 'Voy solo.'],
-        ['Nadia', 'Claro. Yo te espero en la puerta con el motor en marcha, para que vayas solo del todo.'],
-        ['Nadia', 'De parte de Tornillo: el chaleco y esto otro. Dice que el jersey, cuando le salga bien la manga.'],
-      ],
-      start: () => {
-        name0 = D.name; D.name = 'Nave 9';
-        if (run.from) { this._goto({ x: D.ox + hx * 3, z: D.oz + hz * 3, heading: (D.heading || 0) + Math.PI }); go('humo'); return; }
-        G.combat?.give?.('smg', 180); G.combat?.select?.('smg'); this._weaponTip(); G.player?.addArmor?.(100); G.hud?.notify?.('Tornillo te presta un {subfusil} y un {chaleco}', 3500); go('va');
-      },
-      update: (dt) => {
-        t += dt; if (!stage || stage === 'fin') return; const pp = this._ppos();
-        if (stage === 'va') {
-          this.objective = 'Ve a la {Nave 9}, en el Puerto de Carga'; this.target = front; this._cp(0, front.x, front.z, COL.check, 3.5); if (this._dist(pp, front) > 95) return; this._hideCps();
-          for (let i = 0; i < 6; i++) { const a = i / 6 * TAU + 0.4, r = 6 + (i % 3) * 4, s = this._findSpot(front.x + Math.cos(a) * r, front.z + Math.sin(a) * r, (x, z) => this._free(x, z, 0.8), 18, 1), p = this._spawnPed(s.x, s.z, { kind: 'gang', look: this.contactLook('cromado'), hostile: false, weapon: i % 3 === 2 ? 'smg' : 'pistol', health: 115 }); if (p) { p.arrowY = 2.6; gang.push(p); } }
-          for (let k = 0; k < 2; k++) { const s = this._curbSpot(front.x + k * 6, front.z, 60), v = this._spawnVeh(k ? 'sports' : 'van', s.x, s.z, s.heading || 0, { parked: true, locked: true, color: '#c9ced6' }); if (v) v.arrowY = 3; } go('patio');
-        } else if (stage === 'patio') {
-          const alive = gang.filter((p) => p.alive && !p.removed); this._arrowTargets = alive; this.objective = `Despeja el patio de la {Nave 9} · ${6 - alive.length}/6`; this.target = alive[0]?.position || front;
-          if (!shouted && (this._dist(pp, front) < 48 || alive.some((p) => p.hostile || p.health < 115))) { shouted = true; this._say([['Cromado', '¡Eh! ¡Ése no es de la mudanza!']]); } if (shouted) for (const p of alive) if (!p.hostile) this._hostile(p);
-          if (!alive.length) { this._arrowTargets = null; go('humo'); this._checkpoint('La puerta de la Nave 9'); this._say([['Cromo', 'Nave 9, contestad. Nave 9.'], ['Cromo', 'Vale. Lo que quede dentro, que arda. Está hablado.']]); }
-        } else if (stage === 'humo') {
-          smoke(dt); if (t < 3) { this.objective = 'Sale {humo} por la puerta'; this.target = out; return; } this.objective = 'Entra en la {Nave 9} antes de que se queme'; if (this._goal(out, { r: 1.7, foot: true }) || inside()) { go('entra'); this._hideCps(); if (!inside()) I.enter(D, { at: [0, 1.3, 0] }); }
-        } else if (stage === 'entra') { this.objective = ''; if (inside() && !I.busy) enter(); else if (t > 4) go('humo'); }
-        else {
-          if (stage !== 'fuera' && !inside()) { if (I.busy) return; if (stage !== 'sal') { this._failStory('Lo que buscabas sigue dentro. Lo que queda de ello'); return; } go('fuera'); }
-          if (stage !== 'fuera') this._burn(fires, dt);
-          if (stage === 'banco') {
-            this.objective = 'Cruza la nave por el {pasillo central}'; if (!this._goal(at(0, 10.2), { r: 1.3 })) return; go('mira'); this._hideCps(); this.timer.left += 14;
-            this._scene([['Gael', 'Ese quemazo es de mi primera soldadura.'], ['Gael', 'Cinco. Seis. Nueve. Once y medio, que me puse de puntillas.'], ['Cromado', '¡Eh! ¿Hay alguien? ¡Se me ha caído la estantería encima!'], ['Gael', 'Y los papeles, en la mesa de la entrada. Ardiendo por una esquina.']], () => { fires.push({ ...at(DESK[0] + 1.1, DESK[1] + 0.7), k: 0.8 }); go('elige'); });
-          } else if (stage === 'elige') {
-            this.objective = 'El {chico} del fondo o los {papeles} de la entrada: no hay tiempo para los dos'; const a = at(...BOY), b = at(...DESK); this._showPackage(b.x, b.z, true, true, b.y); this._arrowTargets = nico ? [nico] : null; this._cp(0, a.x, a.z, COL.enemy, 1.1, a.y); this.target = this._dist(pp, a) < this._dist(pp, b) ? a : b;
-            pick = this._dist(pp, a) < 1.7 ? 'chico' : this._dist(pp, b) < 1.4 ? 'papeles' : ''; hold = pick ? hold + dt : 0; if (hold < 0.5) return;
-            this._showPackage(0, 0, false); this._arrowTargets = null; this._hideCps(); G.audio?.play?.('crash', { volume: 0.7 }); G.cameraRig?.shake?.(0.35, 0.5); if (G.vida) { G.vida.flags.nave = pick; G.vida.rel.dalia = (G.vida.rel.dalia || 0) + (pick === 'chico' ? 2 : -1); }
-            const q = pick === 'chico' ? DESK : [BOY[0] + 1.6, BOY[1] - 1.4]; fires.push({ ...at(...q), k: 1.7 }, { ...at(q[0] + 0.9, q[1] + 0.8), k: 1.4 });
-            if (pick === 'chico') { this._pose(nico, 'stand'); this._follow(nico, { near: 1.5, speed: 7 }); this._sayNow([['Gael', 'Empuja conmigo. ¿Puedes andar?'], ['Cromado', 'Puedo correr.'], ['Gael', 'Mejor.']]); } else { G.audio?.play?.('page'); this._sayNow([['Gael', '¡Sal por la trampilla! ¡A tu derecha!'], ['Cromado', '¡Está ardiendo! ¡La trampilla está ardiendo!'], ['Gael', '¡Con la manga! ¡Empuja con la manga!']]); }
-            go('sal');
-          } else if (stage === 'sal') { this.objective = `¡{Fuera}! ${pick === 'chico' ? 'El chico va detrás de ti' : 'Lleva los papeles a la calle'}`; if (this._goal(at(0, 0.9), { r: 1.1 }) && !I.busy) I.exit(); }
-          else if (stage === 'fuera') {
-            smoke(dt); if (hold > 0) {
-              hold = 0; this.objective = ''; this._timerStop(); this._hideCps(); G.police?.clear?.(true); G.audio?.play?.('distantSiren', { volume: 0.6 }); if (bench) bench.visible = false; if (nico && !nico.removed) this._drop(nico); const s = this._findSpot(D.ox + hx * 4 + hz * 1.5, D.oz + hz * 4 - hx * 1.5, (x, z) => this._free(x, z, 0.5), 8, 1), n = this._findSpot(D.ox + hx * 5 - hz * 1.6, D.oz + hz * 5 + hx * 1.6, (x, z) => this._free(x, z, 0.5), 8, 1);
-              const who = {}; if (pick === 'chico') { const c = this._spawnPed(s.x, s.z, { kind: 'ped', look: this.contactLook('cromado'), idle: 'hang' }); if (c) { c.controller = () => {}; who.Cromado = c; this.run.data.met = [c]; } }
-              this._meet('marisol', n, pick === 'chico' ? [
-                ['Nadia', 'Has tardado. ¿Y ése?'], ['Cromado', 'Nico. Me llamo Nico. No le digáis a Cromo que lloraba.'], ['Gael', 'Era el humo.'], ['Cromado', 'Tome. Lo cogí para encender un cigarro. Es lo único que ha salido.'], ['Nadia', '¿Qué es?'], ['Gael', 'Un plano.'], ['Nadia', 'Gael. ¿Qué pone en la fecha?'],
-              ] : [
-                ['Nadia', 'Has tardado. ¿Y el que gritaba?'], ['Gael', '¿Ha salido?'], ['Nadia', 'Por el patio. Con las manos quemadas. Se lo han llevado los suyos.'], ['Gael', 'Le dije que con la manga.'], ['Nadia', '¿Vale la pena, lo que traes?'], ['Gael', 'Un plano.'], ['Nadia', 'Gael. ¿Qué pone en la fecha?'],
-              ], taller, { who });
-            }
-          }
-        }
-      },
-      cleanup: () => { this._showPackage(0, 0, false); this._arrowTargets = null; if (name0) D.name = name0; for (const p of gang) if (p) p.controller = null; if (bench) { bench.removeFromParent(); bench.traverse((o) => { o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose?.(); }); } },
-    };
-  }
-
-  // 16 · El prototipo (Act II, impls.golpe): Sami goes up Torre Aldana, Gael holds the kerb, and they change cars in the street. The new one makes
-  // no noise and must not see its red line. Pons takes it to the island under a tarpaulin
-  _m_golpe(run) {
-    const G = this.G, P = this.places, m = P.m_marisol, D = this._W()?.doorById?.('valcarcel') || P.downtown, start = this._roadNear(m.x, m.z, 40), crew = this._findSpot(200, 150, (x, z) => this._walkable(x, z), 60), curb = this._roadNear(crew.x, crew.z, 30), stop = this._roadNear(D.ox ?? D.x, D.oz ?? D.z, 30), shore = P.boathouse, HOLD = 22;
-    let van = null, car = null, sami = null, nadia = null, stage = '', t = 0, away = 0, heard = 0, seized = 0; const go = (s) => { stage = run.stage = s; t = 0; }, say = (L) => this._say(L);
-    const barge = () => { let x = shore.x + 26; if (G.world?.isWater) for (let k = 6; k < 80; k += 2) if (G.world.isWater(shore.x + k, shore.z)) { x = shore.x + k + 5; break; } this.boat.position.set(x, -0.45, shore.z); this.boat.rotation.set(0, HP, 0); this.boat.userData.load.visible = false; this.boat.visible = true; };
-    // the change of cars: the prototype rolls to the kerb a few metres ahead with Sami at the wheel, as pale as the paint
-    const swap = () => {
-      const s = Math.sin(stop.heading || 0), c = Math.cos(stop.heading || 0), at = van ? this._roadNear(van.position.x + s * 11, van.position.z + c * 11, 20) : stop; car = this._prototype(at.x, at.z, at.heading ?? stop.heading ?? 0); if (!car) { this._failStory('El ascensor se ha parado entre dos plantas'); return false; } return true;
-    };
-    return {
-      intro: [
-        ['Nadia', 'Planta baja, Torre Aldana. Detrás de un cristal, en una plataforma que da vueltas, como una tarta.'],
-        ['Gael', 'Lo he conducido. Está enfermo.'],
-        ['Nadia', 'Pues hoy se da de baja. Sami abre la persiana, tú aguantas en la acera y yo miro si viene alguien.'],
-        ['Gael', 'Tú te quedas aquí.'],
-        ['Nadia', 'Ya estoy en la furgoneta, Gael. Llevo un rato.'],
-        ['Nadia', 'Pons espera en el cobertizo de la playa con la barcaza. Dice que traigas el coche limpio, que se lo pone encima al pescado.'],
-      ],
-      start: () => {
-        G.interiors?.forceExit?.(); nadia = this._spawnPed(start.x + 2, start.z, { kind: 'ped', look: this.contactLook('marisol') }); if (nadia) nadia.controller = () => {};
-        if (run.from) { this._goto({ x: stop.x + 2.5, z: stop.z, heading: stop.heading || 0 }); if (!swap()) return; if (nadia) this._drop(nadia); this._board(car); G.police?.setWanted?.(3); barge(); go('huye'); return; }
-        van = this._spawnVeh('van', start.x, start.z, start.heading || 0, { parked: true, locked: false, color: '#c8322b' }); if (!van) { this._failStory('La furgoneta está en la cuneta, con las otras'); return; } van.arrowY = 3.4; van.fuel = 90; van.name = van.model = 'Furgón de Grúas Ferrer';
-        if (nadia) { nadia.controller = null; if (!G.npcs?.seatPed?.(nadia, van, 0)) this._drop(nadia); } this._goto({ x: start.x + 3, z: start.z, heading: start.heading || 0 });
-        sami = this._spawnPed(crew.x, crew.z, { kind: 'ped', look: this.contactLook('chispa'), idle: 'phone' }); if (sami) { sami.controller = () => {}; sami.arrowY = 2.4; } go('sube');
-      },
-      update: (dt) => {
-        t += dt; if (!stage || stage === 'fin') return; const pp = this._ppos(), W = G.police?.wanted || 0;
-        if (stage === 'huye' || stage === 'cambia') {
-          if (!this._vehOk(car)) { this._failStory('Cinco años de trabajo, un poste'); return; }
-          if (!this._playerIn(car)) { this.objective = 'Sube al {Candela}'; this.target = car.position; this._goldTarget = car; this._hideCps(); if (this._dist(pp, car.position) > 120 || stage === 'cambia' && t > 40) this._failStory('El prototipo se ha quedado en la acera'); return; }
-          this._goldTarget = null;
-          if (stage === 'cambia') { go('huye'); this._checkpoint('El Candela, en la calle'); if (this._vehOk(van)) { van.driver = 'ai'; van.ai.mode = 'traffic'; van.ai.path = null; van.ai.from = undefined; van.ai.cruise = 17; } G.police?.setWanted?.(3); barge(); say([['Gael', '¿Está en marcha?'], ['Sami', 'Está en marcha desde el ascensor. Yo tampoco lo he notado. Casi me bajo.'], ['Nadia', 'Yo me llevo a los de uniforme por la avenida. Tú no corras, que ése no avisa.']]); }
-          const h = this._candela(car, dt); if (h >= 1 && !seized) { seized = 2.4; run.data.heat = 0.45; G.vehicles?.damage?.(car, 300, 'player'); G.audio?.play?.('clunk', { volume: 1, pitch: 0.5 }); say([['Gael', '¡El tercero! Suéltalo. Suéltalo ya.']]); } if (seized > 0) { seized = Math.max(0, seized - dt); car.velocity.multiplyScalar(Math.max(0, 1 - dt * 1.9)); } if (h > 0.62) this._sayOnce('calienta', [['Gael', 'No chilla. Aguanta la respiración. Levanta el pie.']]);
-          const d = this._dist(car.position, shore), gauge = h > 0.04 ? ` · Tercer pistón ${this._bar(h, 6)}` : ''; this.target = shore; this._cp(0, shore.x, shore.z, W > 0 ? COL.enemy : COL.check, 4); this.objective = (W > 0 ? 'Despista a la {policía} antes de llegar a la playa' : 'Lleva el {Candela} al cobertizo de la playa') + gauge;
-          if (d < 8) { if (W > 0) { this._sayOnce('luces', [['Pons', 'Caballero, con esas luces azules detrás yo sólo puedo venderle boquerones.']]); return; } if (Math.abs(car.speed || 0) < 7) { go('fin'); this._hideCps(); this._finale(car); } }
-          return;
-        }
-        if (!this._vehOk(van)) { this._failStory('La última furgoneta que funcionaba'); return; } const inVan = this._playerIn(van);
-        if (!inVan) { this.objective = `${stage === 'sube' ? 'Sube al' : 'Vuelve al'} {furgón de Nadia}`; this.target = van.position; this._goldTarget = van; this._hideCps(); if (this._dist(pp, van.position) > 120) this._failStory('Has dejado a Nadia hablando sola'); return; } this._goldTarget = null;
-        if (stage === 'sube') { go('sami'); say([['Nadia', 'El asiento se regula. La radio, no.']]); }
-        else if (stage === 'sami') {
-          if (sami && !sami.alive) { this._failStory('Sami ha perdido la señal'); return; } this.objective = 'Recoge a {Sami}'; this.target = curb; this._cp(0, curb.x, curb.z, COL.check, 3.2); this._arrowTargets = sami ? [sami] : null;
-          if (this._dist(van.position, curb) < 7 && Math.abs(van.speed || 0) < 3) { this._drop(sami); this._arrowTargets = null; G.audio?.play?.('door'); go('torre'); say([['Sami', 'Hola. Buenas. He traído tres destornilladores, dos móviles y una tortilla.'], ['Nadia', '¿Una tortilla?'], ['Sami', 'Me dijisteis «lo imprescindible». Con los nervios lo he entendido en general.']]); }
-        } else if (stage === 'torre') {
-          this.objective = 'Para delante de la {Torre Aldana}'; this.target = stop; this._cp(0, stop.x, stop.z, COL.check, 3.4); if (this._dist(van.position, stop) > 6.5 || Math.abs(van.speed || 0) > 3) return;
-          go('aguanta'); this._cp(0, stop.x, stop.z, COL.enemy, 12); G.audio?.play?.('door'); const s = this._spawnPed(van.position.x + ((D.ox ?? D.x) - van.position.x) * 0.45, van.position.z + ((D.oz ?? D.z) - van.position.z) * 0.45, { kind: 'ped', look: this.contactLook('chispa') });
-          if (s) { sami = s; this._runPath(s, [{ x: D.ox ?? D.x, z: D.oz ?? D.z }], { speed: 4.6, onEnd: () => this._later2(0.1, () => this._drop(s)) }); } this._timerStart(HOLD, 'PERSIANA', () => { run.data.open = true; }); say([['Sami', 'Vale, vale, vale. Voy. He dicho voy. Que conste la hora.']]);
-        } else if (stage === 'aguanta') {
-          if (this._dist(van.position, stop) > 14) { away += dt; this.objective = 'Vuelve a la puerta de la {Torre Aldana}'; if (this.timer) this.timer.left += dt; if (away > 12) { this._failStory('Sami ha salido con un coche y no había nadie para verlo'); return; } } else { away = 0; this.objective = `Aguanta en la acera · {${Math.max(0, Math.ceil(this.timer?.left || 0))} s}`; } this.target = stop; const k = HOLD - (this.timer?.left || 0);
-          if (k > 6 && heard === 0) { heard = 1; say([['Sami', 'Estoy en el coche. Es blanco. Todo es blanco. Hay un vigilante mirando un partido.'], ['Nadia', '¿Quién gana?'], ['Sami', 'Empatan. Es lo peor que nos podía pasar.']]); } if (k > 15 && heard === 1) { heard = 2; G.police?.setWanted?.(2); say([['Central', 'Persiana abierta en Torre Aldana. Acudan unidades. No es la hora de la persiana.']]); }
-          if (run.data.open) { this._timerStop(); this._hideCps(); if (!swap()) return; G.audio?.play?.('glass'); go('cambia'); say([['Nadia', 'Ahí lo tienes. Cámbiate, corre. Y Gael: avisa cuando llegues.']]); }
-        }
-      },
-      cleanup: () => { this._goldTarget = null; this._arrowTargets = null; if (nadia?.seat) this._drop(nadia); },
-    };
-  }
-  // the barge leaves with the car under a tarpaulin -> black -> next morning, a call
-  _finale(car) {
-    const G = this.G, P = G.player, rig = G.cameraRig, run = this.run, shore = this.places.boathouse, boat = this.boat, wx = boat.position.x; let hidden = false, wake = 0, black = 0, ended = false; const T_FADE = 10.4, T_END = 16;
-    G.police?.clear?.(true); G.hud?.clearSubtitles?.(); this.objective = ''; this.target = null; this._arrowTargets = null; this._goldTarget = null;
-    this._say([['Pons', 'Buenas noches. ¿Entero o en filetes?'], ['Gael', 'Entero. Y que no se moje.'], ['Pons', 'Con tres cajas de sardinas encima no lo registra ni su madre. En la isla hay un cobertizo, junto al faro. El farero no habla con nadie.'], ['Gael', 'Ya me cae bien.']]);
-    this._startSeq({
-      t: 0, skipTo: T_END - 0.9,
-      update: (dt) => {
-        const seq = this._seq, t = seq.t += dt; if (t > 2 && t < T_END - 1 && this._missionPressed()) { seq.t = T_END - 0.9; G.hud?.clearSubtitles?.(); }
-        if (!hidden && t > 1.1) { hidden = true; P?.exitVehicle?.(true); P?.setModelVisible?.(false); if (car) { car.velocity?.set?.(0, 0, 0); car.speed = 0; car.position.set(shore.x - 60, -40, shore.z); car.object.visible = false; } boat.userData.load.visible = true; G.audio?.play?.('trolley'); }
-        const g = Math.max(0, t - 3.4), x = wx + g * g * 0.42 + g * 0.5; boat.position.x = x; boat.position.y = -0.45 + Math.sin(t * 1.7) * 0.07; boat.rotation.z = Math.sin(t * 1.3) * 0.025; if (g > 0 && (wake -= dt) <= 0 && t < T_FADE + 1) { wake = 0.12; this.burst.emit(x - 5.4, -0.25, shore.z + (Math.random() - 0.5) * 2, 3, '#e8fbff', 1.5, 1.6); }
-        if (t < 3.4) rig?.setCinematic?.({ x: shore.x - 6, y: 2.1, z: shore.z + 8 }, { x: wx - 1, y: 1.2, z: shore.z }, 44, t < 0.06); else rig?.setCinematic?.({ x: wx - 12 + g * 0.7, y: 3 + g * 0.2, z: shore.z + 11 + g * 0.4 }, { x: x + 1, y: 1.2, z: shore.z }, 40);
-        if (t > 3.4 && black === 0) { black = 1; G.audio?.play?.('splash', { volume: 0.6 }); } if (t >= T_FADE && black === 1) { black = 2; this._fade(1, 1.4); } if (t >= T_FADE + 1.5 && black === 2) { black = 3; G.hud?.clearSubtitles?.(); this._overlayText('LA PACIENCIA', 'Rumbo a Isla Candela, a seis nudos y sin prisa'); } if (t > T_END - 0.7) this._overlayText('', '');
-        if (t < T_END) return false;
-        ended = true; const home = this._along(this.places.safehouse, 2.5, 0); P?.teleport?.(home.x, 0, home.z, this.places.safehouse.heading || 0); G.time.hour = 10; return true;
-      },
-      finish: (abort) => {
-        boat.visible = false; P?.setModelVisible?.(true); if (car && !car.removed && hidden) G.vehicles.remove(car); if (this.run !== run) return; if (abort) { this._cleanupRun(); return; }
-        if (!ended && P) { const home = this._along(this.places.safehouse, 2.5, 0); P.teleport?.(home.x, 0, home.z); }
-        this._passStory(run.def.reward, [['Víctor', '¿Has comido? No, en serio. ¿Has comido?'], ['Gael', '¿Has llamado a la policía?'], ['Víctor', '¿Por un coche que no existe? Cuídamelo. Y no lo pases de ocho mil, que tú y yo sabemos lo que hay ahí.'], ['Gael', 'Me lo has dejado robar.'], ['Víctor', 'Come algo, Gael.']], `El prototipo · +${money(run.def.reward)}`);
-      },
-    });
   }
 
   // =========================================================================== SIDE: race
@@ -3192,8 +2605,8 @@ body.sr-asking #sr-obj,body.sr-asking #sr-fly,body.sr-asking #sr-timer,body.sr-a
     if (!o || typeof o !== 'object') return;
     this._abortAll(true); this._kept.clear();
     // a save of the previous story keeps money, weapons, cars, shells, jumps and records, and begins this one (see _migrated)
-    const v4 = o.campaign === 4, old = o.campaign !== CAMPAIGN_V && !v4; this._old = old && (o.storyIndex | 0) > 0;
-    this.storyIndex = old ? 0 : clamp(v4 ? storyFrom4(o.storyIndex | 0) : o.storyIndex | 0, 0, STORY.length);
+    const old = o.campaign !== CAMPAIGN_V; this._old = old && (o.storyIndex | 0) > 0;
+    this.storyIndex = old ? 0 : clamp(o.storyIndex | 0, 0, STORY.length);
     this.shellsFound = new Set((o.shells || []).filter((n) => Number.isInteger(n) && n >= 0 && n < SHELL_COUNT));
     for (const s of this.shells) s.found = this.shellsFound.has(s.id);
     this.jumpsDone = new Set((o.jumps || []).filter((s) => typeof s === 'string'));
@@ -3209,12 +2622,12 @@ body.sr-asking #sr-obj,body.sr-asking #sr-fly,body.sr-asking #sr-timer,body.sr-a
   _migrated() {
     if (!this._old) return; this._old = false;
     const V = this.G.vida; if (V) { V.flags = V.flags?.rent === false ? { rent: false } : {}; V.rel = {}; }
-    this._later2(2.5, () => this.G.hud?.notify?.('Historia nueva: {Línea Roja}. Tu dinero, tus coches, tus conchas y tus saltos siguen contigo', 8000));
+    this._later2(2.5, () => this.G.hud?.notify?.('Historia nueva: eres {Daniel Vargas}. Tu dinero, tus coches, tus conchas y tus saltos siguen contigo', 8000));
   }
   stats() {
     const rb = this.raceBest;
     return {
-      'Trabajos': `${this.storyIndex}/${STORY.length}`,
+      'Misiones': `${this.storyIndex}/${STORY.length}`,
       'Conchas doradas': `${this.shellsFound.size}/${SHELL_COUNT}`,
       'Saltos de leyenda': `${this.jumpsDone.size}/${this.jumps.length}`,
       'Récord Carrera del Malecón': rb === null ? '—' : `${Math.floor(rb / 60)}:${String(Math.floor(rb % 60)).padStart(2, '0')},${Math.floor((rb % 1) * 10)}`,

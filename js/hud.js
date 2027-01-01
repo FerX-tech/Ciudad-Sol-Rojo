@@ -92,10 +92,10 @@ const CONTROLS = [
   ]],
 ];
 // story titles in order, for when the missions module does not say them (G.missions.titles())
-const STORY_TITLES = ['La pieza', 'Arranque en frío', 'Recuperación', 'Tres facturas', 'Cromados', 'Café con Cobos', 'De oído', 'Nave 9',
-  'La luz del fondo', 'Ochenta kilos', 'Noche en la puerta', 'Casa con ruedas', 'Alas prestadas', 'Fotos desde arriba', 'La pista que no sale', 'Azotea con vistas', 'La prueba', 'Banco de potencia', 'El prototipo', 'El faro apagado',
-  'Lo que arde', 'Libretas mojadas', 'Temporal', 'La silla de Cobos', 'Kilómetro ochenta', 'Salida internacional', 'El último puente', 'Línea roja', 'Se abre', 'Inventario', 'Al otro lado'];
-const ACTS = [[7, 'Acto I', 'Ralentí'], [19, 'Acto II', 'Par máximo'], [27, 'Acto III', 'Línea roja'], [30, 'Epílogo', 'Punto muerto']]; // last job, number, name
+const STORY_TITLES = ['Volver a casa', 'Siete años después', 'La fotografía', 'Viejos conocidos', 'El documento', 'No remuevas el pasado', 'La periodista', 'El puerto', 'Agua y secretos', 'Una vieja amistad',
+  'Vuelo sin destino', 'La grabación', 'El embalse', 'Lo que queda de nosotros', 'El antiguo socio', 'Dos caras', 'Punto de quiebre', 'Desaparecida', 'La verdad de Lucía', 'El origen',
+  'Cinco personas', 'El último testigo', 'La noche de 2019', 'El hombre detrás de todo', 'La madre', 'El archivo final', 'Vuelta a empezar', 'El último viaje', 'Roberto Salvatierra', 'Sol Rojo'];
+const ACTS = [[5, 'Acto I', 'El regreso'], [11, 'Acto II', 'Una ciudad de mentiras'], [17, 'Acto III', 'La traición'], [23, 'Acto IV', 'El verdadero SOL ROJO'], [29, 'Acto V', 'El último amanecer']]; // last job, number, name
 const SETTING_TABS = [['juego', 'Juego'], ['conducir', 'Conducción'], ['cuadro', 'Cuadro'], ['graficos', 'Gráficos'], ['sonido', 'Sonido'], ['teclas', 'Teclas'], ['datos', 'Datos'], ['version', 'Versión']];
 
 // Hints name keyboard keys ("Pulsa F", "[Espacio]"); fmt() shows what does the same thing on the device in use. Keys
@@ -1713,7 +1713,7 @@ export class HUD {
   _saveData() {
     let d = null; try { d = JSON.parse(localStorage.getItem('solrojo.save.v1') || 'null'); } catch (e) { /* unreadable: no summary */ }
     if (!d) return null;
-    const M = this.G.missions, old = !!M?.titles && ![4, 5].includes(d.missions?.campaign), k = d.missions?.storyIndex | 0, i = old ? 0 : d.missions.campaign === 4 ? k + (k > 9 ? 1 : 0) + (k > 13 ? 1 : 0) + (k > 22 ? 1 : 0) : k, out = { i, old, money: Number.isFinite(d.money) ? formatMoney(d.money) : '', when: '', ...this._chapter(i) };
+    const M = this.G.missions, old = !!M?.titles && d.missions?.campaign !== 6, k = d.missions?.storyIndex | 0, i = old ? 0 : k, out = { i, old, money: Number.isFinite(d.money) ? formatMoney(d.money) : '', when: '', ...this._chapter(i) };
     if (Number.isFinite(d.savedAt)) {
       const t = new Date(d.savedAt), day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
       const ago = Math.round((day(new Date()) - day(t)) / 864e5), hm = pad2(t.getHours()) + ':' + pad2(t.getMinutes());
@@ -1724,7 +1724,7 @@ export class HUD {
   // act and title of job i; the missions module knows the names, STORY_TITLES is what they are called if it does not say
   _chapter(i) {
     const M = this.G.missions; let T = null; try { T = M?.titles?.() || M?.story?.map((m) => m.title); } catch (e) { /* the list below */ }
-    if (!T?.length || !T[0]) T = STORY_TITLES; const t = T[i], n = T.length, a = ACTS.find((q) => i <= q[0]) || ACTS[3];
+    if (!T?.length || !T[0]) T = STORY_TITLES; const t = T[i], n = T.length, a = ACTS.find((q) => i <= q[0]) || ACTS[4];
     return { n, title: t ? String(t.title || t) : 'Historia terminada', act: t ? `${a[1]} · ${a[2]}` : 'Fin' };
   }
   // every job of the story as a rev band: done, next and to come
@@ -2029,13 +2029,10 @@ export class HUD {
   }
 
   // ---------------------------------------------------------------- version and data
-  _drawVersion(el) {
-    const V = VERSION, dl = (a) => `<dl>${a.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>`;
-    el.innerHTML = `<div class="sr-ver"><div class="top"><div class="n">${rotulo(V.num)}</div><div class="t">${rotulo(V.name)}<span class="d">${esc(V.date)}</span></div></div><p class="lead">${esc(V.about)}</p>
-<h4>Qué hay de nuevo</h4><div class="nov">${V.changes.map(([i, t, d]) => `<div><svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="${ICONS[i] || ICONS.motor}"/></svg><b>${esc(t)}</b><span>${esc(d)}</span></div>`).join('')}</div>
-<h4>En cifras</h4><div class="cif">${V.figures.map(([n, w]) => `<div>${rotulo(n)}<span class="w">${esc(w)}</span></div>`).join('')}</div>
-<h4>Con qué está hecho</h4>${dl(V.tech)}<h4>Quién lo ha hecho</h4>${dl(V.credits)}<h4>Este equipo</h4>${dl(this._info())}<button class="sr-btn">Copiar datos técnicos</button></div>`;
-    el.querySelector('.sr-btn').onclick = (e) => this._copyInfo(e.currentTarget);
+  _drawVersion(el) { // only the news, by the owner's wish: no credits, no figures, no technical data
+    const V = VERSION;
+    el.innerHTML = `<div class="sr-ver"><div class="top"><div class="n">${rotulo(V.num)}</div><div class="t">${rotulo(V.name)}</div></div>
+<h4>Novedades</h4><div class="nov">${V.changes.map(([i, t, d]) => `<div><svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="${ICONS[i] || ICONS.motor}"/></svg><b>${esc(t)}</b><span>${esc(d)}</span></div>`).join('')}</div></div>`;
   }
   _info() {
     const G = this.G, S = G.settings, n = navigator; let gpu = 'oculta por el navegador';
@@ -2456,7 +2453,7 @@ ${by.size ? `<h4>Conchas doradas por barrio</h4><div class="stats">${[...by.entr
   }
 
   setWaypoint(p) {
-    this.waypoint = p ? { x: p.x, z: p.z } : null;
+    this.waypoint = p ? { x: p.x, z: p.z } : null; this.G.net?.mark?.(this.waypoint);
     this._routeKey = ''; this._routeT = 0;
     this._map.dirty = true;
     if (p) this.notify('Destino marcado en el GPS', 1600);

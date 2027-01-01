@@ -1,7 +1,7 @@
 // SOL ROJO: engines that take bullets. A round that crosses the engine bay wears the engine (v.eng, 100 = sound, undefined = never hit):
 //   < 78 steam from a holed radiator · < 50 it misses and smokes · < 25 black smoke, hardly pulls · 0 it seizes and burns; the fire eats the car.
 //   hit(v, point, dir, amount, shooter) · k(v) share of the power left · broken(v) · heal(v). On foot, G by the fire puts it out;
-//   with the bonnet open Gael bodges a dead engine back to a limp. A workshop (vehicles.repair) makes it new.
+//   with the bonnet open Daniel bodges a dead engine back to a limp. A workshop (vehicles.repair) makes it new.
 import * as THREE from 'three';
 import { clamp, lerp } from './util.js';
 

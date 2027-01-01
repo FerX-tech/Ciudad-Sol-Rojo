@@ -1046,7 +1046,7 @@ export class Combat {
   }
   // rotate the camera rig a fraction k of the way toward world point T.
   // The wanted yaw/pitch are absolute (from the lens to T, in the rig's convention: pitch > 0 looks
-  // down), never measured from the rendered view: on foot the rendered view is tilted toward Gael /
+  // down), never measured from the rendered view: on foot the rendered view is tilted toward Daniel /
   // over his shoulder when squeezed, and using it as the reference made the lock fling the pitch.
   _steerCamera(T, k) {
     const G = this.G, rig = G.cameraRig, cam = G.camera;
@@ -1222,7 +1222,7 @@ export class Combat {
     if (inp.action('reload')) this._startReload(this._activeGunId());
     if (this._throwT >= 0) { this._throwT -= dt; if (this._throwT < 0) this._releaseGrenade(); }
 
-    // ---- aim control (combat drives player aiming so hip-fire turns Gael toward the crosshair)
+    // ---- aim control (combat drives player aiming so hip-fire turns Daniel toward the crosshair)
     const onFoot = alive && !inCar && (P.state === undefined || P.state === 'foot') && !P.swimming;
     const aimHeld = inp.held('aim');
     const wantAim = onFoot && (aimHeld || (this._hipT > 0 && this.current !== 'fist'));
@@ -1715,7 +1715,7 @@ export class Combat {
     if (!P || P.vehicle || this.current !== 'fist') return;
     this._melee(e?.heading ?? P.heading ?? 0, e?.combo || 0);
   }
-  // clear line between Gael's chest and a ped (no punching through walls)
+  // clear line between Daniel's chest and a ped (no punching through walls)
   _meleeLOS(n, d) {
     const W = this.G.world, P = this.G.player;
     if (!W?.raycast || d < 0.5) return true;
@@ -1765,7 +1765,7 @@ export class Combat {
     }
     return best;
   }
-  // during the wind-up: rotate Gael toward the target and close small gaps (magnetism)
+  // during the wind-up: rotate Daniel toward the target and close small gaps (magnetism)
   _updateMeleeAssist(dt) {
     const P = this.G.player, n = this._meleeTarget;
     if (!n) return;

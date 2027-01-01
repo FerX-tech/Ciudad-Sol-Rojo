@@ -1,6 +1,6 @@
 // SOL ROJO — Puerto Palmera · npcs.js
 // Pedestrians, the cast (castLook), Los Cromados, sunbathers and (body/AI shell for) cops on foot. Faces blink, look at whoever is
-// talking and move the mouth with the subtitle on screen (npcs.speech; player.js uses it for Gael).
+// talking and move the mouth with the subtitle on screen (npcs.speech; player.js uses it for Daniel).
 // Rendering: a 16-joint procedural rig is evaluated on the CPU per ped and written to a float texture; the GPU skins one
 // smooth instanced body for everybody (1 draw + 1 shadow draw), plus one draw per kind of hair, hat, skirt or prop in use.
 // Rooms: people above y = 500 live in an interior: they path around its furniture, hide or run for the door, go back to
@@ -778,11 +778,21 @@ const CAST = {
   elena: () => ({ female: true, scale: 1.01, gT: 0.89, gH: 0.96, skin: '#e3b693', hair: '#5a3219', hairStyle: 'L', faceId: 'fSmile', iris: '#5b7f96', shirt: '#d8332b', pants: '#d8332b', belt: '#f3f3ef', print: 'race', acc: '#f3f3ef', longSleeve: true, neck: 3, hem: -0.13, scarf: true, scarfCol: '#1fa7a0', shoe: '#f3f3ef', walk: 1.4 }),
   dalia: () => ({ female: true, scale: 1.02, gT: 0.95, gH: 0.97, skin: '#b9805b', hair: '#e8ecf2', hairStyle: 'U', buzz: 0.5, faceId: 'fScar', iris: '#8fa3b4', shirt: '#d3dae1', metal: 1, print: 'biker', acc: '#ea3324', longSleeve: true, neck: 3, hem: 0.03, belt: '#14161b', pants: '#14161b', pantW: 0.002, earrings: true, shoe: '#c4ccd4', walk: 1.4 }),
   celso: () => ({ female: false, scale: 1.0, gT: 1.1, gH: 1.03, skin: '#b8805b', hair: '#f0ede6', hairStyle: 'S', beard: true, beardL: true, faceId: 'mOld', iris: '#4f86a8', hat: 'beanie', hatCol: '#a63f2b', shirt: '#1d3152', print: 'jersey', longSleeve: true, neck: 3, hem: -0.06, pants: '#565c66', pantW: 0.018, shoe: '#2a1d14', walk: 1.0 }),
-  gael: () => ({ female: false, scale: 1.0, gT: 1.05, gH: 0.99, skin: '#c38b67', hair: '#2b1d16', hairStyle: 'C', beard: true, faceId: 'm1', iris: '#51361d', shirt: '#d79a1f', print: 'open', longSleeve: true, sleeveEnd: 0.12, neck: 3, hem: -0.05, pants: '#6a6d72', pantW: 0.014, shoe: '#7a4526', walk: 1.4 }),
+// the people of the campaign (campaign.js). Daniel's own body is in player.js: this one is for the others to see him in company
+  daniel: () => ({ female: false, scale: 1.0, gT: 1.02, gH: 0.98, skin: '#c99672', hair: '#1d1512', hairStyle: 'C', beard: true, faceId: 'm1', iris: '#4a3520', shirt: '#23282c', print: 'open', acc: '#8d9196', longSleeve: true, neck: 3, hem: -0.05, pants: '#2c3644', pantW: 0.01, shoe: '#4a3324', walk: 1.35 }),
+  elenav: () => ({ female: true, scale: 0.95, gT: 1.0, gH: 1.05, skin: '#d3a17e', hair: '#6d5c52', hairStyle: 'B', faceId: 'fTired', iris: '#54683f', shirt: '#4f6066', print: 'open', acc: '#e8e0d2', longSleeve: true, neck: 3, hem: -0.08, pants: '#3a3633', pantW: 0.016, earrings: true, shoe: '#3a2a20', walk: 1.05 }),
+  alex: () => ({ female: false, scale: 1.02, gT: 0.97, gH: 0.95, skin: '#b98360', hair: '#3a2415', hairStyle: 'S', faceId: 'mYoung', iris: '#3b2415', shirt: '#5b6b3e', print: 'plain', longSleeve: true, hood: true, neck: 3, hem: -0.05, pants: '#2f3540', pantW: 0.008, shoe: '#d9d6cf', walk: 1.45 }),
+  lucia: () => ({ female: true, scale: 0.98, gT: 0.91, gH: 0.96, skin: '#dcae8c', hair: '#33190f', hairStyle: 'P', faceId: 'f1', iris: '#4b6a78', shirt: '#b7623a', print: 'open', acc: '#efe9dc', longSleeve: true, neck: 3, hem: -0.09, pants: '#27303b', bag: true, bagCol: '#4b3322', glasses: false, shoe: '#5b3b26', walk: 1.5 }),
+  roberto: () => ({ female: false, scale: 1.05, gT: 1.06, gH: 1.02, skin: '#dcab87', hair: '#c9c6c1', hairStyle: 'Q', faceId: 'mStern', iris: '#5b7f96', shirt: '#1d2530', print: 'suit', acc: '#7a1f24', longSleeve: true, neck: 3, hem: -0.12, pants: '#1d2530', shoe: '#120f0d', walk: 1.05 }),
+  marcos: () => ({ female: false, scale: 1.0, gT: 1.03, gH: 1.0, skin: '#cf9d7a', hair: '#5d5148', hairStyle: 'S', faceId: 'mTired', iris: '#4c4a3a', glasses: true, glassCol: '#2a2a2e', shirt: '#6b6257', print: 'suit', acc: '#3b4a5a', longSleeve: true, neck: 3, hem: -0.11, coat: true, skirt: true, skirtLen: 0.56, flare: 0.05, legEnd: -0.9, pants: '#3a3a3c', shoe: '#2a1d14', walk: 1.15 }),
+  javier: () => ({ female: false, scale: 1.02, gT: 1.05, gH: 1.0, skin: '#c99672', hair: '#8c857d', hairStyle: 'C', beard: true, faceId: 'mSmile', iris: '#4a3520', shirt: '#2f4b66', print: 'jersey', longSleeve: true, neck: 2, hem: 0.02, pants: '#5b5346', shoe: '#3b2416', walk: 1.2 }),
+  ferran: () => ({ female: false, scale: 0.98, gT: 1.12, gH: 1.08, skin: '#d8a884', hair: '#8f7a5f', hairStyle: 'N', buzz: 0.3, beard: true, faceId: 'mStache', iris: '#5b7f96', shirt: '#8a7a5c', print: 'open', acc: '#f0ead8', longSleeve: true, neck: 3, hem: -0.05, pants: '#4a4438', shoe: '#3b2416', walk: 1.1 }),
+  balta: () => ({ female: false, scale: 0.98, gT: 1.14, gH: 1.06, skin: '#a8714e', hair: '#e6e2da', hairStyle: 'S', beard: true, beardL: true, faceId: 'mOld', iris: '#4f86a8', hat: 'beanie', hatCol: '#2b3f4a', shirt: '#c98a2b', print: 'plain', longSleeve: true, neck: 3, hem: -0.08, pants: '#3a4450', pantW: 0.022, shoe: '#27483a', walk: 0.95 }),
+  consuelo: () => ({ female: true, scale: 0.9, gT: 1.06, gH: 1.14, skin: '#cf9a78', hair: '#dedad3', hairStyle: 'R', faceId: 'fOld', iris: '#4a3520', dress: true, dressCol: '#2f2b30', print: 'plain', sleeve: true, longSleeve: true, neck: 1, skirtLen: 0.6, flare: 0.01, apron: true, apronCol: '#8c9a86', shoe: '#2a2320', walk: 0.85 }),
 };
-const CAST_ALIAS = { nadia: 'marisol', marisol_safe: 'marisol', berta: 'tito', sami: 'chispa', olvido: 'perla', ulises: 'baldo', prat: 'baldo', amadeo: 'ruiz', irene: 'norma', paquita: 'remedios', tornillo: 'plomo', arce: 'quiroga', lidia: 'quiroga', cobos: 'ramos', victor: 'valcarcel', aldana: 'valcarcel', cromo: 'dalia', julian: 'celso' };
+const CAST_ALIAS = { gael: 'daniel', vidal: 'marcos', salvatierra: 'roberto', nadia: 'marisol', marisol_safe: 'marisol', berta: 'tito', sami: 'chispa', olvido: 'perla', ulises: 'baldo', prat: 'baldo', amadeo: 'ruiz', irene: 'norma', paquita: 'remedios', tornillo: 'plomo', arce: 'quiroga', lidia: 'quiroga', cobos: 'ramos', victor: 'valcarcel', aldana: 'valcarcel', cromo: 'dalia', julian: 'celso' };
 // how the subtitles call them: that is how a face knows that the line on screen is its own
-const CAST_NAME = { marisol: /nadia/i, tito: /berta/i, chispa: /sami/i, perla: /olvido/i, baldo: /prat|ulises/i, ruiz: /amadeo/i, norma: /irene/i, remedios: /paquita/i, plomo: /tornillo/i, quiroga: /arce|lidia/i, ramos: /cobos/i, valcarcel: /v[ií]ctor|^aldana/i, elena: /elena/i, dalia: /dalia|cromo/i, celso: /juli[aá]n|celso/i };
+const CAST_NAME = { elenav: /^elena/i, alex: /[áa]lex/i, lucia: /luc[ií]a/i, roberto: /roberto|salvatierra/i, marcos: /marcos|vidal/i, javier: /javier/i, balta: /balta/i, consuelo: /consuelo/i, marisol: /nadia/i, tito: /berta/i, chispa: /sami/i, perla: /olvido/i, baldo: /prat|ulises/i, ruiz: /amadeo/i, norma: /irene/i, remedios: /paquita/i, plomo: /tornillo/i, quiroga: /arce|lidia/i, ramos: /cobos/i, valcarcel: /v[ií]ctor|^aldana/i, elena: /elena/i, dalia: /dalia|cromo/i, celso: /juli[aá]n|celso/i };
 function castLook(key, over = null) {
   const id = CAST_ALIAS[key] || key, f = CAST[id]; if (!f) return null;
   const o = f(), L = { arch: id === 'perla' ? 'perla' : 'cast', cast: id, sleeve: true, longSleeve: false, shorts: false, dress: false, hat: null, hatCol: '#222222', dressCol: '#ffffff', glasses: false, bandana: false, beard: false, bag: false, bagCol: '#c8a165', towel: false, towelCol: '#ffffff', print: 'plain', face: '#24160f', glassCol: '#101114', walk: 1.3, ...o };
@@ -1732,7 +1742,7 @@ export class NPCs {
     this._place(ped);
     return ped;
   }
-  // puts all the parts of a ped in the instance lists or takes them out (street people while Gael is indoors)
+  // puts all the parts of a ped in the instance lists or takes them out (street people while Daniel is indoors)
   _show(ped, on) {
     if (ped.slot < 0 || ped.shown === on) return;
     ped.shown = on; ped.dirty = true;
@@ -2014,7 +2024,7 @@ export class NPCs {
   }
   // ---- rooms
   _isHidden(p) { const sp = this.G.world?.space; return sp ? !p.indoor || (p.indoor !== sp.id && p.indoor !== 'next') : !!p.indoor; }
-  // called every frame: who belongs to the room Gael is in, who is left over from the last one
+  // called every frame: who belongs to the room Daniel is in, who is left over from the last one
   _roomSync() {
     const sp = this.G.world?.space || null;
     if (sp && this._roomNew !== sp) { for (const p of this.list) if (p.indoor === 'next') p.indoor = sp.id; }
@@ -2313,13 +2323,13 @@ export class NPCs {
     for (let i = list.length - 1; i >= 0; i--) if (list[i].fadeDone) this.remove(list[i]);
   }
   // who is talking: the subtitle on screen, the person it belongs to and how open the mouth is at this letter.
-  // speech = { on, who, hero (it is Gael), ped, pos (head of the speaker), to (head of who Gael talks to), open 0..1, round 0..1, mood -1..1 }
+  // speech = { on, who, hero (it is Daniel), ped, pos (head of the speaker), to (head of who Daniel talks to), open 0..1, round 0..1, mood -1..1 }
   _speechUpdate(dt) {
     const S = this.speech, q = this.G.hud?._sub || null, P = this.G.player;
     if (q !== this._subNow) {
       this._subNow = q; S.on = false; S.ped = null; S.hero = false;
       if (q && q.speaker && q.text) {
-        S.who = String(q.speaker); S.text = String(q.text).replace(/[{}«»"]/g, ''); S.t = 0; S.hero = /^gael/i.test(S.who); S.ped = S.hero ? null : this._speaker(S.who); S.on = S.hero || !!S.ped; S.rate = clamp(S.text.length / Math.max(0.6, (q.ms || 3000) / 1000 * 0.86), 11, 19);
+        S.who = String(q.speaker); S.text = String(q.text).replace(/[{}«»"]/g, ''); S.t = 0; S.hero = /^(daniel|gael)/i.test(S.who); S.ped = S.hero ? null : this._speaker(S.who); S.on = S.hero || !!S.ped; S.rate = clamp(S.text.length / Math.max(0.6, (q.ms || 3000) / 1000 * 0.86), 11, 19);
         S.mood = /\.\.\.|…|nunca|muert|miedo/i.test(S.text) ? -0.6 : /[¡!]|jaj/i.test(S.text) ? 0.8 : 0.1; if (S.ped) S.last = S.ped;
       }
     }
@@ -3246,7 +3256,7 @@ export class NPCs {
         if (run) { Tg[I(SPINE, 0)] = 0.12; }
         lam = 22;
       }
-      // the eyes go to whoever is talking, or to the player when he is close; who talks looks at Gael and nods with the words
+      // the eyes go to whoever is talking, or to the player when he is close; who talks looks at Daniel and nods with the words
       const P = this.G.player, S = this.speech, mine = S.ped === p, near = p.tier === 2; let rel = 0, seen = false;
       if (P && P.position && !run && !fight && st !== 'attack') {
         const talk = S.on && !mine && !S.hero && S.pos, Q = talk && (p.name || p.look.cast || p.contact || S.pos.distanceToSquared(p.position) < 30) ? S.pos : P.position, dx = Q.x - p.position.x, dz = Q.z - p.position.z, d2 = dx * dx + dz * dz;

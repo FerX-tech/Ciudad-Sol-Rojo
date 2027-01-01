@@ -127,7 +127,7 @@ const SPECIALS = [
   { kind: 'workshop', lx: 240, lz: -160, front: 'pz' },
 ];
 // names on the doors of the special buildings that win over the ones of layout.js (the ids belong to saved games)
-const DOOR_NAMES = { safehouse: 'Piso de Gael', gunShop: 'Armería Tornillo', garage: 'Taller Quintana', valcarcel: 'Torre Aldana' };
+const DOOR_NAMES = { safehouse: 'Piso de Daniel', gunShop: 'Armería Tornillo', garage: 'Taller Quintana', valcarcel: 'Torre Aldana' };
 // the 24 cells of Las Salinas by 'lx,lz' (see _genSalinas)
 const SAL_CELLS = {
   '-560,560': 'pans', '-480,560': 'pans', '-400,560': 'works', '-320,560': 'naves', '-240,560': 'flats', '-160,560': 'gas',
@@ -2225,6 +2225,10 @@ if (atRM.b > 0.012) { // the bare wall mirrors nothing
 function patchProp(mat, U, relief = false) {
   mat.onBeforeCompile = (sh) => {
     if (relief) sh.uniforms.uSkyHorizon = U.uSkyHorizon;
+    if (!LOWQ) { // plain paint is never plain: uneven tone, rain streaks under the ledges, dust near the ground
+      sh.uniforms.uNoiseT = U.uNoiseT; sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uNoiseT;').replace('#include <color_fragment>', `#include <color_fragment>
+{ vec3 P = vWPos; vec3 N = abs(normalize((vec4(vNormal, 0.0) * viewMatrix).xyz)); float h = P.x * N.z + P.z * N.x; float a = texture2D(uNoiseT, vec2(h, P.y + P.x * N.y + P.z * N.y) / 5.5).b, b = texture2D(uNoiseT, vec2(h / 1.1, P.y / 9.0)).b, f = 1.0 - smoothstep(30.0, 110.0, length(cameraPosition - P)), w = 1.0 - smoothstep(0.55, 0.9, N.y);
+  diffuseColor.rgb *= 1.0 + f * ((a - 0.5) * 0.26 - w * smoothstep(0.55, 0.85, b) * 0.15); }`); }
     if (relief) sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 uSkyHorizon;').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * uSkyHorizon * 0.42;').replace('#include <color_fragment>', `#include <color_fragment>
 { float rD = length(cameraPosition - vWPos), rK = smoothstep(60.0, 180.0, rD); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.333))) * vec3(0.3, 0.42, 0.48), rK); }`);
     injectWorldLight(sh, U);
@@ -7044,7 +7048,7 @@ transformed.xz += vec2(0.8, 0.45) * gV * 0.045 * gK * gY * gY; transformed += ve
   trafficLightState(nodeId, axis) {
     const n = typeof nodeId === 'object' ? nodeId : this.nodes[nodeId];
     if (!n || !n.hasLight) return 'green';
-    const t = ((this.G.time.t + n.phase) % 24 + 24) % 24;
+    const t = ((this.G.time.t + (this.G.lightOff || 0) + n.phase) % 24 + 24) % 24;
     if (axis === 'z') return t < 8 ? 'green' : t < 10.5 ? 'yellow' : 'red';
     return t < 12 ? 'red' : t < 20 ? 'green' : t < 22.5 ? 'yellow' : 'red';
   }
@@ -7131,7 +7135,7 @@ transformed.xz += vec2(0.8, 0.45) * gV * 0.045 * gK * gY * gY; transformed += ve
     this.U.uLitEpoch.value = Math.floor(hour * 6); // a few windows toggle every 10 game minutes
     this.U.uHour.value = hour;
     this.U.uDayOpen.value = hour >= 8 && hour < 21 ? 1 : 0;
-    this.U.uBounce.value.copy(P.sun).multiplyScalar(P.sunI * Math.max(e, 0) * 0.075 * (1 - 0.7 * (wx?.haze > 0.5 ? wx.rain : 0))); this.U.uProbe.value = smoothstep(-0.05, 0.1, e); this.U.uPbSun.value.set(this.sunDir.x, 0, this.sunDir.z).normalize();
+    this.U.uBounce.value.copy(P.sun).multiplyScalar(P.sunI * Math.max(e, 0) * 0.115 * (1 - 0.7 * (wx?.haze > 0.5 ? wx.rain : 0))); this.U.uProbe.value = smoothstep(-0.05, 0.1, e); this.U.uPbSun.value.set(this.sunDir.x, 0, this.sunDir.z).normalize();
     this.U.uLampOn.value = smoothstep(0.25, 0.75, night);
     this.U.uSkyZenith.value.copy(P.zen); this.U.uSkyHorizon.value.copy(P.hor);
     this.U.uSunDirW.value.copy(this.sunDir); this.U.uSunCol.value.copy(P.sun).multiplyScalar(e > -0.05 ? 1 : 0);
@@ -7245,11 +7249,11 @@ transformed.xz += vec2(0.8, 0.45) * gV * 0.045 * gK * gY * gY; transformed += ve
       { e: -0.2, zen: '#050a1f', hor: '#18214c', fog: '#161e42', sun: '#000000', sunI: 0, hemiS: '#566cb0', hemiG: '#262430', hemiI: 0.66 },
       { e: -0.07, zen: '#1c235a', hor: '#6e3f7c', fog: '#4e4072', sun: '#ff5a3a', sunI: 0, hemiS: '#7466b0', hemiG: '#2a2036', hemiI: 0.7 },
       { e: 0.0, zen: '#34428a', hor: '#ff8550', fog: '#c08e8a', sun: '#ff7a34', sunI: 1.6, hemiS: '#a68cc0', hemiG: '#6a4840', hemiI: 1.3 },
-      { e: 0.08, zen: '#3a5fae', hor: '#ffa862', fog: '#d4aa98', sun: '#ff9845', sunI: 2.75, hemiS: '#b0aad6', hemiG: '#7a5a44', hemiI: 1.1 },
-      { e: 0.2, zen: '#3474c9', hor: '#ffd096', fog: '#d6c6b8', sun: '#ffc27a', sunI: 3.3, hemiS: '#a4c0ee', hemiG: '#86704e', hemiI: 0.95 },
-      { e: 0.35, zen: '#2c72cf', hor: '#cfe3ee', fog: '#c0d6e6', sun: '#ffe2ae', sunI: 3.55, hemiS: '#9cc0f6', hemiG: '#8e7856', hemiI: 0.76 },
-      { e: 0.5, zen: '#236bcc', hor: '#afd5f2', fog: '#b1d1ec', sun: '#fff0d4', sunI: 3.7, hemiS: '#98c0fc', hemiG: '#907c5a', hemiI: 0.64 },
-      { e: 1.0, zen: '#1a5ec6', hor: '#9dccf2', fog: '#a9cdec', sun: '#fff6e6', sunI: 3.8, hemiS: '#98c0fc', hemiG: '#907c5a', hemiI: 0.62 },
+      { e: 0.08, zen: '#3a5fae', hor: '#ffa862', fog: '#d4aa98', sun: '#ff9845', sunI: 3.1, hemiS: '#b8aed2', hemiG: '#8e6a4e', hemiI: 1.35 },
+      { e: 0.2, zen: '#3474c9', hor: '#ffd096', fog: '#d6c6b8', sun: '#ffc27a', sunI: 3.6, hemiS: '#b2c4e6', hemiG: '#a0845c', hemiI: 1.3 },
+      { e: 0.35, zen: '#2c72cf', hor: '#cfe3ee', fog: '#c0d6e6', sun: '#ffe2ae', sunI: 3.7, hemiS: '#b0c8ee', hemiG: '#a68e68', hemiI: 1.16 },
+      { e: 0.5, zen: '#236bcc', hor: '#afd5f2', fog: '#b1d1ec', sun: '#fff0d4', sunI: 3.8, hemiS: '#b0caf2', hemiG: '#a8926c', hemiI: 1.05 },
+      { e: 1.0, zen: '#1a5ec6', hor: '#9dccf2', fog: '#a9cdec', sun: '#fff6e6', sunI: 3.85, hemiS: '#b0caf2', hemiG: '#a8926c', hemiI: 1.0 },
     ].map((k) => ({ ...k, zen: new THREE.Color(k.zen), hor: new THREE.Color(k.hor), fog: new THREE.Color(k.fog), sun: new THREE.Color(k.sun), hemiS: new THREE.Color(k.hemiS), hemiG: new THREE.Color(k.hemiG) })));
     const out = this._pal || (this._pal = { zen: new THREE.Color(), hor: new THREE.Color(), fog: new THREE.Color(), sun: new THREE.Color(), hemiS: new THREE.Color(), hemiG: new THREE.Color(), sunI: 0, hemiI: 0 });
     let i = 0; while (i < K.length - 2 && e > K[i + 1].e) i++;

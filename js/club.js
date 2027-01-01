@@ -722,7 +722,7 @@ class Stage {
     this.world = new THREE.Group(); this.world.name = 'club-mirror'; this.world.matrixAutoUpdate = false; this.world.matrixWorldAutoUpdate = false; this.copies = []; // people, in world space
     g.traverse((o) => { if (o.isMesh) o.matrixAutoUpdate = false, o.updateMatrix(); });
   }
-  // the crowd renderer of npcs.js and Gael, drawn once more below the floor
+  // the crowd renderer of npcs.js and Daniel, drawn once more below the floor
   mirrorPeople(G) {
     if (this.low || this._mp) return; this._mp = true; const M = new THREE.Matrix4().makeScale(1, -1, 1); M.elements[13] = 2 * SPACE_Y; this.MIR = M;
     const add = (geo, mat, src, hero) => { const sk = !!src.isSkinnedMesh, m = sk ? new THREE.SkinnedMesh(geo, mat) : new THREE.Mesh(geo, mat); if (sk) { m.bindMode = 'detached'; m.bind(src.skeleton, src.bindMatrix); m.bindMatrixInverse.identity(); m.morphTargetInfluences = src.morphTargetInfluences; } m.frustumCulled = false; m.matrixAutoUpdate = false; m.matrixWorldAutoUpdate = false; m.matrix.copy(M); m.matrixWorld.copy(M); m.visible = false; /* (the scene forces its children's world matrices: the local one has to be right too) */ this.world.add(m); this.copies.push([m, src, hero]); if (hero && !sk) m.onBeforeRender = () => { m.matrixWorld.multiplyMatrices(M, src.matrixWorld); }; };
@@ -891,7 +891,7 @@ export class Club {
   _enter() {
     const G = this.G, S0 = this.stage; this.room = G.interiors.room; this._frame = null; this.local(G.player.position); G.scene.add(S0.world); S0.mirrorPeople(G); if (this.fuseIn === undefined) this.fuseIn = true; S0.fuse.visible = this.fuseIn; this.nextShow = Math.min(this.nextShow, 32); this._wasOpen = this.open; this._phase0 = true;
     this._snap = true; this.panic = 0; this._ducked = false; if (this._staffOn) this._spawnStaff(); if (this._perlaOn) this._spawnPerla(); if (this._crowdOn) this._spawnGuests(); G.audio?.setClubTrack?.(this.resident);
-    if (!this._been && this.open && !G.missions?.run) { this._been = true; setTimeout(() => { if (this.inside && !G.missions?.run && !this.show) G.hud?.subtitle?.('Gael', 'Un almacén de sal con una medusa colgada del techo. Y yo seis años en salas de máquinas, sin ventanas.', 4600, { priority: -1 }); }, 2600); }
+    if (!this._been && this.open && !G.missions?.run) { this._been = true; setTimeout(() => { if (this.inside && !G.missions?.run && !this.show) G.hud?.subtitle?.('Daniel', 'Aquí venía mi padre a cerrar tratos. Nunca me lo contó él.', 4600, { priority: -1 }); }, 2600); }
   }
   _leave() {
     this.game.stop(true); if (this.show) this._endShow(); for (const c of this.crowds.splice(0)) c.dispose(); this.people = { cast: [], floor: [], bar: [] }; this.G.scene.remove(this.stage.world); this.room = null; const A = this.G.audio; if (A) { A.setClubTrack?.(this.resident = 'medusa'); if (A.clubMix) { A.clubMix.level = 1; A.clubMix.lp = 20000; } }
@@ -990,7 +990,7 @@ export class Club {
       return K.dance(p, Tg, K.MOVES[st[0]] ? st[0] : 'step', loc, { mirror: how === 2 && i % 2 === 1, late: 0 });
     });
   }
-  // Gael dances: the joint angles of the crowd's vocabulary on his own skeleton (the player module writes his pose before this one)
+  // Daniel dances: the joint angles of the crowd's vocabulary on his own skeleton (the player module writes his pose before this one)
   _hero(move, beat, amp = 1, mirror = false) {
     const P = this.G.player, J = P?.J, K = this.G.npcs?.kit; if (!J || !K || P.state !== 'foot' || P.speed > 0.6) return; const Tg = _Tg; Tg.fill(0); const o = K.dance(HERO, Tg, move, beat, { amp, mirror });
     const set = (j, q) => { if (!j) return; _e.set(Tg[q * 3], Tg[q * 3 + 1], Tg[q * 3 + 2], 'XYZ'); j.quaternion.setFromEuler(_e); }; set(J.hips, 0); set(J.spine, 1); set(J.chest, 2); if (J.neck) J.neck.rotation.set(Tg[9] * 0.35, Tg[10] * 0.35, 0); if (J.head) J.head.rotation.set(Tg[9] * 0.65, Tg[10] * 0.65, Tg[11]);

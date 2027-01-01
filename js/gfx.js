@@ -36,7 +36,7 @@ const SCALABLE = ['ao', 'shafts', 'interiorMapping']; // switched off first when
 // how much the dark parts of the picture are opened (0 = as rendered). Fill follows the local brightness, like an eye that
 // adapts to the shade: streets stay readable at night while lamps, neon and sky keep their level.
 const LOOKS = {
-  day: { sh: [0.92, 0.99, 1.10], hi: [1.045, 1.01, 0.94], con: 1.12, sat: 1.0, fill: 0.8, exp: 1.14, cla: 0.16 },
+  day: { sh: [0.97, 0.99, 1.045], hi: [1.045, 1.01, 0.94], con: 1.15, sat: 1.04, fill: 0.7, exp: 1.08, cla: 0.16 },
   sunset: { sh: [0.97, 0.93, 1.13], hi: [1.07, 0.99, 0.90], con: 1.08, sat: 1.0, fill: 1.8, exp: 1.06, cla: 0.12 },
   night: { sh: [1.01, 1.0, 0.99], hi: [1.04, 1.0, 0.96], con: 1.13, sat: 0.96, fill: 2.5, exp: 1.03, cla: 0.06 },
   indoors: { sh: [0.99, 0.98, 1.03], hi: [1.03, 1.0, 0.96], con: 1.06, sat: 1.0, fill: 0.6, exp: 1.05, cla: 0.08 },
@@ -57,7 +57,7 @@ export class Gfx {
     // The rain itself (streaks, splashes) is drawn by gfx.js; wet ground is a shader in world.js (package FACHADAS).
     this.weather = { kind: 'clear', rain: 0, wet: 0, haze: 0 };
     this.weatherLock = false;
-    this.look = { ao: 1.0, aoRadius: 1.5, shafts: 1.0, scatter: 1.0, bloom: 1.0, fill: 1.0, sharpen: 0.35, wet: 1.0, overcast: true, clouds: 1, flare: 1, cones: 1, blur: 1, mist: 1, contact: 0.8, debug: 0 }; // debug: 1 occlusion, 2 bloom, 3 shafts
+    this.look = { ao: 1.0, aoRadius: 1.5, shafts: 1.0, scatter: 1.0, bloom: 1.0, fill: 1.0, sharpen: 0.35, wet: 1.0, overcast: true, clouds: 1, flare: 1, cones: 1, blur: 1, mist: 1, contact: 0.8, eye: 1, dof: 1, grain: 1, debug: 0 }; // debug: 1 occlusion, 2 bloom, 3 shafts
     this.chain = null; this.worldPost = null;
     this._wx = { rng: makeRng(0x5017), next: 0, end: 0, lastT: null, sky: 0, scripted: false };
     this._ov = new Map(); this._rel = new THREE.Vector3(); this._camPrev = null; this._cover = 0; this._coverT = 0;
@@ -444,6 +444,24 @@ void main() {
   s += texture2D(tMap, vUv + t).rgb + texture2D(tMap, vUv - t).rgb + texture2D(tMap, vUv + vec2(t.x, -t.y)).rgb + texture2D(tMap, vUv + vec2(-t.x, t.y)).rgb;
   gl_FragColor = vec4(s / 16.0 * uK, 1.0);
 }`;
+// the eye: average brightness of the whole picture, followed slowly (1 x 1 texel, last value blended with the new one)
+const EYE_FS = /* glsl */`
+varying vec2 vUv; uniform sampler2D tMap, tPrev; uniform float uRate;
+void main() {
+  float s = 0.0, w = 0.0; for (int j = 0; j < 6; j++) for (int i = 0; i < 8; i++) { vec2 u = (vec2(float(i), float(j)) + 0.5) / vec2(8.0, 6.0); float k = 1.15 - distance(u, vec2(0.5, 0.45)), a = textureLod(tMap, u, 0.0).a; if (a > -20.0 && a < 20.0) { s += min(a, 1.2) * k; w += k; } }
+  float v = s / max(w, 0.01), p = texture2D(tPrev, vec2(0.5)).r; if (!(p > -20.0 && p < 20.0)) p = v; gl_FragColor = vec4(mix(p, v, uRate), 0.0, 0.0, 1.0);
+}`;
+// the lens of the scenes: what is not at the distance of the face melts into discs of light. Half resolution, 26 taps on a spiral
+const DOF_FS = /* glsl */`
+varying vec2 vUv; uniform sampler2D tMap; uniform vec2 uTexel; uniform vec4 uFoc;
+${DEPTH}
+float coc(float z) { return clamp(z > uFoc.x ? (1.0 - uFoc.x / z - uFoc.z) * 1.15 : (uFoc.x / z - 1.0 - uFoc.z) * 0.8, 0.0, 1.0) * uFoc.y; }
+vec3 safe(vec3 c) { return (c.r + c.g + c.b < 1e5) ? clamp(c, 0.0, 14.0) : vec3(0.0); }
+void main() {
+  float z = linZ(texture2D(tDepth, vUv).x), c0 = coc(z), R = 15.0; vec3 s = safe(texture2D(tMap, vUv).rgb); float w = 1.0, a = c0;
+  for (int i = 1; i < 27; i++) { float r = sqrt(float(i) / 27.0), t = float(i) * 2.39996; vec2 u = vUv + vec2(cos(t), sin(t)) * r * R * uTexel; float q = linZ(textureLod(tDepth, u, 0.0).x), c = coc(q); if (q > z) c = min(c, max(c0, 0.02) * 1.6); float k = smoothstep(0.0, 1.0, c * 1.5 - r + 0.35) * step(0.02, c); vec3 h = safe(textureLod(tMap, u, 0.0).rgb); s += h * k; w += k; a += c * k; }
+  gl_FragColor = vec4(s / w, a / w);
+}`;
 const COMP_FS = /* glsl */`
 varying vec2 vUv;
 uniform sampler2D tMap, tAO, tBloom, tWet, tShaft, tLum; uniform vec2 uTexel, uAoSize; uniform vec3 uFx; // ao on, shafts, bloom
@@ -451,6 +469,7 @@ uniform vec3 uShaftCol, uSunV, uSunC, uUpV, uShT, uHiT, uAoTint; uniform vec4 uS
 uniform float uExp, uSat, uVig, uCon, uFill, uCla, uSharp, uAspect; uniform vec4 uWet; uniform mat3 uCamM; uniform mat4 uVP; uniform vec3 uCamP; uniform float uDbg; uniform vec4 uCloud; // overcast sky: colour, amount
 uniform sampler2D tGrid; uniform vec4 uGrid; // lamp grid of world.js: blue = height of the ground / 32 m
 uniform mat4 uPV; uniform vec4 uMB, uMist; uniform float uCT; // last frame's camera; motion blur: strength, nearest and farthest metres; morning mist: colour, amount; contact shadows
+uniform sampler2D tDof, tEye; uniform vec4 uFoc; uniform vec3 uEye; uniform float uGrain; // lens of the scenes (distance, strength, margin); eye: how much it adapts, what it aims at, widest gain; grain
 uniform vec4 uCS, uFl; // drifting cloud shadows: strength, time, wind; lens flare: sun on screen, strength
 ${DEPTH}${PACK}
 vec3 safe(vec3 c) { return (c.r + c.g + c.b < 1e5) ? clamp(c, 0.0, 60.0) : vec3(0.0); } // false for NaN and infinity too
@@ -539,7 +558,9 @@ void main() {
     vec3 lo = min(c, min(min(n, s), min(e, w))), hi = max(c, max(max(n, s), max(e, w)));
     c = clamp(c + (c - (n + s + e + w) * 0.25) * uSharp, lo, hi);
   }
+  if (uFoc.y > 0.0) { vec4 D = texture2D(tDof, vUv); float k = clamp(z > uFoc.x ? (1.0 - uFoc.x / z - uFoc.z) * 1.15 : (uFoc.x / z - 1.0 - uFoc.z) * 0.8, 0.0, 1.0) * uFoc.y; c = mix(c, D.rgb, smoothstep(0.03, 0.22, max(k, z > uFoc.x ? 0.0 : D.a * 0.5))); }
   vec3 dir = normalize(vpos(vUv, 1.0));
+  float EX = uExp * exp2(clamp((uEye.y - texture2D(tEye, vec2(0.5)).r) * uEye.x, -0.45, uEye.z));
   if (uMB.x > 0.0 && z > uMB.y) { // speed: what stands still in the world is smeared along the way the picture moves; the car itself is nearer than uMB.y
     vec3 wp = uCamP + uCamM * dir * (min(z, 900.0) / max(-dir.z, 0.05)); vec4 q = uPV * vec4(wp, 1.0); vec2 v = (vUv - (q.xy / q.w * 0.5 + 0.5)) * uMB.x * smoothstep(uMB.y, uMB.y + 4.0, z); float l = length(v); v *= min(1.0, 0.035 / max(l, 1e-5));
     if (l > 0.0008) { float jj = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5, w = 1.0; for (int i = 1; i <= 6; i++) { vec2 u = vUv - v * (float(i) + jj) / 6.0; if (u.x < 0.0 || u.y < 0.0 || u.x > 1.0 || u.y > 1.0) continue; if (linZ(textureLod(tDepth, u, 0.0).x) > uMB.y) { c += safe(textureLod(tMap, u, 0.0).rgb); w += 1.0; } } c /= w; }
@@ -580,9 +601,9 @@ void main() {
     }
   }
   if (sky) c = mix(c, uCloud.rgb * (0.8 + 0.5 * smoothstep(0.0, 0.7, dot(dir, uUpV))), uCloud.a);
-  c *= uExp;
+  c *= EX;
   { // shadow fill: gain from the brightness around the pixel and of the pixel itself
-    float own = log2(dot(c, vec3(0.2126, 0.7152, 0.0722)) + 0.002), ar = texture2D(tLum, vUv).a + log2(uExp);
+    float own = log2(dot(c, vec3(0.2126, 0.7152, 0.0722)) + 0.002), ar = texture2D(tLum, vUv).a + log2(EX);
     c *= 1.0 + uFill * (sky ? 0.25 : 1.0) / (1.0 + exp2(mix(own, ar, 0.45)) / 0.055);
     c *= exp2(clamp(own - ar, -1.6, 1.6) * uCla);
   }
@@ -599,6 +620,7 @@ void main() {
   // sRGB is close to 1/2.2: go back to linear and use the exact curve, then dither to hide banding in the sky
   c = pow(clamp(g, 0.0, 1.0), vec3(2.2));
   c = mix(pow(c, vec3(0.41666)) * 1.055 - 0.055, c * 12.92, vec3(lessThanEqual(c, vec3(0.0031308))));
+  if (uGrain > 0.0) c += (hash2(gl_FragCoord.xy * 0.73 + fract(uCS.y * 7.13) * 91.0) - 0.5) * uGrain * (1.0 - 0.6 * l);
   float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
   if (uDbg > 0.5) c = uDbg < 1.5 ? vec3(aoAt(vUv, z)) : uDbg < 2.5 ? texture2D(tBloom, vUv).rgb : texture2D(tShaft, vUv).rgb;
   gl_FragColor = vec4(c + (n - 0.5) / 255.0, 1.0);
@@ -617,6 +639,7 @@ class PostChain {
     const byte = { type: THREE.UnsignedByteType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter };
     this.ao = [new THREE.WebGLRenderTarget(4, 4, byte), new THREE.WebGLRenderTarget(4, 4, byte)];
     this.sh = [new THREE.WebGLRenderTarget(4, 4, half), new THREE.WebGLRenderTarget(4, 4, half)];
+    this.eye = [0, 1].map(() => new THREE.WebGLRenderTarget(1, 1, { ...half, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter })); this.dof = gfx.caps.ao ? new THREE.WebGLRenderTarget(4, 4, half) : null;
     this.mips = []; for (let i = 0; i < LEVELS; i++) this.mips.push(new THREE.WebGLRenderTarget(4, 4, half));
     const V2 = () => ({ value: new THREE.Vector2() }), V3 = () => ({ value: new THREE.Vector3() }), F = (v = 0) => ({ value: v }), T = (t = null) => ({ value: t });
     const D = this.shared = { tDepth: T(depth), uCam: { value: new THREE.Vector4() } }, main = T(this.main.texture), sunV = this.sunV = V3();
@@ -625,9 +648,10 @@ class PostChain {
       aoBlur: this._mat('aoBlur', AO_BLUR_FS, { tMap: T(), uDir: V2() }),
       mask: this._mat('shaftMask', SHAFT_MASK_FS, { ...D, tMap: main, uTexel: V2(), uSunV: sunV }),
       shaft: this._mat('shaftBlur', SHAFT_BLUR_FS, { tMap: T(), uSun: V2(), uStep: F(), uAsp: F(1.7) }),
+      eye: this._mat('eye', EYE_FS, { tMap: T(), tPrev: T(), uRate: F(1) }), ...(this.dof ? { dof: this._mat('dof', DOF_FS, { ...D, tMap: main, uTexel: V2(), uFoc: { value: new THREE.Vector4() } }) } : {}),
       down: this._mat('bloomDown', DOWN_FS, { tMap: T(), uTexel: V2(), uThr: V3() }),
       up: this._mat('bloomUp', UP_FS, { tMap: T(), uTexel: V2(), uK: F(1) }, { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor, transparent: true }),
-      comp: this._mat('composite', COMP_FS.replaceAll('SSR_STEPS', String(gfx.caps.ssr || 0)).replaceAll('SSR_GROW', gfx.caps.ssr > 20 ? '1.26' : '1.42'), { tGrid: T(), uGrid: { value: new THREE.Vector4() }, ...D, tMap: main, tAO: T(this.ao[0].texture), tBloom: T(this.mips[0].texture), tShaft: T(this.sh[0].texture), tLum: T(this.mips[3].texture), tWet: T(this.mips[2].texture), uTexel: V2(), uAoSize: V2(), uFx: V3(),
+      comp: this._mat('composite', COMP_FS.replaceAll('SSR_STEPS', String(gfx.caps.ssr || 0)).replaceAll('SSR_GROW', gfx.caps.ssr > 20 ? '1.26' : '1.42'), { tGrid: T(), uGrid: { value: new THREE.Vector4() }, ...D, tMap: main, tAO: T(this.ao[0].texture), tBloom: T(this.mips[0].texture), tShaft: T(this.sh[0].texture), tLum: T(this.mips[3].texture), tWet: T(this.mips[2].texture), tDof: T(this.dof?.texture || null), tEye: T(this.eye[0].texture), uFoc: { value: new THREE.Vector4() }, uEye: V3(), uGrain: F(0), uTexel: V2(), uAoSize: V2(), uFx: V3(),
         uShaftCol: V3(), uSunV: sunV, uSunC: V3(), uUpV: V3(), uShT: V3(), uHiT: V3(), uAoTint: V3(), uScat: { value: new THREE.Vector4() }, uExp: F(1), uSat: F(1), uVig: F(0), uCon: F(1), uFill: F(0), uCla: F(0), uCS: { value: new THREE.Vector4() }, uFl: { value: new THREE.Vector4() }, uCloud: { value: new THREE.Vector4() }, uWet: { value: new THREE.Vector4() }, uCamM: { value: new THREE.Matrix3() }, uVP: { value: new THREE.Matrix4() }, uCamP: V3(), uPV: { value: new THREE.Matrix4() }, uMB: { value: new THREE.Vector4() }, uMist: { value: new THREE.Vector4() }, uCT: F(0), uDbg: F(0), uSharp: F(0), uAspect: F(1.7) }),
     };
     // one big triangle, drawn with a plain camera: a single draw call per pass
@@ -650,7 +674,7 @@ class PostChain {
     const d = (n) => [Math.max(2, Math.ceil(W / n)), Math.max(2, Math.ceil(H / n))];
     this.main.setSize(W, H);
     for (const t of this.ao) t.setSize(...d(2));
-    for (const t of this.sh) t.setSize(...d(4));
+    for (const t of this.sh) t.setSize(...d(4)); if (this.dof) { this.dof.setSize(...d(2)); this.mats.dof.uniforms.uTexel.value.set(1 / W, 1 / H).multiplyScalar(H / 720); }
     this.mips.forEach((t, i) => t.setSize(...d(2 << i)));
     const M = this.mats;
     M.ao.uniforms.uFull.value.set(W, H); M.comp.uniforms.uTexel.value.set(1 / W, 1 / H); M.comp.uniforms.uAoSize.value.set(this.ao[0].width, this.ao[0].height);
@@ -669,9 +693,9 @@ class PostChain {
       r.setRenderTarget(this.main); r.clear();
       if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) bad.push('main target incomplete');
       r.autoClear = false;
-      M.aoBlur.uniforms.tMap.value = M.shaft.uniforms.tMap.value = M.down.uniforms.tMap.value = M.up.uniforms.tMap.value = this.main.texture;
+      M.eye.uniforms.tMap.value = this.main.texture; M.eye.uniforms.tPrev.value = this.mips[2].texture; M.aoBlur.uniforms.tMap.value = M.shaft.uniforms.tMap.value = M.down.uniforms.tMap.value = M.up.uniforms.tMap.value = this.main.texture;
       // the composite goes to a target it does not read: a feedback loop would count as an error
-      for (const [m, t] of [[M.ao, this.ao[0]], [M.aoBlur, this.ao[1]], [M.mask, this.sh[0]], [M.shaft, this.sh[1]], [M.down, this.mips[0]], [M.up, this.mips[1]], [M.comp, this.sh[1]]]) {
+      for (const [m, t] of [[M.ao, this.ao[0]], [M.aoBlur, this.ao[1]], [M.mask, this.sh[0]], [M.shaft, this.sh[1]], [M.down, this.mips[0]], [M.up, this.mips[1]], [M.eye, this.eye[1]], ...(this.dof ? [[M.dof, this.dof]] : []), [M.comp, this.sh[1]]]) {
         this._pass(m, t);
         if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) bad.push(m.name + ' target incomplete');
       }
@@ -746,6 +770,13 @@ class PostChain {
     for (let i = LEVELS - 1; i > 0; i--) {
       const m = this.mips[i]; U.tMap.value = m.texture; U.uTexel.value.set(1 / m.width, 1 / m.height); U.uK.value = wide; this._pass(M.up, this.mips[i - 1]);
     }
+    // --- the eye: in shade it opens, in the glare of the beach it closes. At once after a cut, slowly otherwise
+    { const E = M.eye.uniforms, now = performance.now() / 1000, dt = clamp(now - (this._eyeT || 0), 0, 1), cp = cam.matrixWorld.elements, q = this._eyeP || (this._eyeP = new THREE.Vector3(1e9, 0, 0)), cut = Math.hypot(q.x - cp[12], q.y - cp[13], q.z - cp[14]) > 9; q.set(cp[12], cp[13], cp[14]); this._eyeT = now;
+      E.tMap.value = this.mips[3].texture; E.tPrev.value = this.eye[0].texture; E.uRate.value = cut || !this._eyeOn ? 1 : 1 - Math.exp(-dt * 1.7); this._eyeOn = true; this._pass(M.eye, this.eye[1]); this.eye.reverse(); C.tEye.value = this.eye[0].texture;
+      const nf = clamp(g.night, 0, 1); C.uEye.value.set(look.eye * (g.indoors ? 0.3 : lerp(lerp(0.42, 0.18, clamp(g.sunset, 0, 1)), 0.12, nf)), lerp(-1.25, -2.6, nf), g.indoors ? 0.5 : 0.75); }
+    // --- the lens of the scenes
+    { const rig = G.cameraRig, cin = rig?.cinematic, on = this.dof && look.dof && cin && (G.state.phase === 'cutscene' || G.missions?._seq || G.intro?.active) && G.settings.blur !== 'off'; let f = 0, k = 0; if (on) { const a = cin.lookAt, e = cam.matrixWorld.elements; f = Math.max(0.6, Math.hypot(a.x - e[12], a.y - e[13], a.z - e[14])); k = (1 - smoothstep(6, 15, f)) * look.dof; }
+      this._foc = f ? (this._foc && Math.abs(this._foc - f) < 2.5 ? lerp(this._foc, f, 0.2) : f) : 0; C.uFoc.value.set(this._foc || 1, k > 0.05 ? k : 0, 0.13, 0); if (k > 0.05) { M.dof.uniforms.uFoc.value.copy(C.uFoc.value); this._pass(M.dof, this.dof); } C.uGrain.value = on ? 0.03 * look.grain : 0; }
     // --- composite
     C.uFx.value.set(aoOn ? 1 : 0, sk, g.bloom * 3.2 * look.bloom / norm);
     const sc = W?.U?.uSunCol?.value;
@@ -772,7 +803,7 @@ class PostChain {
     this._pass(M.comp, null);
   }
   dispose() {
-    for (const t of [this.main, ...this.ao, ...this.sh, ...this.mips]) t.dispose();
+    for (const t of [this.main, ...this.eye, ...(this.dof ? [this.dof] : []), ...this.ao, ...this.sh, ...this.mips]) t.dispose();
     this.main.depthTexture?.dispose(); for (const k in this.mats) this.mats[k].dispose(); this.tri.geometry.dispose();
   }
 }

@@ -282,7 +282,7 @@ class Builder {
     this.box3(x, y + 0.7, z - 0.33, 0.26, 0.17, 0.09, col, CLOTH, [-0.12, 0, 0]);
     this.box3(x, y - 0.24, z - 0.02, 0.3, 0.18, 0.4, DARK, SATIN);
   }
-  pilot(x, y, z, shirt = '#e9e4d6') { // simple pilot for scripted flights (Gael has his own body): bone scale 0 hides him
+  pilot(x, y, z, shirt = '#e9e4d6') { // simple pilot for scripted flights (Daniel has his own body): bone scale 0 hides him
     if (this.lod) return;
     this.bone('pilot', [x, y, z]);
     this.on('pilot', () => {
@@ -753,7 +753,7 @@ DEF.heliPesado = {
   },
 };
 
-// ---------------------------------------------------------------- Albatros 70: regional airliner of the ambient traffic (never flown by Gael)
+// ---------------------------------------------------------------- Albatros 70: regional airliner of the ambient traffic (never flown by Daniel)
 DEF.avion = {
   kind: 'plane', label: 'Albatros 70', names: ['Albatros 70'], mass: 24000, jet: true, retract: true, ambient: true,
   L: 24, W: 3.4, H: 4.2, nC: 7, colR: 1.7, tipR: 0, tipY: 2, cg: 2.6,
@@ -1068,7 +1068,7 @@ export class Aircraft {
   }
 
   /**
-   * Flies v along path = [{ x, y, z, speed, land? }] without a pilot; Gael may be a passenger (player.rideAs). It taxies, takes off when
+   * Flies v along path = [{ x, y, z, speed, land? }] without a pilot; Daniel may be a passenger (player.rideAs). It taxies, takes off when
    * a waypoint is higher, follows the straight legs, flares on `land` waypoints (touchdown point) and stops at the last one.
    * opts: { onDone(v), onPoint(i, v), release: leave it without driver at the end }. A null path stops it. Returns false if it could not start.
    */
@@ -1084,7 +1084,7 @@ export class Aircraft {
 
   // ---- parachute (on foot, in the air)
   get chuteOpen() { return this.G.player?.motion?.kind === 'chute'; }
-  /** Gives Gael a pack (automatic when he bails out of an aircraft): main and reserve. */
+  /** Gives Daniel a pack (automatic when he bails out of an aircraft): main and reserve. */
   giveChute() { this.pack = 2; this._bailT = this.t; this._chuteHint = false; }
   /** Opens it if he is falling and more than 12 m above the ground. Returns true if it opened. */
   openChute() {
@@ -1125,7 +1125,7 @@ export class Aircraft {
     if (this._pads !== (this.G.world?.helipads?.length || 0)) this._fillSlots();
     const fly = P.vehicle?.air?.kind === 'heli' && !P.vehicle.air.onGround;
     for (const s of this.slots) {
-      // while Gael flies a helicopter the light ones parked far away leave their pads, so he finds them free
+      // while Daniel flies a helicopter the light ones parked far away leave their pads, so he finds them free
       if (fly && s.type === 'heli' && s.v && s.v !== P.vehicle && !s.v.driver && !s.v.removed && Math.hypot(pp.x - s.x, pp.z - s.z) > 280 && Math.hypot(s.v.position.x - s.x, s.v.position.z - s.z) < 3) { s.v.standId = null; this.G.vehicles.remove(s.v); s.v = null; s.t = 0; }
       const v = s.v, away = !v || v.removed || v.exploded || v.sinking || Math.hypot(v.position.x - s.x, v.position.z - s.z) > 25 || Math.abs(v.y - (s.y || 0)) > 6;
       if (!away) { s.t = 0; continue; }
@@ -1581,7 +1581,7 @@ export class Aircraft {
       this._hands(v);
     }
   }
-  // Gael's hands hold the yoke, stick or collective
+  // Daniel's hands hold the yoke, stick or collective
   _hands(v) {
     const P = this.G.player, D = v.def; if (P.passenger || !P._solveArm || !P.J?.lSh || !P.J.lEl || P.model?.parent !== v.object) return;
     v.object.updateMatrixWorld(true); const at = (h, n) => { const b = v.bone[n], q = b.userData.q, p = _d.set(...b.userData.p); return new THREE.Vector3(...h).sub(p).applyQuaternion(_q.copy(b.quaternion).multiply(_q2.copy(q).invert())).add(b.position).applyMatrix4(v.object.matrixWorld); };

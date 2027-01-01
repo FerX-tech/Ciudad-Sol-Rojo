@@ -1,5 +1,5 @@
 // SOL ROJO v4: G.workshop. Workshops where engines are looked at, repaired and improved (DESIGN-V4.md, 6). Owner: package TALLER.
-//   open(v, place) -> bool   place: 'garage' | 'taller2' | 'taller3' | 'tallerIsla'. The car stands on the lift with its nose out, Gael beside it
+//   open(v, place) -> bool   place: 'garage' | 'taller2' | 'taller3' | 'tallerIsla'. The car stands on the lift with its nose out, Daniel beside it
 //   close(now)               puts him back at the wheel and saves. now = true: at once, without the curtain (dead, arrested, another scene)
 //   active · spot(id) -> { id, x, y, z, heading } where the car stands · why(v, id) -> '' or the reason they will not take it
 // The figures are those of tuning.js, which are those of the physics: nothing in the panel is decoration.
@@ -289,7 +289,7 @@ export class Workshop {
     const s = this.s; if (!s) return; if (s.job) this._finish(); if (s.bench) this._benchEnd(true); this._unpaint();
     if (now || s.st === 'in') { this._leave(); return; } if (s.st === 'out') return; s.st = 'out'; s.t = 0; s.el.classList.add('fuera'); this._say('adios');
   }
-  // behind the curtain: the car on the lift, Gael out of it, everybody in place
+  // behind the curtain: the car on the lift, Daniel out of it, everybody in place
   _enter() {
     const G = this.G, V = G.vehicles, P = G.player, s = this.s, v = s.v, p = s.sp; for (const o of [...V.list]) if (o !== v && !o.ext && !o.homeCar && !o.owned && !o.playerUsed && !o.persistent && o.driver !== 'player' && Math.hypot(o.position.x - p.x, o.position.z - p.z) < 5) V.remove(o);
     if (P.vehicle) P.exitVehicle(true); V.startEngine(v, false); v.driver = null; v.parked = false; v.locked = false; v.playerUsed = true; let f = 0; s.h = p.heading; s.mx = 1; // never with its tail in the wall
@@ -354,11 +354,11 @@ export class Workshop {
     try { const b = v.meta.bay, o = V._engineOpts?.(v, T) || { dirt: clamp(T.dirt * 0.5 + (T.wear.oil || 0) * 0.5, 0, 1), color: '#' + v.color.getHexString(), env: V.env, envK: V._envI ?? 1, bay: b, detail: V.low ? 'bajo' : 'alto' }; o.stage = want; const g = buildEngine(T.engine, o); V._engineOut(B); g.position.fromArray(b.pos); g.scale.setScalar(b.scale || 1); B.root.add(g); B.engine = g; } catch (x) { console.error('[workshop engine]', x); }
   }
 
-  // ---------------------------------------------------------------------------------------- camera, Gael, mechanic
+  // ---------------------------------------------------------------------------------------- camera, Daniel, mechanic
   _loc(x, y, z, o) { const s = this.s, S = Math.sin(s.h), C = Math.cos(s.h); return o.set(s.x + x * C + z * S, s.sp.y + y, s.z - x * S + z * C); }
   _partPos(name, o) { const e = this.G.vehicles.engineOf(this.s.v), L = e?.userData?.parts, m = L && (L[name] || L[{ turbo: 'exhaust', filter: 'injection', injection: 'plugs', camshaft: 'plugs' }[name]] || L.block); if (!m?.userData.at) return null; o.copy(m.userData.at); if (name === 'turbo' && L.turbo) { const g = m.geometry, b = g.boundingBox || (g.computeBoundingBox(), g.boundingBox); if (b.max.x - b.min.x > 0.45 && !this.s.v.meta.bay.rotY) o.x = b.max.x - 0.09; } // one on each side: look at the near one
     return o.multiplyScalar(e.scale.x).add(e.position).applyMatrix4(this.s.v._baym || this.s.v.object.matrixWorld); }
-  /** Goes to look at the thing in hand: camera, height of the lift, bonnet, and what Gael does. */
+  /** Goes to look at the thing in hand: camera, height of the lift, bonnet, and what Daniel does. */
   _look(snap = false) {
     const s = this.s, v = s.v, G = this.G, M = v.meta, it = s.items[s.i], [shot, part] = (s.bench ? ['bay'] : LOOK_AT[it?.look || 'all']) || ['bay'], hood = G.vehicles.canHood(v), flap = !!M.hood?.flap || M.hood?.max > 1.4; let k = shot; if (!hood && (k === 'bay' || k === 'part') && !M.bike) k = 'whole'; if (k === 'under' && (s.max < 0.25 || s.tight && part2(part))) k = 'side'; if (k === 'axle' && s.max < 0.25) k = 'wheel'; if (k === 'part' && !G.vehicles.engineOf(v)?.userData?.parts?.[part] && s.eng) k = 'bay'; if (M.bike) k = k === 'whole' || k === 'side' || k === 'wheel' ? k : 'bike';
     s.shot = k; s.part = part || null; s.liftTo = k === 'under' ? 1.05 : k === 'axle' ? 0.95 : k === 'wheel' ? clamp(1.02 - (M.wheels[0]?.r || 0.33), 0, 0.75) : 0; const up = k === 'bay' || k === 'part'; if (hood && !!v.hoodUp !== up && !s.swap) G.vehicles.toggleHood(v, up);
